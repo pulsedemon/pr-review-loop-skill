@@ -200,19 +200,7 @@ def test_build_initial_state_uses_expected_defaults() -> None:
     assert state["pr_scope_mode"] == "auto"
     assert state["max_new_loc"] == 1000
     assert state["approvers_required"] == "all"
-    assert state["approvers_required_list"] == [
-        "correctness",
-        "tests",
-        "security",
-        "performance",
-        "readability",
-        "yagni",
-        "requirements",
-        "comments",
-        "error_handling",
-        "type_design",
-        "blind_spots",
-    ]
+    assert state["approvers_required_list"] == APPROVER_LIST
     assert state["suggestion_promotion_threshold"] == 0
     assert state["adversary_promotion"] is False
     assert state["adversary_solo_promotion"] is False
