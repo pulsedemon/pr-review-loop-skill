@@ -1287,19 +1287,14 @@ def test_append_history_entry_rejects_schema_invalid_panel_selection(
 def test_main_append_history_returns_updated_state_json(tmp_path, capsys) -> None:
     state_path = tmp_path / "state.json"
     state_path.write_text('{"status":"running","history":[],"iteration":0}\n', encoding="utf-8")
-    entry_json = (
-        '{"head_sha_before":"abc123","head_sha_after":"def456","findings":[],"ci_status":"skipped",'
-        '"panel_selection":{"mode":"full","ran":[],"skipped":[],"gate_relevant":[],'
-        '"gate_fail_open":[],"open_blocker_carryover":[]}}'
-    )
 
     rc = _main(
         [
             "append-history",
             "--state",
             str(state_path),
-            "--entry-json",
-            entry_json,
+            "--input-json",
+            json.dumps({"entry": make_history_entry()}),
         ]
     )
 
@@ -1629,8 +1624,8 @@ def test_main_append_history_rejects_nameless_failure(tmp_path, capsys) -> None:
             "append-history",
             "--state",
             str(state_path),
-            "--entry-json",
-            json.dumps(entry),
+            "--input-json",
+            json.dumps({"entry": entry}),
         ]
     )
 

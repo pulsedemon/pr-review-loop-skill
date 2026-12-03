@@ -925,9 +925,7 @@ def _main(argv: list[str] | None = None) -> int:
 
     append_history_parser = subparsers.add_parser("append-history")
     append_history_parser.add_argument("--state", required=True)
-    append_input = append_history_parser.add_mutually_exclusive_group(required=True)
-    append_input.add_argument("--entry-json")
-    append_input.add_argument("--input-json")
+    append_history_parser.add_argument("--input-json", required=True)
     append_history_parser.add_argument("--status")
 
     resume_parser = subparsers.add_parser("resume-decision")
@@ -970,15 +968,11 @@ def _main(argv: list[str] | None = None) -> int:
                 )
             )
         if args.command == "append-history":
-            comment_updates = None
-            if args.input_json is not None:
-                payload = _load_append_json_arg(args.input_json, "append input")
-                if not isinstance(payload, dict):
-                    raise StateValidationError("append input JSON must be an object")
-                entry = payload.get("entry")
-                comment_updates = payload.get("comment_updates")
-            else:
-                entry = _load_append_json_arg(args.entry_json, "history entry")
+            payload = _load_append_json_arg(args.input_json, "append input")
+            if not isinstance(payload, dict):
+                raise StateValidationError("append input JSON must be an object")
+            entry = payload.get("entry")
+            comment_updates = payload.get("comment_updates")
             if not isinstance(entry, dict):
                 raise StateValidationError("history entry JSON must be an object")
             updated = append_history_entry(
