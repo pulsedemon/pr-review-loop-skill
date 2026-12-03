@@ -605,8 +605,12 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
     for entry in _objects(state.get("history"), "state.json field 'history'"):
         iteration = entry.get("iteration")
         findings = _objects(entry.get("findings"), f"history[{iteration}].findings")
-        for record in _objects(entry.get("demoted"), f"history[{iteration}].demoted"):
-            out["demoted"].append({**record, "iteration": iteration})
+        if "demoted" in entry:
+            try:
+                validate_demoted(entry["demoted"])
+            except StateValidationError as e:
+                raise StateValidationError(f"history[{iteration}].{e}") from e
+            out["demoted"].extend({"iteration": iteration, **record} for record in entry["demoted"])
 
         addressed = _optional_list(entry.get("addressed"), f"history[{iteration}].addressed")
         out["notes"].extend(

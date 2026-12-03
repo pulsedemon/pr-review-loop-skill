@@ -474,10 +474,10 @@ PY
     "file":"src/a.ts","line":42,"summary":"adversary caught X","detail":"d",
     "source_reviewers":["adversary"],
     "finding_evidence":{"file":"src/a.ts","line":42,"symbol":"foo"}}]'
+  # the objection sits in a later stored list, with its line written as 40.0
   state_with='{"suggestion_promotion_threshold":0,"adversary_promotion":false,
-    "adversary_solo_promotion":true,"history":[{"demoted":[{"file":"src/a.ts",
-    "line":40,"summary":"too broad","reviewer":"correctness","reason":"synthesis_demoted"}]},
-    {"demoted":[]}]}'
+    "adversary_solo_promotion":true,"history":[{"demoted":[]},{"demoted":[{"file":"src/a.ts",
+    "line":40.0,"summary":"too broad","reviewer":"correctness","reason":"synthesis_demoted"}]}]}'
   state_without='{"suggestion_promotion_threshold":0,"adversary_promotion":false,
     "adversary_solo_promotion":true,"history":[{"demoted":[]},{"iteration":2}]}'
 

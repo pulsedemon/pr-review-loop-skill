@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from pr_loop_state import _main, panel_history  # type: ignore[import-not-found]
 
 
@@ -57,11 +58,7 @@ def test_demotions_from_every_earlier_iteration_keep_iteration_and_note() -> Non
             ),
             _entry(
                 2,
-                demoted=[
-                    _demotion(
-                        "b.py", 9, "too long", "readability", "synthesis_demoted", iteration=99
-                    )
-                ],
+                demoted=[_demotion("b.py", 9, "too long", "readability", "synthesis_demoted")],
             ),
         ]
     }
@@ -230,9 +227,21 @@ def test_empty_history_yields_empty_lists() -> None:
     }
 
 
-def test_main_panel_history_reports_malformed_history(tmp_path, capsys) -> None:
+@pytest.mark.parametrize(
+    ("demoted", "message"),
+    [
+        (["x"], "history[1].demoted entries must be objects"),
+        (
+            [{**_demotion("a.py", 3, "s", "security", "not_a_problem"), "iteration": 99}],
+            "history[1].demoted entry has unexpected field(s): iteration",
+        ),
+    ],
+)
+def test_main_panel_history_reports_malformed_history(
+    tmp_path, capsys, demoted: list, message: str
+) -> None:
     state_path = tmp_path / "state.json"
-    state_path.write_text(json.dumps({"history": [{"iteration": 1, "demoted": ["x"]}]}))
+    state_path.write_text(json.dumps({"history": [{"iteration": 1, "demoted": demoted}]}))
 
     assert _main(["panel-history", "--state", str(state_path)]) == 2
-    assert "history[1].demoted entries must be objects" in capsys.readouterr().err
+    assert message in capsys.readouterr().err

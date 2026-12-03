@@ -226,8 +226,9 @@ _resolve_link() {
   local f addendum
   f="${REPO_ROOT}/reviewers/adversary.md"
   for addendum in "$HUMAN_COMMENTS_ADDENDUM" "$LOOP_HISTORY_ADDENDUM"; do
-    # grep exits 1 on no match and 2 when it cannot read the file; only 1 passes.
-    run grep -qE "\]\([^)]*${addendum//./\\.}" "$f"
+    # any mention covers inline, relative and reference-style links. grep exits 1 on
+    # no match and 2 when it cannot read the file; only 1 passes.
+    run grep -qF "$addendum" "$f"
     [[ "$status" -eq 1 ]] || {
       echo "reviewers/adversary.md links ${addendum} or could not be read (grep status $status);"
       echo "the adversary is intentionally not given that input (SKILL.md §4b)."
