@@ -323,7 +323,7 @@
           "tests_regressed": { "type": "boolean" },
           "ci_status": {
             "type": "string",
-            "enum": ["success", "failure", "timeout", "skipped", "pending"]
+            "enum": ["success", "failure", "timeout", "skipped"]
           },
           "ci_failed_checks": {
             "type": "array",
