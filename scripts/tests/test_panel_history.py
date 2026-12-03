@@ -57,7 +57,11 @@ def test_demotions_from_every_earlier_iteration_keep_iteration_and_note() -> Non
             ),
             _entry(
                 2,
-                demoted=[_demotion("b.py", 9, "too long", "readability", "synthesis_demoted")],
+                demoted=[
+                    _demotion(
+                        "b.py", 9, "too long", "readability", "synthesis_demoted", iteration=99
+                    )
+                ],
             ),
         ]
     }
@@ -159,6 +163,40 @@ def test_fixed_includes_promoted_suggestions_even_when_also_demoted() -> None:
     assert [(f["summary"], f.get("reviewers"), f.get("detail")) for f in fixed] == [
         ("duplicate id set", ["adversary", "yagni"], "rows already hold the ids"),
         ("fixed typo", None, None),
+    ]
+
+
+def test_required_fix_takes_rationale_only_from_a_unique_matching_finding() -> None:
+    fixed_nit = _finding(
+        "nit", "n.py", 2, "typo in log", detail="says recieve", reviewer="comments"
+    )
+    in_scope = _finding("suggestion", "s.py", 4, "rename flag", detail="in scope")
+    out_of_scope = _finding(
+        "suggestion", "s.py", 4, "rename flag", detail="out of scope", scope="out_of_scope"
+    )
+    state = {
+        "history": [
+            _entry(
+                1,
+                findings=[fixed_nit, in_scope, out_of_scope],
+                addressed=[
+                    {"file": "n.py", "line": 2, "summary": "typo in log", "fixed_from": "nit"},
+                    {
+                        "file": "s.py",
+                        "line": 4,
+                        "summary": "rename flag",
+                        "fixed_from": "suggestion",
+                    },
+                ],
+            )
+        ]
+    }
+
+    fixed = panel_history(state)["fixed"]
+
+    assert [(f["summary"], f.get("detail"), f.get("reviewers")) for f in fixed] == [
+        ("typo in log", "says recieve", ["comments"]),
+        ("rename flag", None, None),
     ]
 
 

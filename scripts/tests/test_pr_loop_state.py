@@ -1259,6 +1259,7 @@ _DEMOTION = {
         ({"reason": "dropped"}, "'reason' must be one of"),
         ({"reason": ["not_a_problem"]}, "'reason' must be one of"),
         ({"iteration": 7}, "unexpected field"),
+        ({"note": {"why": "caller validates"}}, "'note' must be a string"),
     ],
 )
 def test_append_history_entry_rejects_malformed_demotions(
@@ -1268,6 +1269,20 @@ def test_append_history_entry_rejects_malformed_demotions(
         append_history_entry(
             state={"status": "running", "iteration": 1, "history": []},
             entry=make_history_entry(demoted=[{**_DEMOTION, **change}]),
+        )
+
+
+@pytest.mark.parametrize(
+    ("demoted", "message"),
+    [(None, "demoted must be a list"), ([[]], "demoted entries must be objects")],
+)
+def test_append_history_entry_rejects_a_malformed_demoted_list(
+    demoted: object, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        append_history_entry(
+            state={"status": "running", "iteration": 1, "history": []},
+            entry=make_history_entry(demoted=demoted),
         )
 
 

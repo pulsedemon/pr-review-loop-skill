@@ -255,9 +255,15 @@ def _validate_panel_selection(panel_selection: Any) -> None:
             raise StateValidationError(f"panel_selection.{field} must be a list of strings")
 
 
-def _validate_demoted(demoted: Any) -> None:
-    """Hold demoted[] to its schema; the objection check reads a malformed line as none."""
-    for record in _optional_list(demoted, "demoted"):
+def validate_demoted(demoted: Any) -> None:
+    """Check demoted[] records field by field against templates/state.schema.json.
+
+    §4c and §4d.0.5 run this through promote_findings.py before any edit, because the
+    objection check would otherwise read a malformed record as no objection.
+    """
+    if not isinstance(demoted, list):
+        raise StateValidationError("demoted must be a list")
+    for record in demoted:
         if not isinstance(record, dict):
             raise StateValidationError("demoted entries must be objects")
         unexpected = sorted(set(record) - DEMOTION_KEYS)
@@ -273,12 +279,12 @@ def _validate_demoted(demoted: Any) -> None:
         line = record.get("line")
         if isinstance(line, bool) or not isinstance(line, int) or line < 1:
             raise StateValidationError("demoted entry field 'line' must be an integer >= 1")
-        if (
-            not isinstance(record.get("reason"), str)
-            or record["reason"] not in ALLOWED_DEMOTION_REASONS
-        ):
+        reason = record.get("reason")
+        if not isinstance(reason, str) or reason not in ALLOWED_DEMOTION_REASONS:
             allowed = ", ".join(sorted(ALLOWED_DEMOTION_REASONS))
             raise StateValidationError(f"demoted entry field 'reason' must be one of: {allowed}")
+        if "note" in record and not isinstance(record["note"], str):
+            raise StateValidationError("demoted entry field 'note' must be a string")
 
 
 def _validate_non_negative_int(value: Any, label: str) -> None:
@@ -446,7 +452,8 @@ def append_history_entry(
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
     _validate_panel_selection(entry["panel_selection"])
-    _validate_demoted(entry.get("demoted"))
+    if "demoted" in entry:
+        validate_demoted(entry["demoted"])
     if "reviewers_completed" in entry:
         reviewers_completed = entry["reviewers_completed"]
         if (
@@ -615,17 +622,16 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
             if f.get("severity") == "blocker" and f.get("scope") == "in_scope":
                 out["fixed"].append(_fixed_item(f, iteration, commit))
         for record in (a for a in addressed if isinstance(a, dict)):
-            finding = next(
-                (
-                    f
-                    for f in findings
-                    if f.get("scope") == "in_scope"
-                    and f.get("severity") == record.get("promoted_from", record.get("fixed_from"))
-                    and all(f.get(k) == record.get(k) for k in ("file", "line", "summary"))
-                ),
-                None,
-            )
-            out["fixed"].append(_fixed_item(finding or record, iteration, commit))
+            # promotions come only from in-scope findings; a required fix can be either scope
+            matches = [
+                f
+                for f in findings
+                if ("fixed_from" in record or f.get("scope") == "in_scope")
+                and f.get("severity") == record.get("promoted_from", record.get("fixed_from"))
+                and all(f.get(k) == record.get(k) for k in ("file", "line", "summary"))
+            ]
+            source = matches[0] if len(matches) == 1 else record
+            out["fixed"].append(_fixed_item(source, iteration, commit))
     return out
 
 

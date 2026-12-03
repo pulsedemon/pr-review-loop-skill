@@ -862,7 +862,7 @@ for c in cases:
   [[ "$output" == *'"suggestions"'* ]]
 }
 
-@test "demoted[] with non-int line is treated as no objection (no traceback)" {
+@test "demoted[] with non-int line stops synthesis instead of reading as no objection" {
   make_tmp_repo
   mkdir -p src
   for i in $(seq 1 50); do echo "// line $i foo"; done > src/a.ts
@@ -882,12 +882,12 @@ for c in cases:
     }]
   }'
   run promote "$input"
-  [[ "$status" -eq 0 ]]
+  [[ "$status" -eq 2 ]]
   [[ "$output" != *"Traceback"* ]]
-  [[ "$output" == *'evidence_gated_solo_adversary'* ]]
+  [[ "$output" == *"'line' must be an integer >= 1"* ]]
 }
 
-@test "demoted[] with null line is treated as no objection (no traceback)" {
+@test "demoted[] with null line stops synthesis instead of reading as no objection" {
   make_tmp_repo
   mkdir -p src
   for i in $(seq 1 50); do echo "// line $i foo"; done > src/a.ts
@@ -907,9 +907,9 @@ for c in cases:
     }]
   }'
   run promote "$input"
-  [[ "$status" -eq 0 ]]
+  [[ "$status" -eq 2 ]]
   [[ "$output" != *"Traceback"* ]]
-  [[ "$output" == *'evidence_gated_solo_adversary'* ]]
+  [[ "$output" == *"'line' must be an integer >= 1"* ]]
 }
 
 @test "finding_evidence with non-int line routes to deferred with controlled reason" {
