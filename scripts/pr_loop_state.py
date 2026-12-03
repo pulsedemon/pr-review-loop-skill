@@ -189,7 +189,7 @@ def load_state(path: str | Path) -> dict[str, Any]:
     return data
 
 
-def _json_deep_copy(value: Any) -> Any:
+def json_deep_copy(value: Any) -> Any:
     return json.loads(json.dumps(value))
 
 
@@ -369,14 +369,14 @@ def apply_pr_scope_update(
     if not isinstance(state, dict):
         raise StateValidationError("state must be an object")
     _validate_optional_status(status)
-    updated = _json_deep_copy(state)
+    updated = json_deep_copy(state)
     if pr_scope is None:
         updated.pop("pr_scope", None)
     else:
         if not isinstance(pr_scope, dict):
             raise StateValidationError("pr_scope update must be an object or null")
         _validate_pr_scope_update(pr_scope)
-        updated["pr_scope"] = _json_deep_copy(pr_scope)
+        updated["pr_scope"] = json_deep_copy(pr_scope)
     if status is not None:
         updated["status"] = status
     return updated
@@ -443,11 +443,11 @@ def append_history_entry(
         if missing:
             raise StateValidationError("missing fresh comment dispositions: " + ", ".join(missing))
 
-    updated = _json_deep_copy(state)
+    updated = json_deep_copy(state)
     if comment_updates is not None:
         updated_ledger = {receipt["id"]: receipt for receipt in ledger}
         updated_ledger.update({receipt["id"]: receipt for receipt in comment_updates})
-        updated["comment_ledger"] = _json_deep_copy(list(updated_ledger.values()))
+        updated["comment_ledger"] = json_deep_copy(list(updated_ledger.values()))
     history = updated.get("history")
     if history is None:
         history = []
@@ -457,7 +457,7 @@ def append_history_entry(
 
     current_iteration = _validated_iteration(updated, require_present=False)
     next_iteration = current_iteration + 1
-    entry_copy = _json_deep_copy(entry)
+    entry_copy = json_deep_copy(entry)
     explicit_iteration = entry_copy.get("iteration")
     if explicit_iteration is not None and explicit_iteration != next_iteration:
         raise StateValidationError(
@@ -850,30 +850,35 @@ def build_terminal_metric(
     }
 
 
-def _print_json(payload: dict[str, Any] | bool) -> int:
+def print_json(payload: dict[str, Any] | bool) -> int:
     json.dump(payload, sys.stdout, separators=(",", ":"), sort_keys=True)
     sys.stdout.write("\n")
     return 0
 
 
-def write_state_file(path: str | Path, payload: dict[str, Any]) -> None:
-    """Atomically write state.json using the canonical compact format."""
+def atomic_write_text(target: Path, text: str, label: str) -> None:
+    """Replace target with text via a sibling temp file; the temp file never outlives a failure."""
 
-    target = Path(path)
     try:
         fd, tmp_name = tempfile.mkstemp(prefix=".pr-loop-", dir=target.parent)
     except OSError as exc:
-        raise StateValidationError(f"failed to write state.json ({exc})") from exc
+        raise StateValidationError(f"failed to write {label} ({exc})") from exc
 
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, separators=(",", ":"), sort_keys=True)
-            fh.write("\n")
+            fh.write(text)
         tmp_path.replace(target)
     except OSError as exc:
         tmp_path.unlink(missing_ok=True)
-        raise StateValidationError(f"failed to write state.json ({exc})") from exc
+        raise StateValidationError(f"failed to write {label} ({exc})") from exc
+
+
+def write_state_file(path: str | Path, payload: dict[str, Any]) -> None:
+    """Atomically write state.json using the canonical compact format."""
+
+    text = json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n"
+    atomic_write_text(Path(path), text, "state.json")
 
 
 def _load_json_arg(raw: str, label: str) -> Any:
@@ -942,7 +947,7 @@ def _main(argv: list[str] | None = None) -> int:
             meta = _load_json_arg(args.meta_json, "meta")
             if not isinstance(meta, dict):
                 raise StateValidationError("meta JSON must be an object")
-            return _print_json(
+            return print_json(
                 build_initial_state(
                     owner=args.owner,
                     repo=args.repo,
@@ -955,9 +960,9 @@ def _main(argv: list[str] | None = None) -> int:
 
         state = load_state(args.state)
         if args.command == "completion-marker":
-            return _print_json(has_completion_marker(state))
+            return print_json(has_completion_marker(state))
         if args.command == "resume-decision":
-            return _print_json(
+            return print_json(
                 resume_decision(
                     state=state,
                     current_head=args.current_head,
@@ -984,9 +989,9 @@ def _main(argv: list[str] | None = None) -> int:
                 comment_updates=comment_updates,
             )
             write_state_file(args.state, updated)
-            return _print_json(updated)
+            return print_json(updated)
         if args.command == "iteration-metric":
-            return _print_json(
+            return print_json(
                 build_iteration_metric(
                     state=state,
                     owner=args.owner,
@@ -995,7 +1000,7 @@ def _main(argv: list[str] | None = None) -> int:
                     timestamp=args.timestamp,
                 )
             )
-        return _print_json(
+        return print_json(
             build_terminal_metric(
                 state=state,
                 terminal_status=args.terminal_status,

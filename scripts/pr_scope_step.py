@@ -5,9 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +13,10 @@ from _json_args import load_json_or_file
 from pr_loop_state import (  # type: ignore[import-not-found]
     StateValidationError,
     apply_pr_scope_update,
+    atomic_write_text,
+    json_deep_copy,
     load_state,
+    print_json,
     write_state_file,
 )
 from validate_pr_scope_output import (  # type: ignore[import-not-found]
@@ -108,10 +109,6 @@ def _parse_excluded_paths(stderr: str) -> list[str]:
     return excluded
 
 
-def _copy_pr_scope_record(pr_scope: dict[str, Any]) -> dict[str, Any]:
-    return json.loads(json.dumps(pr_scope))
-
-
 def _with_reused_existing_count(
     outcome: dict[str, Any], *, reused_existing_count: bool
 ) -> dict[str, Any]:
@@ -138,7 +135,7 @@ def plan_pr_scope_step(
     if existing_pr_scope is not None:
         if not isinstance(existing_pr_scope, dict):
             raise PrScopeStepError("existing pr_scope must be an object")
-        pr_scope = _copy_pr_scope_record(existing_pr_scope)
+        pr_scope = json_deep_copy(existing_pr_scope)
         user_decision = pr_scope.get("user_decision")
         if user_decision in {"not_prompted", "declined_agent", "agent_failed", "continue"}:
             return _with_reused_existing_count(
@@ -178,7 +175,7 @@ def _step_two_outcome(pr_scope: dict[str, Any], mode: str, *, threshold: int) ->
     new_loc_total = _coerce_int(pr_scope.get("new_loc_total"), "pr_scope.new_loc_total")
     threshold = _require_positive_int(threshold, "threshold")
 
-    updated = _copy_pr_scope_record(pr_scope)
+    updated = json_deep_copy(pr_scope)
     updated["threshold"] = threshold
     if new_loc_total <= threshold and mode != "true":
         updated["verdict"] = "under_threshold"
@@ -203,7 +200,7 @@ def finalize_pr_scope_decision(
             f"(got '{user_decision}')"
         )
 
-    updated = _copy_pr_scope_record(pr_scope)
+    updated = json_deep_copy(pr_scope)
     if agent_errors:
         updated["agent_errors"] = agent_errors
 
@@ -292,7 +289,7 @@ def persist_pr_scope_outcome(
     try:
         state = apply_pr_scope_update(
             state=state,
-            pr_scope=_copy_pr_scope_record(pr_scope),
+            pr_scope=pr_scope,
             status=outcome.get("status"),
         )
     except StateValidationError as exc:
@@ -306,31 +303,11 @@ def persist_pr_scope_outcome(
         raise PrScopeStepError(f"failed to write state file ({exc})") from exc
 
     try:
-        pr_scope_tmp = _write_temp_json(pr_scope_file, pr_scope_payload, "pr_scope file")
-        pr_scope_tmp.replace(pr_scope_file)
-    except PrScopeStepError:
+        atomic_write_text(pr_scope_file, pr_scope_payload, "pr_scope file")
+    except StateValidationError as exc:
         _restore_original_state(state_file, original_state)
-        raise
-    except OSError as exc:
-        _restore_original_state(state_file, original_state)
-        raise PrScopeStepError(f"failed to write pr_scope file ({exc})") from exc
+        raise PrScopeStepError(str(exc)) from exc
     return state
-
-
-def _write_temp_json(target: Path, payload: str, label: str) -> Path:
-    try:
-        fd, tmp_name = tempfile.mkstemp(prefix=".pr-loop-", dir=target.parent)
-    except OSError as exc:
-        raise PrScopeStepError(f"failed to write {label} ({exc})") from exc
-
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(payload)
-    except OSError as exc:
-        tmp_path.unlink(missing_ok=True)
-        raise PrScopeStepError(f"failed to write {label} ({exc})") from exc
-    return tmp_path
 
 
 def _restore_original_state(target: Path, payload: str | None) -> None:
@@ -338,18 +315,11 @@ def _restore_original_state(target: Path, payload: str | None) -> None:
         if payload is None:
             target.unlink(missing_ok=True)
             return
-        tmp_path = _write_temp_json(target, payload, "state restore file")
-        tmp_path.replace(target)
-    except (OSError, PrScopeStepError) as exc:
+        atomic_write_text(target, payload, "state restore file")
+    except (OSError, StateValidationError) as exc:
         raise PrScopeStepError(
             f"failed to restore original state after pr_scope write failure ({exc})"
         ) from exc
-
-
-def _print_json(payload: dict[str, Any]) -> int:
-    json.dump(payload, sys.stdout, separators=(",", ":"), sort_keys=True)
-    sys.stdout.write("\n")
-    return 0
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -406,7 +376,7 @@ def _main(argv: list[str] | None = None) -> int:
                 )
             except UnicodeDecodeError as exc:
                 raise PrScopeStepError(f"failed to read count file ({exc})") from exc
-            return _print_json(
+            return print_json(
                 plan_pr_scope_step(
                     pr_scope_mode=args.pr_scope_mode,
                     threshold=args.threshold,
@@ -437,7 +407,7 @@ def _main(argv: list[str] | None = None) -> int:
                 raise PrScopeStepError("pr_scope JSON must be an object")
             if gate_result is not None and not isinstance(gate_result, dict):
                 raise PrScopeStepError("gate_result JSON must be an object")
-            return _print_json(
+            return print_json(
                 finalize_pr_scope_decision(
                     pr_scope=pr_scope,
                     user_decision=args.user_decision,
@@ -455,7 +425,7 @@ def _main(argv: list[str] | None = None) -> int:
         )
         if not isinstance(outcome, dict):
             raise PrScopeStepError("outcome JSON must be an object")
-        return _print_json(
+        return print_json(
             persist_pr_scope_outcome(
                 state_path=args.state,
                 pr_scope_path=args.pr_scope_path,
