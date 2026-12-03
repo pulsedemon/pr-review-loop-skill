@@ -64,7 +64,7 @@ Only runs when §4d.0 returned findings. Invoke `scripts/promote_findings.py` on
 
 ```bash
 jq --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjson dem "$demoted" \
-  '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem}' \
+  '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:([.history[]?.demoted[]?] + $dem)}' \
   "$(git rev-parse --git-dir)/pr-loop/state.json" \
   | python3 "$SKILL_ROOT/scripts/promote_findings.py"
 ```

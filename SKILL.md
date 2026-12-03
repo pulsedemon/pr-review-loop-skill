@@ -156,7 +156,7 @@ Launch the panel as one batch: build every persona's prompt first, then issue on
 - PR metadata + body + linked ticket content
 - The diff
 - The changed file list, plus this iteration's head SHA (§4a); see [`reviewers/_working_tree_addendum.md`](reviewers/_working_tree_addendum.md)
-- Its persona prompt from `reviewers/<name>.md`, plus `loop_history` from `scripts/pr_loop_state.py panel-history --state <state.json>` (rules: [`reviewers/_loop_history_addendum.md`](reviewers/_loop_history_addendum.md))
+- Its persona prompt from `reviewers/<name>.md`, plus `loop_history` from `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>` (rules: [`reviewers/_loop_history_addendum.md`](reviewers/_loop_history_addendum.md))
 
 Each reviewer MUST return strict JSON matching `reviewers/output.schema.json` (object: `reviewer`, `verdict` ∈ {`approve`, `request_changes`, `comment`}, `findings[]`). The schema is canonical for required-vs-optional finding fields, including the `scope == "in_scope"` rule that requires `file`/`line`/`detail`. §4c validates each response with `scripts/validate_reviewer_output.py --reviewer <dispatched persona>` before synthesis; receipt and failure handling: [`docs/reviewer-orchestration.md`](docs/reviewer-orchestration.md#completed-reviewer-responses).
 
@@ -208,7 +208,7 @@ Spawn one subagent using `reviewers/adversary.md` (5 inputs, fifth shaped by `ad
 
 ##### 4d.0.5 Re-synthesize after adversary
 
-Runs only when §4d.0 returned findings. Inputs: panel findings, adversary findings, this iteration's `demoted[]`. Output: merged `{blockers, suggestions, nits, addressed, deferred}` with `promotion_reason` on each promoted/deferred entry. Branches: merged blockers > 0 → §4e (iteration budget checked before edits); merged blockers == 0 → §4d.1 (approval) or §4e with pre-merge list (forced). Knobs: `suggestion_promotion_threshold`, `adversary_promotion`, `adversary_solo_promotion`. Mechanics (matcher + three promotion paths + evidence-gate verification): [`docs/adversary.md`](docs/adversary.md), [`docs/synthesis.md`](docs/synthesis.md).
+Runs only when §4d.0 returned findings. Inputs: panel findings, adversary findings, `demoted[]` from this and earlier iterations. Output: merged `{blockers, suggestions, nits, addressed, deferred}` with `promotion_reason` on each promoted/deferred entry. Branches: merged blockers > 0 → §4e (iteration budget checked before edits); merged blockers == 0 → §4d.1 (approval) or §4e with pre-merge list (forced). Knobs: `suggestion_promotion_threshold`, `adversary_promotion`, `adversary_solo_promotion`. Mechanics (matcher + three promotion paths + evidence-gate verification): [`docs/adversary.md`](docs/adversary.md), [`docs/synthesis.md`](docs/synthesis.md).
 
 ##### 4d.1 Final CI check (only when reviewers approve)
 

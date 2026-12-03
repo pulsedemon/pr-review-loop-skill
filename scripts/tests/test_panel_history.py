@@ -70,54 +70,6 @@ def test_demotions_from_every_earlier_iteration_keep_iteration_and_note() -> Non
     ]
 
 
-def test_settled_severity_comes_from_the_matching_suggestion_or_nit() -> None:
-    reworded = _finding("nit", "f.py", 40, "consider splitting", reviewer="readability")
-    unmatched = _demotion("g.py", 7, "too long", "readability", "synthesis_demoted")
-    state = {
-        "history": [
-            _entry(
-                1,
-                findings=[reworded],
-                demoted=[
-                    _demotion(
-                        "f.py", 40, "function is 299 lines", "readability", "synthesis_demoted"
-                    ),
-                    unmatched,
-                ],
-            )
-        ]
-    }
-
-    demoted = panel_history(state)["demoted"]
-
-    assert demoted[0]["severity"] == "nit"
-    assert "severity" not in demoted[1]
-
-
-def test_settled_severity_ignores_blockers_and_ambiguous_matches() -> None:
-    merged_blocker = _finding("blocker", "m.py", 5, "endorsed", reviewer="tests")
-    twins = [
-        _finding("suggestion", "t.py", 2, "first", reviewer="tests"),
-        _finding("nit", "t.py", 2, "second", reviewer="tests"),
-    ]
-    state = {
-        "history": [
-            _entry(
-                1,
-                findings=[merged_blocker, *twins],
-                demoted=[
-                    _demotion("m.py", 5, "endorsed", "tests", "synthesis_demoted"),
-                    _demotion("t.py", 2, "twin", "tests", "synthesis_demoted"),
-                ],
-            )
-        ]
-    }
-
-    demoted = panel_history(state)["demoted"]
-
-    assert ["severity" in d for d in demoted] == [False, False]
-
-
 def test_fixed_holds_in_scope_blockers_from_committed_iterations_only() -> None:
     fixed_blocker = _finding(
         "blocker", "q.py", 10, "reentry", detail="nested call", suggested_fix="guard"
@@ -156,8 +108,14 @@ def test_fixed_holds_in_scope_blockers_from_committed_iterations_only() -> None:
 
 def test_fixed_includes_promoted_suggestions_even_when_also_demoted() -> None:
     promoted = _finding(
-        "suggestion", "h.py", 5, "duplicate id set", source_reviewers=["yagni", "adversary"]
+        "suggestion",
+        "h.py",
+        5,
+        "duplicate id set",
+        source_reviewers=["yagni", "adversary"],
+        detail="rows already hold the ids",
     )
+    neighbour = _finding("nit", "h.py", 5, "rename the set", detail="unrelated")
     promotion = {
         "file": "h.py",
         "line": 5,
@@ -171,7 +129,7 @@ def test_fixed_includes_promoted_suggestions_even_when_also_demoted() -> None:
         "history": [
             _entry(
                 1,
-                findings=[promoted],
+                findings=[neighbour, promoted],
                 demoted=[_demotion("h.py", 5, "duplicate id set", "yagni", "synthesis_demoted")],
                 addressed=[promotion, {"summary": "fixed typo", "fixed_from": "nit"}],
             )
@@ -180,9 +138,9 @@ def test_fixed_includes_promoted_suggestions_even_when_also_demoted() -> None:
 
     fixed = panel_history(state)["fixed"]
 
-    assert [(f["summary"], f.get("reviewers")) for f in fixed] == [
-        ("duplicate id set", ["adversary", "yagni"]),
-        ("fixed typo", None),
+    assert [(f["summary"], f.get("reviewers"), f.get("detail")) for f in fixed] == [
+        ("duplicate id set", ["adversary", "yagni"], "rows already hold the ids"),
+        ("fixed typo", None, None),
     ]
 
 

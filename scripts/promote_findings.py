@@ -19,7 +19,7 @@ Other required top-level fields (both modes):
   suggestion_promotion_threshold: int (>=0); 0 disables multi_source promotion
   adversary_promotion:            bool; false disables suggestion endorsement promotion
   adversary_solo_promotion:       bool; false disables the solo-adversary path
-  demoted:                        list of this iteration's demoted entries
+  demoted:                        demoted entries from this and earlier iterations
 
 Emits a single JSON object on stdout with:
 

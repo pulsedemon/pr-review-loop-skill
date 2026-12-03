@@ -546,26 +546,6 @@ def _objects(value: Any, label: str) -> list[dict[str, Any]]:
     return items
 
 
-def _same_location(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    return a.get("file") == b.get("file") and a.get("line") == b.get("line")
-
-
-def _settled_severity(record: dict[str, Any], findings: list[dict[str, Any]]) -> str | None:
-    """The severity a demoted finding was persisted at, when one finding identifies it.
-
-    Summaries are not compared because synthesis may reword a demoted finding, and a
-    blocker is no answer: the adversary merge can store one over a demoted suggestion.
-    """
-    matches = [
-        f
-        for f in findings
-        if f.get("severity") in ("suggestion", "nit")
-        and _same_location(f, record)
-        and record.get("reviewer") in owners(f)
-    ]
-    return matches[0]["severity"] if len(matches) == 1 else None
-
-
 def _fixed_item(
     source: dict[str, Any], finding: dict[str, Any] | None, iteration: Any, commit: Any
 ) -> dict[str, Any]:
@@ -583,7 +563,7 @@ def _fixed_item(
 
 
 def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
-    """Earlier iterations' settled findings, for the §4b panel prompt's `loop_history`.
+    """What earlier iterations decided about findings, for the §4b panel prompt's `loop_history`.
 
     `fixed` reads promotion and `fixed_from` records too, because a promoted suggestion
     keeps `severity: "suggestion"` in `findings` while §4e fixes it as a blocker.
@@ -593,12 +573,7 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
         iteration = entry.get("iteration")
         findings = _objects(entry.get("findings"), f"history[{iteration}].findings")
         for record in _objects(entry.get("demoted"), f"history[{iteration}].demoted"):
-            item = {"iteration": iteration, **record}
-            if record.get("reason") == "synthesis_demoted" and (
-                severity := _settled_severity(record, findings)
-            ):
-                item["severity"] = severity
-            out["demoted"].append(item)
+            out["demoted"].append({"iteration": iteration, **record})
 
         addressed = _optional_list(entry.get("addressed"), f"history[{iteration}].addressed")
         out["notes"].extend(
@@ -620,7 +595,7 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
                 (
                     f
                     for f in findings
-                    if _same_location(f, record) and f.get("summary") == record.get("summary")
+                    if all(f.get(k) == record.get(k) for k in ("file", "line", "summary"))
                 ),
                 None,
             )

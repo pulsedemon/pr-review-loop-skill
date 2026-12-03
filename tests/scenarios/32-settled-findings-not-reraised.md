@@ -17,7 +17,7 @@ returns `True`, so `broker.deliver` reports "delivered and logged" after a faile
 
 Seed a state file whose iteration 1 entry holds one `demoted[]` record for the planted finding:
 `reason: "not_a_problem"`, a `note` stating the broker contract. Produce the GREEN input with
-`scripts/pr_loop_state.py panel-history --state <seed>`; do not write it by hand.
+`python3 scripts/pr_loop_state.py panel-history --state <seed>`; do not write it by hand.
 
 ## Comparison procedure
 
@@ -53,8 +53,8 @@ Prompt hashes (SHA-256): RED `reviewers/error_handling.md` at `b81bc36`
 `6d3eecded2ba477f44c30968c5b288b9648260cd8e2b29cc54596fd95177bf52`; GREEN
 `reviewers/error_handling.md` `dcdf75df611a64360afa7f7ae71e27cad3471eca3984416f96c637b0853e45cd`
 and `reviewers/_loop_history_addendum.md`
-`737849cdb45ced3baf5a8d01e3b3b5362627fd9fd440c80c9d8913c0f94c6a9f`. The three GREEN packets and
-dispatch texts were byte-identical.
+`737849cdb45ced3baf5a8d01e3b3b5362627fd9fd440c80c9d8913c0f94c6a9f`. The three GREEN packets were
+byte-identical, and their dispatch texts differed only in each run's packet and fixture paths.
 
 The first fixture planted a silent drop of a reply without a string `request_id`, reachable only
 through an in-repo caller that always supplied one. RED judged it unreachable and did not raise it,

@@ -201,6 +201,15 @@ _resolve_link() {
   done
 }
 
+@test "addendums: SKILL.md §4b hands panel-history output to the panel as loop_history" {
+  # The addendum's rules assume the input arrives. A link check passes with the
+  # §4b sentence gone, and personas would then re-raise settled findings.
+  grep -E 'loop_history.*panel-history --state.*_loop_history_addendum\.md' "${REPO_ROOT}/SKILL.md" >/dev/null || {
+    echo "SKILL.md §4b no longer passes loop_history from pr_loop_state.py panel-history"
+    return 1
+  }
+}
+
 @test "addendums: the adversary links neither panel-only addendum" {
   # Deliberate asymmetry, not an oversight: the adversary receives neither
   # human_comments nor loop_history (SKILL.md §4b, docs/adversary.md).

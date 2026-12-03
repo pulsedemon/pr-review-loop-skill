@@ -18,7 +18,7 @@ After dedupe, the synthesizer hands the findings to `scripts/promote_findings.py
 
 ```bash
 jq --argjson f "$findings" --argjson dem "$demoted" \
-  '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem}' \
+  '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:([.history[]?.demoted[]?] + $dem)}' \
   "$(git rev-parse --git-dir)/pr-loop/state.json" \
   | python3 "$SKILL_ROOT/scripts/promote_findings.py"
 ```
@@ -30,7 +30,7 @@ The three promotion paths, applied in order per `suggestion`:
 
 1. **Adversary endorsement** (`promotion_reason: "adversary_endorsed"`, `promoted_by: "adversary"`): `"adversary" in source_reviewers` AND `len(set(source_reviewers)) >= 2`. Promotes regardless of `suggestion_promotion_threshold`. Disabled when `adversary_promotion=false`.
 2. **Multi-source** (`promotion_reason: "multi_source"`, `promoted_by: "multi-persona"`): `len(set(source_reviewers)) >= suggestion_promotion_threshold > 0`.
-3. **Evidence-gated solo-adversary** (`promotion_reason: "evidence_gated_solo_adversary"`, `promoted_by: "adversary"`): `source_reviewers == ["adversary"]` AND severity `suggestion`, scope `in_scope`, `finding_evidence` present and well-formed, no entry in this iteration's `demoted[]` with same `file` and `abs(line - finding_evidence.line) <= 5`. On promotion, the script verifies the evidence against the working tree (file exists, line in range, symbol/snippet present). On any verification failure: the finding lands in `deferred[]` with `promotion_reason: "evidence_verification_failed"`. Disabled when `adversary_solo_promotion=false`.
+3. **Evidence-gated solo-adversary** (`promotion_reason: "evidence_gated_solo_adversary"`, `promoted_by: "adversary"`): `source_reviewers == ["adversary"]` AND severity `suggestion`, scope `in_scope`, `finding_evidence` present and well-formed, no entry in this or an earlier iteration's `demoted[]` with same `file` and `abs(line - finding_evidence.line) <= 5`. On promotion, the script verifies the evidence against the working tree (file exists, line in range, symbol/snippet present). On any verification failure: the finding lands in `deferred[]` with `promotion_reason: "evidence_verification_failed"`. Disabled when `adversary_solo_promotion=false`.
 
 What does NOT get promoted:
 
@@ -62,7 +62,7 @@ When the synthesizer drops a finding as not-a-problem or demotes a `blocker` to 
 {"file": "src/a.ts", "line": 42, "summary": "unchecked json.loads", "reviewer": "security", "reason": "not_a_problem", "note": "input is controlled by caller"}
 ```
 
-`reason` is `"not_a_problem"` (dropped entirely) or `"synthesis_demoted"` (downgraded blocker → suggestion or blocker → nit). `note` is optional but recommended. Persist `demoted[]` to `history[].demoted[]` at iteration end alongside `findings`, `addressed`, `deferred`. Later panels receive these records through `loop_history` ([`reviewers/_loop_history_addendum.md`](../reviewers/_loop_history_addendum.md)), so a missing record lets a settled finding come back. §4d.0.5 reads this iteration's `demoted[]` to detect panelist objection: an absent or empty `demoted[]` is treated as "no panelist objected", so a forgotten record may let an unfounded adversary suggestion auto-promote.
+`reason` is `"not_a_problem"` (dropped entirely) or `"synthesis_demoted"` (downgraded blocker → suggestion or blocker → nit). `note` is optional but recommended. Persist `demoted[]` to `history[].demoted[]` at iteration end alongside `findings`, `addressed`, `deferred`. Later panels receive these records through `loop_history` ([`reviewers/_loop_history_addendum.md`](../reviewers/_loop_history_addendum.md)), so a missing record lets a settled finding come back. §4d.0.5 reads `demoted[]` from this and every earlier iteration to detect panelist objection, since a later panel withholds a settled finding instead of raising it again: an absent or empty `demoted[]` is treated as "no panelist objected", so a forgotten record may let an unfounded adversary suggestion auto-promote.
 
 ## Synthesis knobs
 
