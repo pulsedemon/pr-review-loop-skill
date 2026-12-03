@@ -101,6 +101,29 @@ JSON'
   [[ "$(jq -r .pr_number .git/pr-loop/state.json)" == "42" ]]
 }
 
+@test "refuses an unfinished loop for the same PR number in another owner or repo" {
+  run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 0 ]]
+  run bash "${SCRIPTS}/state_init.sh" o other 42
+  [[ "$status" -eq 5 ]]
+  [[ "$output" == *"unfinished loop for a different PR (#42) in o/r"* ]]
+  run bash "${SCRIPTS}/state_init.sh" other r 42
+  [[ "$status" -eq 5 ]]
+  [[ "$output" == *"unfinished loop for a different PR (#42) in o/r"* ]]
+  jq -e '.owner == "o" and .repo == "r"' .git/pr-loop/state.json
+}
+
+@test "a malformed completion marker exits 5 and keeps the state" {
+  run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 0 ]]
+  local state=".git/pr-loop/state.json"
+  jq '.completed_at = "not-a-date"' "$state" > "$state.tmp" && mv "$state.tmp" "$state"
+  run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 5 ]]
+  [[ "$output" == *"completed_at must be a timestamp with a timezone"* ]]
+  [[ "$(jq -r .completed_at "$state")" == "not-a-date" ]]
+}
+
 @test "a completed loop's state for a different PR is replaced" {
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]

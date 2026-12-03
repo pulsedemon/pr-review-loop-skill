@@ -20,15 +20,16 @@ python3 "$SKILL_ROOT/scripts/pr_loop_state.py" resume-decision \
   --current-head "$CURRENT_HEAD" --remote-head "$REMOTE_HEAD"
 ```
 
-pass `--dirty` when `git status --porcelain` is non-empty. output is
-`{terminal_status, reason, next_iteration}`; only a null terminal status permits
-resume. malformed state exits 2 and maps to `SETUP_ERROR`.
+output is `{terminal_status, reason, next_iteration}`; only a null terminal
+status permits resume. malformed state exits 2 and maps to `SETUP_ERROR`.
 
 - empty history requires both heads to equal `initial_head_sha`; start iteration 1.
 - completed history requires both heads to equal the latest `head_sha_after`;
   start the next completed iteration number.
-- dirty checkout, a rewind to `head_sha_before`, and unrecorded local or remote
-  commits return `EXTERNAL_PUSH`. the loop does not infer who made those changes.
+- a rewind to `head_sha_before` and unrecorded local or remote commits return
+  `EXTERNAL_PUSH`. the loop does not infer who made those changes.
+- a dirty checkout never reaches the decision: `fetch_pr.sh` exits 12 before
+  asking for it.
 - a recorded scope abort returns `SCOPE_SPLIT_RECOMMENDED`; otherwise exhausted
   iteration budget returns `MAX_ITERATIONS` before another review.
 

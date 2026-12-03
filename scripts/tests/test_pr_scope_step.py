@@ -35,6 +35,14 @@ _SPLIT_PER_FILE = [
 ]
 
 
+_UNDER_THRESHOLD_PR_SCOPE = {
+    "threshold": 1000,
+    "new_loc_total": 282,
+    "verdict": "under_threshold",
+    "user_decision": "not_prompted",
+}
+
+
 def make_pr_scope_record(*, include_defaults: bool = True, **updates: object) -> dict[str, object]:
     record: dict[str, object] = {"threshold": 1000, "new_loc_total": 1248}
     if include_defaults:
@@ -61,6 +69,10 @@ def make_request_split_gate_result(**updates: object) -> dict[str, object]:
     }
     result.update(updates)
     return result
+
+
+_FINALIZE_PR_SCOPE_JSON = json.dumps(make_pr_scope_record())
+_FINALIZE_GATE_RESULT_JSON = json.dumps(make_request_split_gate_result())
 
 
 def test_plan_pr_scope_step_requires_count_streams_on_fresh_run() -> None:
@@ -512,7 +524,7 @@ def test_finalize_pr_scope_decision_merges_request_split_abort() -> None:
 
 
 def test_finalize_pr_scope_decision_rejects_gate_result_without_gate_field() -> None:
-    with pytest.raises(PrScopeStepError, match="gate_result.gate must equal"):
+    with pytest.raises(PrScopeStepError, match="payload.gate must equal"):
         finalize_pr_scope_decision(
             pr_scope=make_pr_scope_record(),
             gate_result={"verdict": "atomic", "summary": "One change."},
@@ -521,7 +533,7 @@ def test_finalize_pr_scope_decision_rejects_gate_result_without_gate_field() -> 
 
 
 def test_finalize_pr_scope_decision_rejects_invalid_gate_verdict() -> None:
-    with pytest.raises(PrScopeStepError, match="gate_result.verdict"):
+    with pytest.raises(PrScopeStepError, match="payload.verdict"):
         finalize_pr_scope_decision(
             pr_scope=make_pr_scope_record(),
             gate_result={
@@ -544,7 +556,7 @@ def test_finalize_pr_scope_decision_rejects_missing_or_blank_summary(
     if summary is not None:
         gate_result["summary"] = summary
 
-    with pytest.raises(PrScopeStepError, match="gate_result.summary"):
+    with pytest.raises(PrScopeStepError, match="payload.summary"):
         finalize_pr_scope_decision(
             pr_scope=make_pr_scope_record(),
             gate_result=gate_result,
@@ -695,12 +707,7 @@ def test_persist_pr_scope_outcome_rejects_unknown_action(tmp_path) -> None:
             pr_scope_path=pr_scope_path,
             outcome={
                 "action": "typo",
-                "pr_scope": {
-                    "threshold": 1000,
-                    "new_loc_total": 282,
-                    "verdict": "under_threshold",
-                    "user_decision": "not_prompted",
-                },
+                "pr_scope": _UNDER_THRESHOLD_PR_SCOPE,
             },
         )
 
@@ -741,12 +748,7 @@ def test_persist_pr_scope_outcome_leaves_state_unchanged_if_pr_scope_write_fails
             pr_scope_path=tmp_path / "missing-dir" / "pr-scope.json",
             outcome={
                 "action": "continue",
-                "pr_scope": {
-                    "threshold": 1000,
-                    "new_loc_total": 282,
-                    "verdict": "under_threshold",
-                    "user_decision": "not_prompted",
-                },
+                "pr_scope": _UNDER_THRESHOLD_PR_SCOPE,
             },
         )
 
@@ -776,17 +778,12 @@ def test_persist_pr_scope_outcome_reports_pr_scope_replace_failure(
             pr_scope_path=pr_scope_path,
             outcome={
                 "action": "continue",
-                "pr_scope": {
-                    "threshold": 1000,
-                    "new_loc_total": 282,
-                    "verdict": "under_threshold",
-                    "user_decision": "not_prompted",
-                },
+                "pr_scope": _UNDER_THRESHOLD_PR_SCOPE,
             },
         )
 
     assert state_path.read_text(encoding="utf-8") == original
-    assert not pr_scope_path.exists()
+    assert [path.name for path in tmp_path.iterdir()] == ["state.json"]
 
 
 def test_persist_pr_scope_outcome_restores_state_if_pr_scope_replace_fails(
@@ -816,12 +813,7 @@ def test_persist_pr_scope_outcome_restores_state_if_pr_scope_replace_fails(
             pr_scope_path=pr_scope_path,
             outcome={
                 "action": "continue",
-                "pr_scope": {
-                    "threshold": 1000,
-                    "new_loc_total": 282,
-                    "verdict": "under_threshold",
-                    "user_decision": "not_prompted",
-                },
+                "pr_scope": _UNDER_THRESHOLD_PR_SCOPE,
             },
         )
 
@@ -859,12 +851,7 @@ def test_persist_pr_scope_outcome_reports_state_restore_failure(
             pr_scope_path=pr_scope_path,
             outcome={
                 "action": "continue",
-                "pr_scope": {
-                    "threshold": 1000,
-                    "new_loc_total": 282,
-                    "verdict": "under_threshold",
-                    "user_decision": "not_prompted",
-                },
+                "pr_scope": _UNDER_THRESHOLD_PR_SCOPE,
             },
         )
 
@@ -1003,7 +990,7 @@ def test_main_persist_updates_state_and_scope_files_with_long_basenames(tmp_path
             "--pr-scope-path",
             str(pr_scope_path),
             "--outcome-json",
-            '{"action":"continue","pr_scope":{"threshold":1000,"new_loc_total":282,"verdict":"under_threshold","user_decision":"not_prompted"}}',
+            json.dumps({"action": "continue", "pr_scope": _UNDER_THRESHOLD_PR_SCOPE}),
         ]
     )
 
@@ -1043,23 +1030,6 @@ def test_main_persist_updates_state_and_pr_scope_files_for_prompt_action(tmp_pat
         "excluded_paths": [],
     }
     assert '"new_loc_total": 1248' in pr_scope_path.read_text(encoding="utf-8")
-
-
-_FINALIZE_PR_SCOPE_JSON = (
-    '{"threshold":1000,"new_loc_total":1248,'
-    '"per_file":[{"path":"apps/web/server/middleware/catalog-preview.ts",'
-    '"added":410,"deleted":0},'
-    '{"path":"docs/changelog.md","added":838,"deleted":0}],'
-    '"excluded_paths":["pnpm-lock.yaml"]}'
-)
-_FINALIZE_GATE_RESULT_JSON = (
-    '{"gate":"pr-scope","verdict":"request_split",'
-    '"summary":"Split middleware from billing.",'
-    '"splits":[{"name":"middleware","rationale":"Isolated.",'
-    '"files":["apps/web/server/middleware/catalog-preview.ts"],'
-    '"estimated_new_loc":410}],'
-    '"remaining_in_original":["docs/changelog.md"]}'
-)
 
 
 def test_main_plan_accepts_existing_pr_scope_from_file(tmp_path, capsys) -> None:
@@ -1227,8 +1197,7 @@ def test_main_persist_accepts_outcome_from_file(tmp_path) -> None:
     state_path.write_text('{"status":"running","history":[]}\n', encoding="utf-8")
     outcome_path = tmp_path / "outcome.json"
     outcome_path.write_text(
-        '{"action":"continue","pr_scope":{"threshold":1000,"new_loc_total":282,'
-        '"verdict":"under_threshold","user_decision":"not_prompted"}}',
+        json.dumps({"action": "continue", "pr_scope": _UNDER_THRESHOLD_PR_SCOPE}),
         encoding="utf-8",
     )
 

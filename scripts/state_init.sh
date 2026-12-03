@@ -6,10 +6,11 @@
 #
 # Exit codes (per-script ladder; the orchestrator may bucket by script):
 #   0  success (state initialized, or unfinished state already exists for this PR)
-#   2  usage error (wrong arg count)
+#   2  usage error (wrong arg count, or dry_run not exactly true/false), or
+#      a state validation error from pr_loop_state.py
 #   3  missing dependency (jq not on PATH)
 #   4  not inside a git repo
-#   5  state file holds an unfinished loop for a different PR
+#   5  state file is invalid, or holds an unfinished loop for a different PR
 #   6  helper scripts/_adversary_caps.sh missing/unreadable or failed to
 #      source (e.g., its preset-value guard tripped because ADVERSARY_CAP
 #      was preset to a conflicting value), OR ADVERSARY_CAP
@@ -65,11 +66,9 @@ if [[ ! -r "$HELPER" ]]; then
   echo "       The helper defining ADVERSARY_CAP is required for the schema parity check." >&2
   exit 6
 fi
-# Map any helper-sourcing failure (e.g., the preset-value guard at
-# _adversary_caps.sh:14-18 returning 1 because ADVERSARY_CAP is preset to a
-# conflicting value) onto exit 6 — without this wrapper, `set -e` would
-# propagate the helper's exit 1 and bypass the documented exit-6 ladder,
-# losing the remediation hint at the failure site.
+# Map any helper-sourcing failure (e.g. its preset-value guard rejecting a
+# conflicting ADVERSARY_CAP) onto exit 6 and its remediation hint; under
+# `set -e` the helper's exit 1 would bypass both.
 # shellcheck source=scripts/_adversary_caps.sh
 . "$HELPER" || {
   echo "ERROR: failed to source ${HELPER}." >&2
@@ -127,23 +126,27 @@ trap cleanup_tmp_state EXIT
 # failure cannot mask resumable state with exit 7. gh pr view runs only on the
 # fresh-init path below: no state file, or a completed one just removed.
 if [[ -f "$STATE_FILE" ]]; then
-  EXISTING_PR=$(jq -r '.pr_number // empty' "$STATE_FILE" 2>/dev/null || echo "")
-  COMPLETED_AT=$(jq -r '.completed_at // empty' "$STATE_FILE" 2>/dev/null || echo "")
-  if [[ -n "$COMPLETED_AT" ]]; then
-    # completed_at is written by write_terminal_metric.sh at Step 5. do not key
-    # on status: pr_scope_step.py stores scope_split_recommended before Step 5,
-    # and that loop must resume so the split summary still gets posted.
-    EXISTING_STATUS=$(jq -r '.status // "unknown"' "$STATE_FILE" 2>/dev/null || echo "unknown")
+  # completed_at is written by write_terminal_metric.sh at Step 5. do not key
+  # on status: pr_scope_step.py stores scope_split_recommended before Step 5,
+  # and that loop must resume so the split summary still gets posted.
+  COMPLETED=$(python3 "${HERE}/pr_loop_state.py" completion-marker --state "$STATE_FILE") || exit 5
+  EXISTING_PR=$(jq -r '.pr_number // empty' "$STATE_FILE")
+  if [[ "$COMPLETED" == true ]]; then
+    EXISTING_STATUS=$(jq -r '.status // "unknown"' "$STATE_FILE")
+    COMPLETED_AT=$(jq -r '.completed_at' "$STATE_FILE")
     echo "Previous loop for PR #${EXISTING_PR} completed (${EXISTING_STATUS}) at ${COMPLETED_AT}; reinitializing."
     rm -f "$STATE_FILE" "${STATE_DIR}/pr-scope.json"
-  elif [[ "$EXISTING_PR" == "$PR" ]]; then
+  elif jq -e --arg owner "$OWNER" --arg repo "$REPO" --arg pr "$PR" '
+    .owner == $owner and .repo == $repo and (.pr_number | tostring) == $pr
+  ' "$STATE_FILE" >/dev/null; then
     echo "State already exists for PR #$PR at $STATE_FILE"
     # the sidecar alone is not a decision: docs/pr-scope.md decides from
     # pr_scope.user_decision whether to skip, re-plan, or re-emit the abort.
     echo "Resume: apply Step 3.5's resume rules (docs/pr-scope.md), then dispatch per Step 3.6."
     exit 0
   else
-    echo "ERROR: $STATE_FILE holds an unfinished loop for a different PR (#$EXISTING_PR)." >&2
+    EXISTING_SLUG=$(jq -r '"\(.owner)/\(.repo)"' "$STATE_FILE")
+    echo "ERROR: $STATE_FILE holds an unfinished loop for a different PR (#$EXISTING_PR) in ${EXISTING_SLUG}." >&2
     echo "Finish that loop or remove the file first." >&2
     exit 5
   fi

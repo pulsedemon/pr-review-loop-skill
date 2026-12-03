@@ -37,8 +37,7 @@ STAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 METRIC="$(python3 "${HERE}/pr_loop_state.py" terminal-metric \
   --state "$STATE" \
   --terminal-status "${TERMINAL_STATUS}" \
-  --timestamp "$STAMP" \
-  --script-name write_terminal_metric)"
+  --timestamp "$STAMP")"
 
 TMP="$(mktemp "${STATE}.tmp.XXXXXX")"
 trap 'rm -f "$TMP"' EXIT
