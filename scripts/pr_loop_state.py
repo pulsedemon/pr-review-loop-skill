@@ -828,6 +828,8 @@ def build_terminal_metric(
             "approvers_required": _jq_default(state.get("approvers_required"), "all"),
             "pr_scope": _jq_default(state.get("pr_scope_mode"), "auto"),
             "max_new_loc": _jq_default(state.get("max_new_loc"), 1000),
+            # older state files ran with these promotion fallbacks, not the fresh-run
+            # defaults in build_initial_state; keep them when those defaults change.
             "suggestion_promotion_threshold": _jq_default(
                 state.get("suggestion_promotion_threshold"), 2
             ),
