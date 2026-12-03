@@ -50,6 +50,7 @@ ALLOWED_STATE_STATUSES = {
 ALLOWED_CI_STATUSES = {"success", "failure", "timeout", "skipped", "pending"}
 ALLOWED_PANEL_SELECTION_MODES = {"full", "delta_gated"}
 ALLOWED_DEMOTION_REASONS = {"not_a_problem", "synthesis_demoted"}
+DEMOTION_KEYS = {"file", "line", "summary", "reviewer", "reason", "note"}
 ALLOWED_PR_SCOPE_VERDICTS = {"under_threshold", "atomic", "request_split"}
 ALLOWED_PR_SCOPE_USER_DECISIONS = {
     "not_prompted",
@@ -255,10 +256,15 @@ def _validate_panel_selection(panel_selection: Any) -> None:
 
 
 def _validate_demoted(demoted: Any) -> None:
-    """Reject records §4d.0.5's objection check would silently skip as no objection."""
+    """Hold demoted[] to its schema; the objection check reads a malformed line as none."""
     for record in _optional_list(demoted, "demoted"):
         if not isinstance(record, dict):
             raise StateValidationError("demoted entries must be objects")
+        unexpected = sorted(set(record) - DEMOTION_KEYS)
+        if unexpected:
+            raise StateValidationError(
+                "demoted entry has unexpected field(s): " + ", ".join(unexpected)
+            )
         for field in ("file", "summary", "reviewer"):
             if not isinstance(record.get(field), str) or not record[field].strip():
                 raise StateValidationError(
@@ -267,7 +273,10 @@ def _validate_demoted(demoted: Any) -> None:
         line = record.get("line")
         if isinstance(line, bool) or not isinstance(line, int) or line < 1:
             raise StateValidationError("demoted entry field 'line' must be an integer >= 1")
-        if record.get("reason") not in ALLOWED_DEMOTION_REASONS:
+        if (
+            not isinstance(record.get("reason"), str)
+            or record["reason"] not in ALLOWED_DEMOTION_REASONS
+        ):
             allowed = ", ".join(sorted(ALLOWED_DEMOTION_REASONS))
             raise StateValidationError(f"demoted entry field 'reason' must be one of: {allowed}")
 
@@ -588,7 +597,7 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
         iteration = entry.get("iteration")
         findings = _objects(entry.get("findings"), f"history[{iteration}].findings")
         for record in _objects(entry.get("demoted"), f"history[{iteration}].demoted"):
-            out["demoted"].append({"iteration": iteration, **record})
+            out["demoted"].append({**record, "iteration": iteration})
 
         addressed = _optional_list(entry.get("addressed"), f"history[{iteration}].addressed")
         out["notes"].extend(
@@ -610,7 +619,9 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
                 (
                     f
                     for f in findings
-                    if all(f.get(k) == record.get(k) for k in ("file", "line", "summary"))
+                    if f.get("scope") == "in_scope"
+                    and f.get("severity") == record.get("promoted_from", record.get("fixed_from"))
+                    and all(f.get(k) == record.get(k) for k in ("file", "line", "summary"))
                 ),
                 None,
             )

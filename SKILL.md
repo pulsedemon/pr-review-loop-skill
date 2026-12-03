@@ -208,7 +208,7 @@ Spawn one subagent using `reviewers/adversary.md` (5 inputs, fifth shaped by `ad
 
 ##### 4d.0.5 Re-synthesize after adversary
 
-Runs only when §4d.0 returned findings. Inputs: panel findings, adversary findings, `demoted[]` from this and earlier iterations. Output: merged `{blockers, suggestions, nits, addressed, deferred}` with `promotion_reason` on each promoted/deferred entry. Branches: merged blockers > 0 → §4e (iteration budget checked before edits); merged blockers == 0 → §4d.1 (approval) or §4e with pre-merge list (forced). Knobs: `suggestion_promotion_threshold`, `adversary_promotion`, `adversary_solo_promotion`. Mechanics (matcher + three promotion paths + evidence-gate verification): [`docs/adversary.md`](docs/adversary.md), [`docs/synthesis.md`](docs/synthesis.md).
+Runs only when §4d.0 returned findings. Inputs: panel findings, adversary findings, `demoted[]` from this and earlier iterations. Output: merged `{blockers, suggestions, nits, addressed, deferred}` with `promotion_reason` on each promotion and failed-evidence provenance record. Branches: merged blockers > 0 → §4e (iteration budget checked before edits); merged blockers == 0 → §4d.1 (approval) or §4e with pre-merge list (forced). Knobs: `suggestion_promotion_threshold`, `adversary_promotion`, `adversary_solo_promotion`. Mechanics (matcher + three promotion paths + evidence-gate verification): [`docs/adversary.md`](docs/adversary.md), [`docs/synthesis.md`](docs/synthesis.md).
 
 ##### 4d.1 Final CI check (only when reviewers approve)
 

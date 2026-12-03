@@ -1257,9 +1257,11 @@ _DEMOTION = {
         ({"line": True}, "'line' must be an integer >= 1"),
         ({"file": ""}, "'file' must be a non-empty string"),
         ({"reason": "dropped"}, "'reason' must be one of"),
+        ({"reason": ["not_a_problem"]}, "'reason' must be one of"),
+        ({"iteration": 7}, "unexpected field"),
     ],
 )
-def test_append_history_entry_rejects_demotions_the_objection_check_would_skip(
+def test_append_history_entry_rejects_malformed_demotions(
     change: dict[str, object], message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):

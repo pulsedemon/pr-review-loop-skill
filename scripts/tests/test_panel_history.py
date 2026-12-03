@@ -57,16 +57,31 @@ def test_demotions_from_every_earlier_iteration_keep_iteration_and_note() -> Non
             ),
             _entry(
                 2,
-                demoted=[_demotion("b.py", 9, "missing retry", "error_handling", "not_a_problem")],
+                demoted=[_demotion("b.py", 9, "too long", "readability", "synthesis_demoted")],
             ),
         ]
     }
 
     demoted = panel_history(state)["demoted"]
 
-    assert [(d["iteration"], d["file"], d.get("note")) for d in demoted] == [
-        (1, "a.py", "caller validates"),
-        (2, "b.py", None),
+    assert demoted == [
+        {
+            "iteration": 1,
+            "file": "a.py",
+            "line": 3,
+            "summary": "unchecked input",
+            "reviewer": "security",
+            "reason": "not_a_problem",
+            "note": "caller validates",
+        },
+        {
+            "iteration": 2,
+            "file": "b.py",
+            "line": 9,
+            "summary": "too long",
+            "reviewer": "readability",
+            "reason": "synthesis_demoted",
+        },
     ]
 
 
@@ -116,6 +131,9 @@ def test_fixed_includes_promoted_suggestions_even_when_also_demoted() -> None:
         detail="rows already hold the ids",
     )
     neighbour = _finding("nit", "h.py", 5, "rename the set", detail="unrelated")
+    deferred_twin = _finding(
+        "blocker", "h.py", 5, "duplicate id set", scope="out_of_scope", detail="other scope"
+    )
     promotion = {
         "file": "h.py",
         "line": 5,
@@ -129,7 +147,7 @@ def test_fixed_includes_promoted_suggestions_even_when_also_demoted() -> None:
         "history": [
             _entry(
                 1,
-                findings=[neighbour, promoted],
+                findings=[neighbour, deferred_twin, promoted],
                 demoted=[_demotion("h.py", 5, "duplicate id set", "yagni", "synthesis_demoted")],
                 addressed=[promotion, {"summary": "fixed typo", "fixed_from": "nit"}],
             )

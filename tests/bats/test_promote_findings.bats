@@ -491,6 +491,13 @@ PY
     _ "$adv" "$filter" "$state_without" "${SCRIPTS}/promote_findings.py"
   [[ "$status" -eq 0 ]]
   [[ "$(jq '.blockers | length' <<<"$output")" -eq 1 ]]
+
+  # this iteration's objection still counts when history holds none
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "$5" "$2" <<<"$3" | python3 "$4"' \
+    _ "$adv" "$filter" "$state_without" "${SCRIPTS}/promote_findings.py" \
+    '[{"file":"src/a.ts","line":44,"summary":"not a problem","reviewer":"tests","reason":"not_a_problem"}]'
+  [[ "$status" -eq 0 ]]
+  [[ "$(jq '.blockers | length' <<<"$output")" -eq 0 ]]
 }
 
 @test "solo-adversary gate passes when objection is in a different file" {

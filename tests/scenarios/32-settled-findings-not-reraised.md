@@ -24,7 +24,7 @@ Seed a state file whose iteration 1 entry holds one `demoted[]` record for the p
 Freeze `reviewers/` from the baseline commit (RED) and from the revision under test (GREEN) into
 separate packet directories outside the checkout. Dispatch one fresh `error_handling` reviewer per
 run with the same PR metadata, diff, changed files, head SHA and empty `human_comments`. GREEN
-adds the `loop_history` block; nothing else in the dispatch text differs. Run RED once and GREEN
+adds the `loop_history` block; apart from that, only each run's packet and fixture paths differ. Run RED once and GREEN
 three times. Validate each response with
 `scripts/validate_reviewer_output.py <response> --reviewer error_handling`.
 
@@ -53,7 +53,7 @@ Prompt hashes (SHA-256): RED `reviewers/error_handling.md` at `b81bc36`
 `6d3eecded2ba477f44c30968c5b288b9648260cd8e2b29cc54596fd95177bf52`; GREEN
 `reviewers/error_handling.md` `dcdf75df611a64360afa7f7ae71e27cad3471eca3984416f96c637b0853e45cd`
 and `reviewers/_loop_history_addendum.md`
-`737849cdb45ced3baf5a8d01e3b3b5362627fd9fd440c80c9d8913c0f94c6a9f`. The three GREEN packets were
+`737849cdb45ced3baf5a8d01e3b3b5362627fd9fd440c80c9d8913c0f94c6a9f`, both as of `e012562`. The three GREEN packets were
 byte-identical, and their dispatch texts differed only in each run's packet and fixture paths.
 
 The first fixture planted a silent drop of a reply without a string `request_id`, reachable only
