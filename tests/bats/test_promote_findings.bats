@@ -461,31 +461,61 @@ PY
   [[ "$output" == *'"suggestions"'* ]]
 }
 
+@test "solo-adversary gate counts a stored objection whose line arrives as 40.0" {
+  # raw JSON skips jq, which can rewrite 40.0 as 40 before Python reads it
+  make_tmp_repo
+  mkdir -p src
+  for i in $(seq 1 50); do echo "// line $i foo"; done > src/a.ts
+  local input='{
+    "findings": [{
+      "reviewer":"adversary","severity":"suggestion","scope":"in_scope",
+      "file":"src/a.ts","line":42,"summary":"adversary caught X","detail":"d",
+      "source_reviewers":["adversary"],
+      "finding_evidence":{"file":"src/a.ts","line":42,"symbol":"foo"}
+    }],
+    "suggestion_promotion_threshold": 0,
+    "adversary_promotion": false,
+    "adversary_solo_promotion": true,
+    "demoted": [],
+    "earlier_demoted": [[{
+      "file":"src/a.ts","line":40.0,"summary":"too broad",
+      "reviewer":"correctness","reason":"synthesis_demoted"
+    }], []]
+  }'
+  run promote "$input"
+  [[ "$status" -eq 0 ]]
+  [[ "$(jq '.blockers | length' <<<"$output")" -eq 0 ]]
+  [[ "$(jq '.suggestions | length' <<<"$output")" -eq 1 ]]
+}
+
 @test "§4d.0.5's documented input carries an earlier iteration's objection into the solo gate" {
   # A later panel withholds a settled finding instead of re-raising it, so the
   # objection exists only in history. Runs the filter docs/adversary.md gives.
   make_tmp_repo
   mkdir -p src
   for i in $(seq 1 50); do echo "// line $i foo"; done > src/a.ts
-  local filter adv state_with state_without
+  local filter adv objection state state_without
   filter=$(grep -oE "'\{panel_findings:[^']*'" "${REPO_ROOT}/docs/adversary.md" | tr -d "'")
   [[ -n "$filter" ]]
   adv='[{"reviewer":"adversary","severity":"suggestion","scope":"in_scope",
     "file":"src/a.ts","line":42,"summary":"adversary caught X","detail":"d",
     "source_reviewers":["adversary"],
     "finding_evidence":{"file":"src/a.ts","line":42,"symbol":"foo"}}]'
-  # the objection sits in a later stored list, with its line written as 40.0
-  state_with='{"suggestion_promotion_threshold":0,"adversary_promotion":false,
-    "adversary_solo_promotion":true,"history":[{"demoted":[]},{"demoted":[{"file":"src/a.ts",
-    "line":40.0,"summary":"too broad","reviewer":"correctness","reason":"synthesis_demoted"}]}]}'
+  objection='{"file":"src/a.ts","line":40,"summary":"too broad","reviewer":"correctness",
+    "reason":"synthesis_demoted"}'
   state_without='{"suggestion_promotion_threshold":0,"adversary_promotion":false,
     "adversary_solo_promotion":true,"history":[{"demoted":[]},{"iteration":2}]}'
 
-  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
-    _ "$adv" "$filter" "$state_with" "${SCRIPTS}/promote_findings.py"
-  [[ "$status" -eq 0 ]]
-  [[ "$(jq '.blockers | length' <<<"$output")" -eq 0 ]]
-  [[ "$(jq '.suggestions | length' <<<"$output")" -eq 1 ]]
+  # the objection counts from the first stored list and from a later one
+  for state in \
+    "$(jq --argjson o "$objection" '.history = [{demoted:[$o]}, {demoted:[]}]' <<<"$state_without")" \
+    "$(jq --argjson o "$objection" '.history = [{demoted:[]}, {demoted:[$o]}]' <<<"$state_without")"; do
+    run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+      _ "$adv" "$filter" "$state" "${SCRIPTS}/promote_findings.py"
+    [[ "$status" -eq 0 ]]
+    [[ "$(jq '.blockers | length' <<<"$output")" -eq 0 ]]
+    [[ "$(jq '.suggestions | length' <<<"$output")" -eq 1 ]]
+  done
 
   run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
     _ "$adv" "$filter" "$state_without" "${SCRIPTS}/promote_findings.py"
