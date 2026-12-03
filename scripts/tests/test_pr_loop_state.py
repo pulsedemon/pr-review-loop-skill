@@ -49,24 +49,22 @@ def test_resume_decision_starts_after_completed_iterations(completed: int) -> No
 
 
 @pytest.mark.parametrize(
-    ("history", "current", "remote", "dirty"),
+    ("history", "current", "remote"),
     [
-        ([], "unrecorded", "initial", False),
-        ([], "initial", "moved", False),
-        ([], "initial", "", False),
-        ([], "initial", "initial", True),
+        ([], "unrecorded", "initial"),
+        ([], "initial", "moved"),
+        ([], "initial", ""),
         (
             [{"iteration": 1, "head_sha_before": "initial", "head_sha_after": "latest"}],
             "initial",
             "latest",
-            False,
         ),
-        ([{"iteration": 1, "head_sha_after": "latest"}], "unrecorded", "latest", False),
-        ([{"iteration": 1, "head_sha_after": "latest"}], "latest", "moved", False),
+        ([{"iteration": 1, "head_sha_after": "latest"}], "unrecorded", "latest"),
+        ([{"iteration": 1, "head_sha_after": "latest"}], "latest", "moved"),
     ],
 )
 def test_resume_decision_refuses_unowned_checkout(
-    history: list[dict], current: str, remote: str, dirty: bool
+    history: list[dict], current: str, remote: str
 ) -> None:
     decision = resume_decision(
         state={
@@ -77,7 +75,6 @@ def test_resume_decision_refuses_unowned_checkout(
         },
         current_head=current,
         remote_head=remote,
-        dirty=dirty,
     )
 
     assert decision["terminal_status"] == "EXTERNAL_PUSH"

@@ -484,15 +484,9 @@ def _validated_iteration(state: dict[str, Any], *, require_present: bool) -> int
 
 
 def resume_decision(
-    *, state: dict[str, Any], current_head: str, remote_head: str, dirty: bool = False
+    *, state: dict[str, Any], current_head: str, remote_head: str
 ) -> dict[str, Any]:
     """return the next iteration or a terminal decision without changing state."""
-    if dirty:
-        return {
-            "terminal_status": "EXTERNAL_PUSH",
-            "reason": "working tree has uncommitted changes",
-            "next_iteration": None,
-        }
 
     completed = _validated_iteration(state, require_present=True)
     history = state.get("history")
@@ -932,7 +926,6 @@ def _main(argv: list[str] | None = None) -> int:
     resume_parser.add_argument("--state", required=True)
     resume_parser.add_argument("--current-head", required=True)
     resume_parser.add_argument("--remote-head", required=True)
-    resume_parser.add_argument("--dirty", action="store_true")
 
     completion_parser = subparsers.add_parser("completion-marker")
     completion_parser.add_argument("--state", required=True)
@@ -964,7 +957,6 @@ def _main(argv: list[str] | None = None) -> int:
                     state=state,
                     current_head=args.current_head,
                     remote_head=args.remote_head,
-                    dirty=args.dirty,
                 )
             )
         if args.command == "append-history":
