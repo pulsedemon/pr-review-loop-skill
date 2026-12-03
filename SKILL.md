@@ -156,7 +156,7 @@ Launch the panel as one batch: build every persona's prompt first, then issue on
 - PR metadata + body + linked ticket content
 - The diff
 - The changed file list, plus this iteration's head SHA (§4a); see [`reviewers/_working_tree_addendum.md`](reviewers/_working_tree_addendum.md)
-- Its persona prompt from `reviewers/<name>.md`, plus `loop_history` from `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>` (rules: [`reviewers/_loop_history_addendum.md`](reviewers/_loop_history_addendum.md))
+- Its persona prompt from `reviewers/<name>.md`, plus `loop_history` from `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>` (rules: [`reviewers/_loop_history_addendum.md`](reviewers/_loop_history_addendum.md)); if it exits nonzero, surface its stderr and exit `SETUP_ERROR` before dispatch
 
 Each reviewer MUST return strict JSON matching `reviewers/output.schema.json` (object: `reviewer`, `verdict` ∈ {`approve`, `request_changes`, `comment`}, `findings[]`). The schema is canonical for required-vs-optional finding fields, including the `scope == "in_scope"` rule that requires `file`/`line`/`detail`. §4c validates each response with `scripts/validate_reviewer_output.py --reviewer <dispatched persona>` before synthesis; receipt and failure handling: [`docs/reviewer-orchestration.md`](docs/reviewer-orchestration.md#completed-reviewer-responses).
 
