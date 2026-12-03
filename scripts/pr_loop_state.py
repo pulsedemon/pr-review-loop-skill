@@ -272,12 +272,14 @@ def validate_demoted(demoted: Any) -> None:
                 "demoted entry has unexpected field(s): " + ", ".join(unexpected)
             )
         for field in ("file", "summary", "reviewer"):
-            if not isinstance(record.get(field), str) or not record[field].strip():
+            if not isinstance(record.get(field), str) or not record[field]:
                 raise StateValidationError(
                     f"demoted entry field '{field}' must be a non-empty string"
                 )
+        # the schema's integer type admits 3.0, so a whole float is a line too
         line = record.get("line")
-        if isinstance(line, bool) or not isinstance(line, int) or line < 1:
+        whole = isinstance(line, int) or (isinstance(line, float) and line.is_integer())
+        if isinstance(line, bool) or not whole or line < 1:
             raise StateValidationError("demoted entry field 'line' must be an integer >= 1")
         reason = record.get("reason")
         if not isinstance(reason, str) or reason not in ALLOWED_DEMOTION_REASONS:

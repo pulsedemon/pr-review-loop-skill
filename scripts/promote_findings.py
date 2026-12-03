@@ -19,8 +19,14 @@ Other required top-level fields (both modes):
   suggestion_promotion_threshold: int (>=0); 0 disables multi_source promotion
   adversary_promotion:            bool; false disables suggestion endorsement promotion
   adversary_solo_promotion:       bool; false disables the solo-adversary path
-  demoted:                        demoted entries from this and earlier iterations;
-                                  a malformed one exits 2 (pr_loop_state.validate_demoted)
+  demoted:                        this iteration's demoted entries
+
+Optional:
+
+  earlier_demoted:                each earlier history entry's `demoted` list, as stored; the
+                                  objection check counts them with `demoted`
+
+A malformed demoted list or entry exits 2 (pr_loop_state.validate_demoted).
 
 Emits a single JSON object on stdout with:
 
@@ -309,10 +315,15 @@ def main() -> int:
     _require(data, "adversary_promotion", bool)
     _require(data, "adversary_solo_promotion", bool)
     _require(data, "demoted", list)
+    earlier = data.get("earlier_demoted", [])
+    if not isinstance(earlier, list):
+        _die("'earlier_demoted' must be list")
     try:
-        validate_demoted(data["demoted"])
+        for demoted in [data["demoted"], *earlier]:
+            validate_demoted(demoted)
     except StateValidationError as e:
         _die(str(e))
+    objections = [d for demoted in earlier for d in demoted] + data["demoted"]
 
     if has_split:
         _require(data, "panel_findings", list)
@@ -327,7 +338,7 @@ def main() -> int:
         data["suggestion_promotion_threshold"],
         data["adversary_promotion"],
         data["adversary_solo_promotion"],
-        data["demoted"],
+        objections,
     )
     json.dump(plan, sys.stdout)
     sys.stdout.write("\n")

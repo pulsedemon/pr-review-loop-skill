@@ -476,10 +476,10 @@ PY
     "finding_evidence":{"file":"src/a.ts","line":42,"symbol":"foo"}}]'
   state_with='{"suggestion_promotion_threshold":0,"adversary_promotion":false,
     "adversary_solo_promotion":true,"history":[{"demoted":[{"file":"src/a.ts",
-    "line":40,"summary":"not a problem","reviewer":"correctness","reason":"not_a_problem"}]},
+    "line":40,"summary":"too broad","reviewer":"correctness","reason":"synthesis_demoted"}]},
     {"demoted":[]}]}'
   state_without='{"suggestion_promotion_threshold":0,"adversary_promotion":false,
-    "adversary_solo_promotion":true,"history":[{"demoted":[]}]}'
+    "adversary_solo_promotion":true,"history":[{"demoted":[]},{"iteration":2}]}'
 
   run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
     _ "$adv" "$filter" "$state_with" "${SCRIPTS}/promote_findings.py"
@@ -498,6 +498,15 @@ PY
     '[{"file":"src/a.ts","line":44,"summary":"not a problem","reviewer":"tests","reason":"not_a_problem"}]'
   [[ "$status" -eq 0 ]]
   [[ "$(jq '.blockers | length' <<<"$output")" -eq 0 ]]
+
+  # a null current list, or a stored null history list, stops synthesis instead of reading as none
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem null "$2" <<<"$3" | python3 "$4"' \
+    _ "$adv" "$filter" "$state_without" "${SCRIPTS}/promote_findings.py"
+  [[ "$status" -eq 2 ]]
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+    _ "$adv" "$filter" '{"suggestion_promotion_threshold":0,"adversary_promotion":false,
+    "adversary_solo_promotion":true,"history":[{"demoted":null}]}' "${SCRIPTS}/promote_findings.py"
+  [[ "$status" -eq 2 ]]
 }
 
 @test "solo-adversary gate passes when objection is in a different file" {

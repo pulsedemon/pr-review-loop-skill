@@ -136,7 +136,7 @@ def test_fixed_includes_promoted_suggestions_even_when_also_demoted() -> None:
     )
     neighbour = _finding("nit", "h.py", 5, "rename the set", detail="unrelated")
     deferred_twin = _finding(
-        "blocker", "h.py", 5, "duplicate id set", scope="out_of_scope", detail="other scope"
+        "suggestion", "h.py", 5, "duplicate id set", scope="out_of_scope", detail="other scope"
     )
     promotion = {
         "file": "h.py",

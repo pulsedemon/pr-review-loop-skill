@@ -64,7 +64,7 @@ Only runs when §4d.0 returned findings. Invoke `scripts/promote_findings.py` on
 
 ```bash
 jq --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjson dem "$demoted" \
-  '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:([.history[]?.demoted[]?] + $dem)}' \
+  '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, earlier_demoted:[.history[]? | select(has("demoted")) | .demoted]}' \
   "$(git rev-parse --git-dir)/pr-loop/state.json" \
   | python3 "$SKILL_ROOT/scripts/promote_findings.py"
 ```
@@ -87,7 +87,7 @@ When a finding qualifies for the evidence-gated path, `promote_findings.py` veri
 
 On success: the finding moves to `blockers[]` and a provenance entry lands in `addressed[]`. On any verification failure: the finding lands in `deferred[]` as a provenance object with `promotion_reason: "evidence_verification_failed"` (the failure reason is appended to the summary).
 
-The `demoted[]` array driving the panelist-objection check is the combined input in the command above: every earlier `history[].demoted[]` plus this iteration's ([demotion recording](synthesis.md#demotion-recording)). Absence/empty is treated as "no panelist objected": a soft contract on the synthesizer's recordkeeping.
+The panelist-objection check reads `demoted` and `earlier_demoted` in the command above: this iteration's records and every earlier `history[].demoted` list, each validated before use ([demotion recording](synthesis.md#demotion-recording)). Absence/empty is treated as "no panelist objected": a soft contract on the synthesizer's recordkeeping.
 
 ## Post-merge blocker routing
 

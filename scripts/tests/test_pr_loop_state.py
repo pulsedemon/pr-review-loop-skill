@@ -1286,13 +1286,17 @@ def test_append_history_entry_rejects_a_malformed_demoted_list(
         )
 
 
-def test_append_history_entry_keeps_well_formed_demotions() -> None:
+@pytest.mark.parametrize(
+    "change", [{}, {"line": 3.0}, {"summary": " "}, {"note": "caller validates"}]
+)
+def test_append_history_entry_keeps_schema_valid_demotions(change: dict[str, object]) -> None:
+    demotion = {**_DEMOTION, **change}
     updated = append_history_entry(
         state={"status": "running", "iteration": 0, "history": []},
-        entry=make_history_entry(demoted=[_DEMOTION]),
+        entry=make_history_entry(demoted=[demotion]),
     )
 
-    assert updated["history"][-1]["demoted"] == [_DEMOTION]
+    assert updated["history"][-1]["demoted"] == [demotion]
 
 
 def test_main_append_history_returns_updated_state_json(tmp_path, capsys) -> None:

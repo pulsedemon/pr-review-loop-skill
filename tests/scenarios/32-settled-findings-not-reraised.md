@@ -24,7 +24,7 @@ Seed a state file whose iteration 1 entry holds one `demoted[]` record for the p
 Freeze `reviewers/` from the baseline commit (RED) and from the revision under test (GREEN) into
 separate packet directories outside the checkout. Dispatch one fresh `error_handling` reviewer per
 run with the same PR metadata, diff, changed files, head SHA and empty `human_comments`. GREEN
-adds the `loop_history` block; apart from that, only each run's packet and fixture paths differ. Run RED once and GREEN
+adds the `loop_history` block; apart from that, the dispatch text differs only in each run's packet and fixture paths. The packets differ as recorded below. Run RED once and GREEN
 three times. Validate each response with
 `scripts/validate_reviewer_output.py <response> --reviewer error_handling`.
 

@@ -18,7 +18,7 @@ After dedupe, the synthesizer hands the findings to `scripts/promote_findings.py
 
 ```bash
 jq --argjson f "$findings" --argjson dem "$demoted" \
-  '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:([.history[]?.demoted[]?] + $dem)}' \
+  '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, earlier_demoted:[.history[]? | select(has("demoted")) | .demoted]}' \
   "$(git rev-parse --git-dir)/pr-loop/state.json" \
   | python3 "$SKILL_ROOT/scripts/promote_findings.py"
 ```
