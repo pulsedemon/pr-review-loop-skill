@@ -18,6 +18,28 @@
           "description": "Concrete host model the phase spawned with (e.g. 'sonnet', 'opus', 'gpt-6.1-sol'). When a phase ran on several routes, the models joined by `, ` in route order. Omitted when tier resolved to 'inherit' and the host did not name the parent-session model."
         }
       }
+    },
+    "promotion_provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "line", "summary", "promoted_from", "promoted_by", "source_reviewers"],
+      "properties": {
+        "file": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "summary": { "type": "string" },
+        "promoted_from": { "type": "string", "enum": ["suggestion"] },
+        "promoted_by": { "type": "string", "enum": ["multi-persona", "adversary"] },
+        "promotion_reason": {
+          "type": "string",
+          "enum": ["multi_source", "adversary_endorsed", "evidence_gated_solo_adversary", "evidence_verification_failed"],
+          "description": "Optional on read for backward compat with PR #5 state files. promote_findings.py always populates on writes. See SKILL.md §4d.0.5."
+        },
+        "source_reviewers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Personas whose findings matched and triggered the promotion. For adversary-endorsed promotion this is the adversary plus any panel personas whose suggestion was endorsed."
+        }
+      }
     }
   },
   "required": [
@@ -254,28 +276,7 @@
             "items": {
               "oneOf": [
                 { "type": "string" },
-                {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": ["file", "line", "summary", "promoted_from", "promoted_by", "source_reviewers"],
-                  "properties": {
-                    "file": { "type": "string" },
-                    "line": { "type": "integer", "minimum": 1 },
-                    "summary": { "type": "string" },
-                    "promoted_from": { "type": "string", "enum": ["suggestion"] },
-                    "promoted_by": { "type": "string", "enum": ["multi-persona", "adversary"] },
-                    "promotion_reason": {
-                      "type": "string",
-                      "enum": ["multi_source", "adversary_endorsed", "evidence_gated_solo_adversary", "evidence_verification_failed"],
-                      "description": "Optional on read for backward compat with PR #5 state files. promote_findings.py always populates on writes. See SKILL.md §4d.0.5."
-                    },
-                    "source_reviewers": {
-                      "type": "array",
-                      "items": { "type": "string" },
-                      "description": "Personas whose findings matched and triggered the promotion. For adversary-endorsed promotion this is the adversary plus any panel personas whose suggestion was endorsed."
-                    }
-                  }
-                },
+                { "$ref": "#/$defs/promotion_provenance" },
                 {
                   "type": "object",
                   "additionalProperties": false,
@@ -296,27 +297,7 @@
             "items": {
               "oneOf": [
                 { "type": "string" },
-                {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": ["file", "line", "summary", "promoted_from", "promoted_by", "source_reviewers"],
-                  "properties": {
-                    "file": { "type": "string" },
-                    "line": { "type": "integer", "minimum": 1 },
-                    "summary": { "type": "string" },
-                    "promoted_from": { "type": "string", "enum": ["suggestion"] },
-                    "promoted_by": { "type": "string", "enum": ["multi-persona", "adversary"] },
-                    "promotion_reason": {
-                      "type": "string",
-                      "enum": ["multi_source", "adversary_endorsed", "evidence_gated_solo_adversary", "evidence_verification_failed"],
-                      "description": "Optional on read for backward compat with PR #5 state files. promote_findings.py always populates on writes. See SKILL.md §4d.0.5."
-                    },
-                    "source_reviewers": {
-                      "type": "array",
-                      "items": { "type": "string" }
-                    }
-                  }
-                }
+                { "$ref": "#/$defs/promotion_provenance" }
               ]
             }
           },
