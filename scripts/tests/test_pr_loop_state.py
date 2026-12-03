@@ -30,6 +30,15 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Distinguishes "key absent" from "key present but empty" in the parametrize tables.
 _MISSING = object()
+_META = {
+    "number": 42,
+    "title": "Test PR",
+    "url": "https://github.com/o/r/pull/42",
+    "headRefName": "feature",
+    "baseRefName": "main",
+    "headRefOid": "deadbeef",
+    "author": {"login": "alice"},
+}
 
 
 @pytest.mark.parametrize("completed", [0, 1])
@@ -170,25 +179,15 @@ def test_approver_list_matches_manifest() -> None:
 
 
 def test_build_initial_state_uses_expected_defaults() -> None:
-    meta = {
-        "number": 42,
-        "title": "Test PR",
-        "url": "https://github.com/o/r/pull/42",
-        "headRefName": "feature",
-        "baseRefName": "main",
-        "headRefOid": "deadbeef",
-        "author": {"login": "alice"},
-    }
-
     state = build_initial_state(
         owner="o",
         repo="r",
         max_iterations=15,
         started_at="2026-05-20T02:01:51Z",
-        meta=meta,
+        meta=_META,
     )
 
-    assert state["pr_url"] == meta["url"]
+    assert state["pr_url"] == _META["url"]
     assert state["pr_number"] == 42
     assert state["owner"] == "o"
     assert state["repo"] == "r"
@@ -210,29 +209,19 @@ def test_build_initial_state_uses_expected_defaults() -> None:
 
 
 def test_build_initial_state_copies_default_approver_list() -> None:
-    meta = {
-        "number": 42,
-        "title": "Test PR",
-        "url": "https://github.com/o/r/pull/42",
-        "headRefName": "feature",
-        "baseRefName": "main",
-        "headRefOid": "deadbeef",
-        "author": {"login": "alice"},
-    }
-
     first = build_initial_state(
         owner="o",
         repo="r",
         max_iterations=15,
         started_at="2026-05-20T02:01:51Z",
-        meta=meta,
+        meta=_META,
     )
     second = build_initial_state(
         owner="o",
         repo="r",
         max_iterations=15,
         started_at="2026-05-20T02:01:51Z",
-        meta=meta,
+        meta=_META,
     )
 
     first["approvers_required_list"].append("extra-reviewer")
@@ -241,35 +230,18 @@ def test_build_initial_state_copies_default_approver_list() -> None:
 
 
 def test_build_initial_state_rejects_non_positive_max_iterations() -> None:
-    meta = {
-        "number": 42,
-        "title": "Test PR",
-        "url": "https://github.com/o/r/pull/42",
-        "headRefName": "feature",
-        "baseRefName": "main",
-        "headRefOid": "deadbeef",
-        "author": {"login": "alice"},
-    }
-
     with pytest.raises(ValueError, match="max_iterations must be >= 1"):
         build_initial_state(
             owner="o",
             repo="r",
             max_iterations=0,
             started_at="2026-05-20T02:01:51Z",
-            meta=meta,
+            meta=_META,
         )
 
 
 def test_build_initial_state_rejects_missing_meta_key() -> None:
-    meta = {
-        "number": 42,
-        "title": "Test PR",
-        "headRefName": "feature",
-        "baseRefName": "main",
-        "headRefOid": "deadbeef",
-        "author": {"login": "alice"},
-    }
+    meta = {key: value for key, value in _META.items() if key != "url"}
 
     with pytest.raises(StateValidationError, match="missing required key.*url"):
         build_initial_state(
@@ -1541,21 +1513,7 @@ def test_append_history_entry_persists_ci_failed_checks():
     the append. last_ci_status.json is overwritten per ci_wait.sh call and cannot
     answer what failed on the previous visit."""
     state = {"iteration": 0, "history": []}
-    entry = {
-        "head_sha_before": "a" * 40,
-        "head_sha_after": "b" * 40,
-        "findings": [],
-        "ci_status": "failure",
-        "ci_failed_checks": ["build", "lint"],
-        "panel_selection": {
-            "mode": "full",
-            "ran": ["correctness"],
-            "skipped": [],
-            "gate_relevant": [],
-            "gate_fail_open": [],
-            "open_blocker_carryover": [],
-        },
-    }
+    entry = make_history_entry(ci_status="failure", ci_failed_checks=["build", "lint"])
     out = append_history_entry(state=state, entry=entry)
     assert out["history"][0]["ci_failed_checks"] == ["build", "lint"]
 
@@ -1621,6 +1579,23 @@ def test_main_append_history_rejects_nameless_failure(tmp_path, capsys) -> None:
     assert '"history":[]' in state_path.read_text(encoding="utf-8").replace(" ", "")
 
 
+def _schema_errors(entry: dict[str, object]) -> list[str]:
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    document = {
+        "pr_url": "https://github.com/o/r/pull/1",
+        "pr_number": 1,
+        "owner": "o",
+        "repo": "r",
+        "base_branch": "main",
+        "head_branch": "f",
+        "iteration": 1,
+        "max_iterations": 15,
+        "status": "running",
+        "history": [entry],
+    }
+    return [error.message for error in Draft202012Validator(schema).iter_errors(document)]
+
+
 @pytest.mark.parametrize(
     ("ci_status", "checks", "valid"),
     [
@@ -1637,26 +1612,12 @@ def test_schema_couples_ci_failed_checks_to_failure(
 ) -> None:
     """The helper's rule and the schema's if/then are maintained separately; this
     pins the schema half behaviorally rather than restating its JSON."""
-    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
     entry = {**make_history_entry(ci_status=ci_status), "iteration": 1}
     if checks is not _MISSING:
         entry["ci_failed_checks"] = checks
-    document = {
-        "pr_url": "https://github.com/o/r/pull/1",
-        "pr_number": 1,
-        "owner": "o",
-        "repo": "r",
-        "base_branch": "main",
-        "head_branch": "f",
-        "iteration": 1,
-        "max_iterations": 15,
-        "status": "running",
-        "history": [entry],
-    }
+    errors = _schema_errors(entry)
 
-    errors = list(Draft202012Validator(schema).iter_errors(document))
-
-    assert (not errors) is valid, [error.message for error in errors]
+    assert (not errors) is valid, errors
 
 
 @pytest.mark.parametrize(
@@ -1674,28 +1635,14 @@ def test_schema_requires_non_empty_head_shas(field: str, value: object, valid: b
     history[-1].head_sha_after to safe_push.sh as the expected remote head, and a
     missing one reads as fast-forwardable, re-pushing over a force-push that rewound
     the remote."""
-    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
     entry = {**make_history_entry(), "iteration": 1}
     if value is _MISSING:
         del entry[field]
     else:
         entry[field] = value
-    document = {
-        "pr_url": "https://github.com/o/r/pull/1",
-        "pr_number": 1,
-        "owner": "o",
-        "repo": "r",
-        "base_branch": "main",
-        "head_branch": "f",
-        "iteration": 1,
-        "max_iterations": 15,
-        "status": "running",
-        "history": [entry],
-    }
+    errors = _schema_errors(entry)
 
-    errors = list(Draft202012Validator(schema).iter_errors(document))
-
-    assert (not errors) is valid, [error.message for error in errors]
+    assert (not errors) is valid, errors
 
 
 @pytest.mark.parametrize(
@@ -1708,24 +1655,10 @@ def test_schema_requires_non_empty_head_shas(field: str, value: object, valid: b
 def test_schema_admits_fixed_suggestion_and_nit_records(record: dict) -> None:
     """A located and an unlocated fix record must each match exactly one
     addressed[] branch; a oneOf overlap with the promotion branch rejects them."""
-    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
     entry = {**make_history_entry(), "iteration": 1, "addressed": [record]}
-    document = {
-        "pr_url": "https://github.com/o/r/pull/1",
-        "pr_number": 1,
-        "owner": "o",
-        "repo": "r",
-        "base_branch": "main",
-        "head_branch": "f",
-        "iteration": 1,
-        "max_iterations": 15,
-        "status": "running",
-        "history": [entry],
-    }
+    errors = _schema_errors(entry)
 
-    errors = list(Draft202012Validator(schema).iter_errors(document))
-
-    assert not errors, [error.message for error in errors]
+    assert not errors, errors
 
 
 def test_allowed_state_statuses_matches_schema_enum():
@@ -1745,21 +1678,12 @@ def test_allowed_state_statuses_matches_schema_enum():
 def test_build_initial_state_persists_dry_run():
     """Resume re-parses invocation options; without a persisted mode a resumed
     dry run defaults back to false and continues into apply/commit/push."""
-    meta = {
-        "url": "https://github.com/o/r/pull/1",
-        "number": 1,
-        "title": "t",
-        "baseRefName": "main",
-        "headRefName": "f",
-        "headRefOid": "a" * 40,
-        "author": {"login": "u"},
-    }
     kwargs = {
         "owner": "o",
         "repo": "r",
         "max_iterations": 15,
         "started_at": "2026-08-19T00:00:00Z",
-        "meta": meta,
+        "meta": _META,
     }
     assert build_initial_state(**kwargs, dry_run=True)["dry_run"] is True
     assert build_initial_state(**kwargs)["dry_run"] is False
