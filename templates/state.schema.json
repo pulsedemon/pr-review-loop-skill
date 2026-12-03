@@ -32,7 +32,7 @@
         "promotion_reason": {
           "type": "string",
           "enum": ["multi_source", "adversary_endorsed", "evidence_gated_solo_adversary", "evidence_verification_failed"],
-          "description": "Optional on read for backward compat with PR #5 state files. promote_findings.py always populates on writes. See SKILL.md §4d.0.5."
+          "description": "Optional on read for older state files. promote_findings.py always populates it on writes. See SKILL.md §4d.0.5."
         },
         "source_reviewers": {
           "type": "array",
@@ -74,7 +74,7 @@
     "max_iterations": { "type": "integer", "minimum": 1 },
     "dry_run": {
       "type": "boolean",
-      "description": "Resolved dry_run mode for this loop. Persisted at init so a mid-iteration resume honors it rather than re-parsing the default. Absent means false: dry_run had no runtime effect before it was wired, so a state file without this field is a normal run."
+      "description": "Resolved dry_run mode for this loop. Persisted at init so a mid-iteration resume honors it rather than re-parsing the default. Absent means false, so a state file without this field resumes as a normal run."
     },
     "status": {
       "type": "string",
