@@ -13,7 +13,6 @@ import pytest
 from jsonschema import Draft202012Validator
 from personas_manifest import load_manifest  # type: ignore[import-not-found]
 from pr_loop_state import (  # type: ignore[import-not-found]
-    ALLOWED_STATE_STATUSES,
     APPROVER_LIST,
     StateValidationError,
     _main,
@@ -1661,18 +1660,15 @@ def test_schema_admits_fixed_suggestion_and_nit_records(record: dict) -> None:
     assert not errors, errors
 
 
-def test_allowed_state_statuses_matches_schema_enum():
-    """The helper keeps its own status allowlist independent of
-    templates/state.schema.json. They drifted once: dry_run_complete was added to
-    the schema, so the canonical contract accepted it while append_history_entry
-    still raised."""
-    schema_path = _REPO_ROOT / "templates" / "state.schema.json"
-    schema = json.loads(schema_path.read_text())
-    schema_statuses = set(schema["properties"]["status"]["enum"])
-    assert ALLOWED_STATE_STATUSES == schema_statuses, (
-        f"helper-only: {sorted(ALLOWED_STATE_STATUSES - schema_statuses)}, "
-        f"schema-only: {sorted(schema_statuses - ALLOWED_STATE_STATUSES)}"
+def test_append_history_entry_accepts_dry_run_complete_status() -> None:
+    """the §4c dry-run exit records this status."""
+    updated = append_history_entry(
+        state={"status": "running", "iteration": 1, "history": []},
+        entry=make_history_entry(),
+        status="dry_run_complete",
     )
+
+    assert updated["status"] == "dry_run_complete"
 
 
 def test_build_initial_state_persists_dry_run():

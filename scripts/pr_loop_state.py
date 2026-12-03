@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
@@ -33,37 +34,8 @@ APPROVER_LIST = [
     "blind_spots",
 ]
 DEFAULT_ADVERSARY_PANEL_VISIBILITY = "full"
-ALLOWED_STATE_STATUSES = {
-    "running",
-    "success",
-    "max_iterations",
-    "no_progress",
-    "tests_regressed",
-    "ci_stuck",
-    "external_push",
-    "scope_split_recommended",
-    "dry_run_complete",
-    "setup_error",
-    "review_incomplete",
-}
-ALLOWED_CI_STATUSES = {"success", "failure", "timeout", "skipped", "pending"}
-ALLOWED_PANEL_SELECTION_MODES = {"full", "delta_gated"}
-ALLOWED_PR_SCOPE_VERDICTS = {"under_threshold", "atomic", "request_split"}
-ALLOWED_PR_SCOPE_USER_DECISIONS = {
-    "not_prompted",
-    "declined_agent",
-    "agent_failed",
-    "continue",
-    "abort",
-}
-REQUIRED_PANEL_SELECTION_KEYS = (
-    "mode",
-    "ran",
-    "skipped",
-    "gate_relevant",
-    "gate_fail_open",
-    "open_blocker_carryover",
-)
+_STATE_SCHEMA = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
+_STATUS_ENUM = "/properties/status/enum"
 REQUIRED_META_KEYS = (
     "url",
     "number",
@@ -76,6 +48,21 @@ REQUIRED_META_KEYS = (
 
 class StateValidationError(ValueError):
     """Raised when state.json content is missing or malformed."""
+
+
+@functools.cache
+def _schema_at(pointer: str) -> Any:
+    """the state-schema node at a JSON pointer, read on first use.
+
+    not at import: an unreadable schema must reach _main's handler as exit 2.
+    """
+    try:
+        node = json.loads(_STATE_SCHEMA.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise StateValidationError(f"failed to read state schema ({exc})") from exc
+    for key in pointer.split("/")[1:]:
+        node = node[key]
+    return node
 
 
 def validate_timestamp(value: Any, label: str) -> None:
@@ -198,16 +185,18 @@ def _validate_optional_status(status: Any) -> None:
         return
     if not isinstance(status, str):
         raise StateValidationError("status must be a string when present")
-    if status not in ALLOWED_STATE_STATUSES:
-        allowed = ", ".join(sorted(ALLOWED_STATE_STATUSES))
+    statuses = _schema_at(_STATUS_ENUM)
+    if status not in statuses:
+        allowed = ", ".join(sorted(statuses))
         raise StateValidationError(f"status must be one of: {allowed}")
 
 
 def _validate_ci_status(ci_status: Any) -> None:
     if not isinstance(ci_status, str) or not ci_status.strip():
         raise StateValidationError("ci_status must be a non-empty string")
-    if ci_status not in ALLOWED_CI_STATUSES:
-        allowed = ", ".join(sorted(ALLOWED_CI_STATUSES))
+    ci_statuses = _schema_at("/properties/history/items/properties/ci_status/enum")
+    if ci_status not in ci_statuses:
+        allowed = ", ".join(sorted(ci_statuses))
         raise StateValidationError(f"ci_status must be one of: {allowed}")
 
 
@@ -231,22 +220,27 @@ def _validate_panel_selection(panel_selection: Any) -> None:
     if not isinstance(panel_selection, dict):
         raise StateValidationError("panel_selection must be an object")
 
-    for field in REQUIRED_PANEL_SELECTION_KEYS:
+    schema = _schema_at("/properties/history/items/properties/panel_selection")
+    required = schema["required"]
+    for field in required:
         if field not in panel_selection:
             raise StateValidationError(f"panel_selection missing required field '{field}'")
 
-    unexpected = sorted(set(panel_selection) - set(REQUIRED_PANEL_SELECTION_KEYS))
+    unexpected = sorted(set(panel_selection) - set(required))
     if unexpected:
         raise StateValidationError(
             "panel_selection has unexpected field(s): " + ", ".join(unexpected)
         )
 
     mode = panel_selection["mode"]
-    if mode not in ALLOWED_PANEL_SELECTION_MODES:
-        allowed = ", ".join(sorted(ALLOWED_PANEL_SELECTION_MODES))
+    modes = schema["properties"]["mode"]["enum"]
+    if mode not in modes:
+        allowed = ", ".join(sorted(modes))
         raise StateValidationError(f"panel_selection.mode must be one of: {allowed}")
 
-    for field in REQUIRED_PANEL_SELECTION_KEYS[1:]:
+    for field in required:
+        if field == "mode":
+            continue
         value = panel_selection[field]
         if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
             raise StateValidationError(f"panel_selection.{field} must be a list of strings")
@@ -310,8 +304,9 @@ def _validate_pr_scope_update(pr_scope: dict[str, Any]) -> None:
             not isinstance(item, str) or not item.strip() for item in agent_errors
         ):
             raise StateValidationError("pr_scope.agent_errors must be a list of non-empty strings")
-    if "verdict" in pr_scope and pr_scope["verdict"] not in ALLOWED_PR_SCOPE_VERDICTS:
-        allowed = ", ".join(sorted(ALLOWED_PR_SCOPE_VERDICTS))
+    verdicts = _schema_at("/properties/pr_scope/properties/verdict/enum")
+    if "verdict" in pr_scope and pr_scope["verdict"] not in verdicts:
+        allowed = ", ".join(sorted(verdicts))
         raise StateValidationError(f"pr_scope.verdict must be one of: {allowed}")
     if "verdict" in pr_scope and pr_scope["verdict"] in {"atomic", "request_split"}:
         summary = pr_scope.get("summary")
@@ -353,11 +348,9 @@ def _validate_pr_scope_update(pr_scope: dict[str, Any]) -> None:
             not isinstance(item, str) or not item.strip() for item in remaining
         ):
             raise StateValidationError("pr_scope.remaining_in_original must be a list of strings")
-    if (
-        "user_decision" in pr_scope
-        and pr_scope["user_decision"] not in ALLOWED_PR_SCOPE_USER_DECISIONS
-    ):
-        allowed = ", ".join(sorted(ALLOWED_PR_SCOPE_USER_DECISIONS))
+    decisions = _schema_at("/properties/pr_scope/properties/user_decision/enum")
+    if "user_decision" in pr_scope and pr_scope["user_decision"] not in decisions:
+        allowed = ", ".join(sorted(decisions))
         raise StateValidationError(f"pr_scope.user_decision must be one of: {allowed}")
 
 
@@ -730,8 +723,9 @@ def build_terminal_metric(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build the terminal rollup metric payload from state.json."""
-    if terminal_status.lower() not in ALLOWED_STATE_STATUSES - {"running"}:
-        allowed = ", ".join(sorted(s.upper() for s in ALLOWED_STATE_STATUSES - {"running"}))
+    terminal = set(_schema_at(_STATUS_ENUM)) - {"running"}
+    if terminal_status.lower() not in terminal:
+        allowed = ", ".join(sorted(s.upper() for s in terminal))
         raise StateValidationError(
             f"terminal status must be one of {allowed}, got '{terminal_status}'"
         )
