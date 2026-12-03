@@ -1179,11 +1179,12 @@ def test_append_history_entry_rejects_malformed_required_field_types(
         )
 
 
-def test_append_history_entry_rejects_invalid_ci_status_value() -> None:
+@pytest.mark.parametrize("ci_status", ["bogus", "pending"])
+def test_append_history_entry_rejects_invalid_ci_status_value(ci_status: str) -> None:
     with pytest.raises(ValueError, match="ci_status must be one of"):
         append_history_entry(
             state={"status": "running", "iteration": 1, "history": []},
-            entry=make_history_entry(ci_status="bogus"),
+            entry=make_history_entry(ci_status=ci_status),
         )
 
 
