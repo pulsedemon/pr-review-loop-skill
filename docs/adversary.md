@@ -87,7 +87,7 @@ When a finding qualifies for the evidence-gated path, `promote_findings.py` veri
 
 On success: the finding moves to `blockers[]` and a provenance entry lands in `addressed[]`. On any verification failure: the finding lands in `deferred[]` as a provenance object with `promotion_reason: "evidence_verification_failed"` (the failure reason is appended to the summary).
 
-The `demoted[]` array driving the panelist-objection check is the one this iteration's §4c synthesizer recorded ([demotion recording](synthesis.md#demotion-recording)). Absence/empty is treated as "no panelist objected": a soft contract on the synthesizer's recordkeeping.
+The `demoted[]` array driving the panelist-objection check is the combined input in the command above: every earlier `history[].demoted[]` plus this iteration's ([demotion recording](synthesis.md#demotion-recording)). Absence/empty is treated as "no panelist objected": a soft contract on the synthesizer's recordkeeping.
 
 ## Post-merge blocker routing
 

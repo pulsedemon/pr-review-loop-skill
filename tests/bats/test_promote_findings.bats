@@ -461,6 +461,38 @@ PY
   [[ "$output" == *'"suggestions"'* ]]
 }
 
+@test "§4d.0.5's documented input carries an earlier iteration's objection into the solo gate" {
+  # A later panel withholds a settled finding instead of re-raising it, so the
+  # objection exists only in history. Runs the filter docs/adversary.md gives.
+  make_tmp_repo
+  mkdir -p src
+  for i in $(seq 1 50); do echo "// line $i foo"; done > src/a.ts
+  local filter adv state_with state_without
+  filter=$(grep -oE "'\{panel_findings:[^']*'" "${REPO_ROOT}/docs/adversary.md" | tr -d "'")
+  [[ -n "$filter" ]]
+  adv='[{"reviewer":"adversary","severity":"suggestion","scope":"in_scope",
+    "file":"src/a.ts","line":42,"summary":"adversary caught X","detail":"d",
+    "source_reviewers":["adversary"],
+    "finding_evidence":{"file":"src/a.ts","line":42,"symbol":"foo"}}]'
+  state_with='{"suggestion_promotion_threshold":0,"adversary_promotion":false,
+    "adversary_solo_promotion":true,"history":[{"demoted":[{"file":"src/a.ts",
+    "line":40,"summary":"not a problem","reviewer":"correctness","reason":"not_a_problem"}]},
+    {"demoted":[]}]}'
+  state_without='{"suggestion_promotion_threshold":0,"adversary_promotion":false,
+    "adversary_solo_promotion":true,"history":[{"demoted":[]}]}'
+
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+    _ "$adv" "$filter" "$state_with" "${SCRIPTS}/promote_findings.py"
+  [[ "$status" -eq 0 ]]
+  [[ "$(jq '.blockers | length' <<<"$output")" -eq 0 ]]
+  [[ "$(jq '.suggestions | length' <<<"$output")" -eq 1 ]]
+
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+    _ "$adv" "$filter" "$state_without" "${SCRIPTS}/promote_findings.py"
+  [[ "$status" -eq 0 ]]
+  [[ "$(jq '.blockers | length' <<<"$output")" -eq 1 ]]
+}
+
 @test "solo-adversary gate passes when objection is in a different file" {
   make_tmp_repo
   mkdir -p src

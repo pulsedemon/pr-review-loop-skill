@@ -49,6 +49,7 @@ ALLOWED_STATE_STATUSES = {
 }
 ALLOWED_CI_STATUSES = {"success", "failure", "timeout", "skipped", "pending"}
 ALLOWED_PANEL_SELECTION_MODES = {"full", "delta_gated"}
+ALLOWED_DEMOTION_REASONS = {"not_a_problem", "synthesis_demoted"}
 ALLOWED_PR_SCOPE_VERDICTS = {"under_threshold", "atomic", "request_split"}
 ALLOWED_PR_SCOPE_USER_DECISIONS = {
     "not_prompted",
@@ -253,6 +254,24 @@ def _validate_panel_selection(panel_selection: Any) -> None:
             raise StateValidationError(f"panel_selection.{field} must be a list of strings")
 
 
+def _validate_demoted(demoted: Any) -> None:
+    """Reject records §4d.0.5's objection check would silently skip as no objection."""
+    for record in _optional_list(demoted, "demoted"):
+        if not isinstance(record, dict):
+            raise StateValidationError("demoted entries must be objects")
+        for field in ("file", "summary", "reviewer"):
+            if not isinstance(record.get(field), str) or not record[field].strip():
+                raise StateValidationError(
+                    f"demoted entry field '{field}' must be a non-empty string"
+                )
+        line = record.get("line")
+        if isinstance(line, bool) or not isinstance(line, int) or line < 1:
+            raise StateValidationError("demoted entry field 'line' must be an integer >= 1")
+        if record.get("reason") not in ALLOWED_DEMOTION_REASONS:
+            allowed = ", ".join(sorted(ALLOWED_DEMOTION_REASONS))
+            raise StateValidationError(f"demoted entry field 'reason' must be one of: {allowed}")
+
+
 def _validate_non_negative_int(value: Any, label: str) -> None:
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         raise StateValidationError(f"{label} must be a non-negative integer")
@@ -418,6 +437,7 @@ def append_history_entry(
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
     _validate_panel_selection(entry["panel_selection"])
+    _validate_demoted(entry.get("demoted"))
     if "reviewers_completed" in entry:
         reviewers_completed = entry["reviewers_completed"]
         if (
@@ -546,19 +566,14 @@ def _objects(value: Any, label: str) -> list[dict[str, Any]]:
     return items
 
 
-def _fixed_item(
-    source: dict[str, Any], finding: dict[str, Any] | None, iteration: Any, commit: Any
-) -> dict[str, Any]:
+def _fixed_item(record: dict[str, Any], iteration: Any, commit: Any) -> dict[str, Any]:
     item: dict[str, Any] = {"iteration": iteration, "commit": commit}
-    for key in ("file", "line", "summary"):
-        if key in source:
-            item[key] = source[key]
-    reviewers = owners(finding or source)
+    for key in ("file", "line", "summary", "detail", "suggested_fix"):
+        if key in record:
+            item[key] = record[key]
+    reviewers = owners(record)
     if reviewers:
         item["reviewers"] = sorted(reviewers)
-    for key in ("detail", "suggested_fix"):
-        if finding and key in finding:
-            item[key] = finding[key]
     return item
 
 
@@ -589,7 +604,7 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
             continue
         for f in findings:
             if f.get("severity") == "blocker" and f.get("scope") == "in_scope":
-                out["fixed"].append(_fixed_item(f, f, iteration, commit))
+                out["fixed"].append(_fixed_item(f, iteration, commit))
         for record in (a for a in addressed if isinstance(a, dict)):
             finding = next(
                 (
@@ -599,7 +614,7 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
                 ),
                 None,
             )
-            out["fixed"].append(_fixed_item(record, finding, iteration, commit))
+            out["fixed"].append(_fixed_item(finding or record, iteration, commit))
     return out
 
 

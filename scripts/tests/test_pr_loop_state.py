@@ -1241,6 +1241,43 @@ def test_append_history_entry_rejects_schema_invalid_panel_selection(
         )
 
 
+_DEMOTION = {
+    "file": "src/a.py",
+    "line": 3,
+    "summary": "unchecked input",
+    "reviewer": "security",
+    "reason": "not_a_problem",
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"line": "3"}, "'line' must be an integer >= 1"),
+        ({"line": True}, "'line' must be an integer >= 1"),
+        ({"file": ""}, "'file' must be a non-empty string"),
+        ({"reason": "dropped"}, "'reason' must be one of"),
+    ],
+)
+def test_append_history_entry_rejects_demotions_the_objection_check_would_skip(
+    change: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        append_history_entry(
+            state={"status": "running", "iteration": 1, "history": []},
+            entry=make_history_entry(demoted=[{**_DEMOTION, **change}]),
+        )
+
+
+def test_append_history_entry_keeps_well_formed_demotions() -> None:
+    updated = append_history_entry(
+        state={"status": "running", "iteration": 0, "history": []},
+        entry=make_history_entry(demoted=[_DEMOTION]),
+    )
+
+    assert updated["history"][-1]["demoted"] == [_DEMOTION]
+
+
 def test_main_append_history_returns_updated_state_json(tmp_path, capsys) -> None:
     state_path = tmp_path / "state.json"
     state_path.write_text('{"status":"running","history":[],"iteration":0}\n', encoding="utf-8")

@@ -7,9 +7,10 @@ lists comes from an earlier iteration and carries that `iteration`.
 
 - `demoted` records include `file`, `line`, `summary`, `reviewer`, and `reason` (`not_a_problem` or
   `synthesis_demoted`). They may include `note`.
-- `fixed` records describe findings an earlier iteration set out to fix and then committed changes
-  for. They include `commit` and `summary` and may include `file`, `line`, `reviewers`, `detail`, or
-  `suggested_fix`. A record does not prove the fix worked.
+- `fixed` records list the in-scope blockers, promotions and required fixes of each earlier
+  iteration that committed, with that iteration's `commit`. They include `commit` and `summary` and
+  may include `file`, `line`, `reviewers`, `detail`, or `suggested_fix`. A record does not show the
+  commit changed anything for that finding; check the commit before relying on it.
 - `notes` contains free-text `note` entries. A note that records a decline, such as one starting
   `declined:`, counts as a settled decision. Use other notes as context.
 - `deferred` contains `entry` records for out-of-scope items or findings that failed evidence
@@ -30,8 +31,8 @@ missed. In the finding's `detail`, name the new evidence and cite the record's `
   `detail` why the earlier fix no longer holds.
 - A `synthesis_demoted` finding that still applies may be carried forward below `blocker`. Raising
   it as a `blocker` again is a challenge.
-- Re-raise open in-scope suggestions and nits at their current severity when they still apply. The
-  Step 5 summary treats a finding as withdrawn when all its owners review again without raising it.
+- Re-raise open in-scope suggestions and nits when they still apply. The Step 5 summary treats a
+  finding as withdrawn when all its owners review again without raising it.
 
 Complete your procedure, including its moves, before applying these rules. They govern only whether
 to emit each candidate and at what severity. If your procedure includes Move B, run it whenever the

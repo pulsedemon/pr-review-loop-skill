@@ -204,8 +204,16 @@ _resolve_link() {
 @test "addendums: SKILL.md §4b hands panel-history output to the panel as loop_history" {
   # The addendum's rules assume the input arrives. A link check passes with the
   # §4b sentence gone, and personas would then re-raise settled findings.
-  grep -E 'loop_history.*panel-history --state.*_loop_history_addendum\.md' "${REPO_ROOT}/SKILL.md" >/dev/null || {
-    echo "SKILL.md §4b no longer passes loop_history from pr_loop_state.py panel-history"
+  # pr_loop_state.py is not executable, so the invocation must keep python3.
+  local section
+  section=$(awk '
+    /^#### 4b\. / { capturing = 1; next }
+    capturing && /^#### / { capturing = 0 }
+    capturing { print }
+  ' "${REPO_ROOT}/SKILL.md")
+  grep -F -- '- Its persona prompt from `reviewers/<name>.md`, plus `loop_history` from `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>`' <<<"$section" >/dev/null || {
+    echo "SKILL.md §4b's panel input list no longer passes loop_history from"
+    echo "python3 \"\$SKILL_ROOT/scripts/pr_loop_state.py\" panel-history"
     return 1
   }
 }
@@ -218,9 +226,11 @@ _resolve_link() {
   local f addendum
   f="${REPO_ROOT}/reviewers/adversary.md"
   for addendum in "$HUMAN_COMMENTS_ADDENDUM" "$LOOP_HISTORY_ADDENDUM"; do
-    ! grep -qF "$addendum" "$f" || {
-      echo "reviewers/adversary.md links ${addendum}, but the adversary is"
-      echo "intentionally not given that input (SKILL.md §4b)."
+    # grep exits 1 on no match and 2 when it cannot read the file; only 1 passes.
+    run grep -qF "](${addendum}" "$f"
+    [[ "$status" -eq 1 ]] || {
+      echo "reviewers/adversary.md links ${addendum} or could not be read (grep status $status);"
+      echo "the adversary is intentionally not given that input (SKILL.md §4b)."
       return 1
     }
   done
