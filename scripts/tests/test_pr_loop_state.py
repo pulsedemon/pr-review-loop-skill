@@ -939,7 +939,7 @@ def test_load_state_wraps_malformed_json(tmp_path) -> None:
 
 def test_load_state_wraps_invalid_utf8(tmp_path) -> None:
     state_path = tmp_path / "state.json"
-    state_path.write_bytes(b'{"owner": "o", "repo": "r", "bad": "\\xff"}')
+    state_path.write_bytes(b'{"owner": "o", "repo": "r", "bad": "\xff"}')
 
     with pytest.raises(ValueError, match="failed to parse state.json"):
         load_state(state_path)
