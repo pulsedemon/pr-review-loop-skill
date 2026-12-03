@@ -211,9 +211,15 @@ _resolve_link() {
     capturing && /^#### / { capturing = 0 }
     capturing { print }
   ' "${REPO_ROOT}/SKILL.md")
-  grep -F -- '- Its persona prompt from `reviewers/<name>.md`, plus `loop_history` from `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>`' <<<"$section" >/dev/null || {
+  local bullet
+  bullet=$(grep -F -- '- Its persona prompt from `reviewers/<name>.md`, plus `loop_history` from `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>`' <<<"$section") || {
     echo "SKILL.md §4b's panel input list no longer passes loop_history from"
     echo "python3 \"\$SKILL_ROOT/scripts/pr_loop_state.py\" panel-history"
+    return 1
+  }
+  # a failed read must stop the run, not dispatch a panel without its history
+  [[ "$bullet" == *'exit `SETUP_ERROR` before dispatch'* ]] || {
+    echo "SKILL.md §4b no longer routes a failed panel-history read to SETUP_ERROR"
     return 1
   }
 }
