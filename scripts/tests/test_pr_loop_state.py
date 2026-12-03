@@ -1694,3 +1694,44 @@ def test_build_initial_state_persists_dry_run():
     }
     assert build_initial_state(**kwargs, dry_run=True)["dry_run"] is True
     assert build_initial_state(**kwargs)["dry_run"] is False
+
+
+def _initial_state_and_schema() -> tuple[dict, dict]:
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    state = build_initial_state(
+        owner="o",
+        repo="r",
+        max_iterations=15,
+        started_at="2026-08-19T00:00:00Z",
+        meta=_META,
+    )
+    return state, schema
+
+
+def test_initial_state_matches_state_schema() -> None:
+    """the schema leaves additionalProperties open, so a key the writer adds without
+    declaring it passes every whole-document validation."""
+    state, schema = _initial_state_and_schema()
+
+    assert set(state) - set(schema["properties"]) == set()
+    errors = [error.message for error in Draft202012Validator(schema).iter_errors(state)]
+    assert not errors, errors
+
+
+def test_state_schema_accepts_null_knobs() -> None:
+    """the terminal metric maps a null knob to its default, so the schema has to allow one."""
+    state, schema = _initial_state_and_schema()
+    knobs = (
+        "pr_scope_mode",
+        "max_new_loc",
+        "approvers_required",
+        "approvers_required_list",
+        "suggestion_promotion_threshold",
+        "adversary_promotion",
+        "adversary_solo_promotion",
+        "adversary_panel_visibility",
+    )
+
+    document = {**state, **dict.fromkeys(knobs)}
+    errors = [error.message for error in Draft202012Validator(schema).iter_errors(document)]
+    assert not errors, errors
