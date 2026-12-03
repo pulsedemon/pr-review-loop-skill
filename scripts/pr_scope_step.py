@@ -218,18 +218,6 @@ def finalize_pr_scope_decision(
         raise PrScopeStepError("gate_result is required when user_decision is continue or abort")
     if not isinstance(gate_result, dict):
         raise PrScopeStepError("gate_result must be an object")
-    if gate_result.get("gate") != "pr-scope":
-        raise PrScopeStepError("gate_result.gate must equal 'pr-scope'")
-
-    verdict = gate_result.get("verdict")
-    if verdict not in {"atomic", "request_split"}:
-        raise PrScopeStepError(
-            f"gate_result.verdict must be atomic or request_split (got '{verdict}')"
-        )
-
-    summary = gate_result.get("summary")
-    if not isinstance(summary, str) or not summary.strip():
-        raise PrScopeStepError("gate_result.summary must be a non-empty string")
 
     try:
         validate_pr_scope_output(
@@ -241,8 +229,9 @@ def finalize_pr_scope_decision(
     except PrScopeOutputValidationError as exc:
         raise PrScopeStepError(str(exc)) from exc
 
+    verdict = gate_result["verdict"]
     updated["verdict"] = verdict
-    updated["summary"] = summary
+    updated["summary"] = gate_result["summary"]
     if user_decision == "abort" and verdict != "request_split":
         raise PrScopeStepError("user_decision abort requires gate_result.verdict request_split")
     if verdict == "request_split":

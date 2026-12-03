@@ -512,7 +512,7 @@ def test_finalize_pr_scope_decision_merges_request_split_abort() -> None:
 
 
 def test_finalize_pr_scope_decision_rejects_gate_result_without_gate_field() -> None:
-    with pytest.raises(PrScopeStepError, match="gate_result.gate must equal"):
+    with pytest.raises(PrScopeStepError, match="payload.gate must equal"):
         finalize_pr_scope_decision(
             pr_scope=make_pr_scope_record(),
             gate_result={"verdict": "atomic", "summary": "One change."},
@@ -521,7 +521,7 @@ def test_finalize_pr_scope_decision_rejects_gate_result_without_gate_field() -> 
 
 
 def test_finalize_pr_scope_decision_rejects_invalid_gate_verdict() -> None:
-    with pytest.raises(PrScopeStepError, match="gate_result.verdict"):
+    with pytest.raises(PrScopeStepError, match="payload.verdict"):
         finalize_pr_scope_decision(
             pr_scope=make_pr_scope_record(),
             gate_result={
@@ -544,7 +544,7 @@ def test_finalize_pr_scope_decision_rejects_missing_or_blank_summary(
     if summary is not None:
         gate_result["summary"] = summary
 
-    with pytest.raises(PrScopeStepError, match="gate_result.summary"):
+    with pytest.raises(PrScopeStepError, match="payload.summary"):
         finalize_pr_scope_decision(
             pr_scope=make_pr_scope_record(),
             gate_result=gate_result,
