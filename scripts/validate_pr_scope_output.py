@@ -77,7 +77,7 @@ def _path_from_file_entry(entry: Any) -> tuple[str, bool]:
         if (
             not isinstance(hunks, list)
             or not hunks
-            or any(not isinstance(h, str) or not h for h in hunks)
+            or any(not isinstance(h, str) or not h.strip() for h in hunks)
         ):
             raise PrScopeOutputValidationError(
                 "partial file entries must have a non-empty string 'hunks' list"
