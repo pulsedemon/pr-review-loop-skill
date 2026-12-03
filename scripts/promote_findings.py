@@ -319,8 +319,9 @@ def main() -> int:
     if not isinstance(earlier, list):
         _die("'earlier_demoted' must be list")
     try:
-        for demoted in [data["demoted"], *earlier]:
-            validate_demoted(demoted)
+        validate_demoted(data["demoted"])
+        for i, demoted in enumerate(earlier):
+            validate_demoted(demoted, f"earlier_demoted[{i}]")
     except StateValidationError as e:
         _die(str(e))
     objections = [d for demoted in earlier for d in demoted] + data["demoted"]

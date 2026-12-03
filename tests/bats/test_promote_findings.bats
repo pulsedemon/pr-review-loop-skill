@@ -461,7 +461,7 @@ PY
   [[ "$output" == *'"suggestions"'* ]]
 }
 
-@test "solo-adversary gate counts a stored objection whose line arrives as 40.0" {
+@test "solo-adversary gate counts current and stored objections in one run, a stored line as 40.0" {
   # raw JSON skips jq, which can rewrite 40.0 as 40 before Python reads it
   make_tmp_repo
   mkdir -p src
@@ -472,11 +472,19 @@ PY
       "file":"src/a.ts","line":42,"summary":"adversary caught X","detail":"d",
       "source_reviewers":["adversary"],
       "finding_evidence":{"file":"src/a.ts","line":42,"symbol":"foo"}
+    }, {
+      "reviewer":"adversary","severity":"suggestion","scope":"in_scope",
+      "file":"src/a.ts","line":10,"summary":"adversary caught Y","detail":"d",
+      "source_reviewers":["adversary"],
+      "finding_evidence":{"file":"src/a.ts","line":10,"symbol":"foo"}
     }],
     "suggestion_promotion_threshold": 0,
     "adversary_promotion": false,
     "adversary_solo_promotion": true,
-    "demoted": [],
+    "demoted": [{
+      "file":"src/a.ts","line":12,"summary":"not a problem",
+      "reviewer":"tests","reason":"not_a_problem"
+    }],
     "earlier_demoted": [[{
       "file":"src/a.ts","line":40.0,"summary":"too broad",
       "reviewer":"correctness","reason":"synthesis_demoted"
@@ -485,7 +493,22 @@ PY
   run promote "$input"
   [[ "$status" -eq 0 ]]
   [[ "$(jq '.blockers | length' <<<"$output")" -eq 0 ]]
-  [[ "$(jq '.suggestions | length' <<<"$output")" -eq 1 ]]
+  [[ "$(jq '.suggestions | length' <<<"$output")" -eq 2 ]]
+}
+
+@test "an earlier_demoted object instead of a list of lists stops synthesis" {
+  bats_require_minimum_version 1.5.0
+  local input='{
+    "findings": [],
+    "suggestion_promotion_threshold": 0,
+    "adversary_promotion": false,
+    "adversary_solo_promotion": true,
+    "demoted": [],
+    "earlier_demoted": {}
+  }'
+  run --separate-stderr promote "$input"
+  [[ "$status" -eq 2 ]]
+  [[ -z "$output" ]]
 }
 
 @test "§4d.0.5's documented input carries an earlier iteration's objection into the solo gate" {
@@ -923,7 +946,7 @@ for c in cases:
   run promote "$input"
   [[ "$status" -eq 2 ]]
   [[ "$output" != *"Traceback"* ]]
-  [[ "$output" == *"'line' must be an integer >= 1"* ]]
+  [[ "$output" == *"demoted[0].line: '40' is not of type 'integer'"* ]]
 }
 
 @test "demoted[] with null line stops synthesis instead of reading as no objection" {
@@ -948,7 +971,7 @@ for c in cases:
   run promote "$input"
   [[ "$status" -eq 2 ]]
   [[ "$output" != *"Traceback"* ]]
-  [[ "$output" == *"'line' must be an integer >= 1"* ]]
+  [[ "$output" == *"demoted[0].line: None is not of type 'integer'"* ]]
 }
 
 @test "finding_evidence with non-int line routes to deferred with controlled reason" {

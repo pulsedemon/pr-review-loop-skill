@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
@@ -15,10 +16,14 @@ from typing import Any
 
 from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
 from finding_contract import owners
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import best_match
+
+STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
 
 # Source of truth: reviewers/personas.yaml `panel:`. This duplicate is kept here
-# so state operations stay free of a runtime pyyaml dependency (preconditions
-# require only gh/git/jq). Drift is guarded by test_approver_list_matches_manifest
+# so state operations stay free of a runtime pyyaml dependency, which the
+# preconditions do not require. Drift is guarded by test_approver_list_matches_manifest
 # in scripts/tests/test_pr_loop_state.py: update both together.
 APPROVER_LIST = [
     "correctness",
@@ -49,8 +54,6 @@ ALLOWED_STATE_STATUSES = {
 }
 ALLOWED_CI_STATUSES = {"success", "failure", "timeout", "skipped", "pending"}
 ALLOWED_PANEL_SELECTION_MODES = {"full", "delta_gated"}
-ALLOWED_DEMOTION_REASONS = {"not_a_problem", "synthesis_demoted"}
-DEMOTION_KEYS = {"file", "line", "summary", "reviewer", "reason", "note"}
 ALLOWED_PR_SCOPE_VERDICTS = {"under_threshold", "atomic", "request_split"}
 ALLOWED_PR_SCOPE_USER_DECISIONS = {
     "not_prompted",
@@ -255,39 +258,23 @@ def _validate_panel_selection(panel_selection: Any) -> None:
             raise StateValidationError(f"panel_selection.{field} must be a list of strings")
 
 
-def validate_demoted(demoted: Any) -> None:
-    """Check demoted[] records field by field against templates/state.schema.json.
+def validate_demoted(demoted: Any, label: str = "demoted") -> None:
+    """Check demoted[] against its subschema in templates/state.schema.json.
 
     promote_findings.py runs it before objection matching and panel-history before dispatch,
     so a bad location cannot silently miss the ±5-line window and bad metadata never reaches
     a panel prompt.
     """
-    if not isinstance(demoted, list):
-        raise StateValidationError("demoted must be a list")
-    for record in demoted:
-        if not isinstance(record, dict):
-            raise StateValidationError("demoted entries must be objects")
-        unexpected = sorted(set(record) - DEMOTION_KEYS)
-        if unexpected:
-            raise StateValidationError(
-                "demoted entry has unexpected field(s): " + ", ".join(unexpected)
-            )
-        for field in ("file", "summary", "reviewer"):
-            if not isinstance(record.get(field), str) or not record[field]:
-                raise StateValidationError(
-                    f"demoted entry field '{field}' must be a non-empty string"
-                )
-        # the schema's integer type admits 3.0, so a whole float is a line too
-        line = record.get("line")
-        whole = isinstance(line, int) or (isinstance(line, float) and line.is_integer())
-        if isinstance(line, bool) or not whole or line < 1:
-            raise StateValidationError("demoted entry field 'line' must be an integer >= 1")
-        reason = record.get("reason")
-        if not isinstance(reason, str) or reason not in ALLOWED_DEMOTION_REASONS:
-            allowed = ", ".join(sorted(ALLOWED_DEMOTION_REASONS))
-            raise StateValidationError(f"demoted entry field 'reason' must be one of: {allowed}")
-        if "note" in record and not isinstance(record["note"], str):
-            raise StateValidationError("demoted entry field 'note' must be a string")
+    error = best_match(_demoted_validator().iter_errors(demoted))
+    if error is not None:
+        path = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path)
+        raise StateValidationError(f"{label}{path}: {error.message}")
+
+
+@functools.cache
+def _demoted_validator() -> Draft202012Validator:
+    schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
+    return Draft202012Validator(schema["properties"]["history"]["items"]["properties"]["demoted"])
 
 
 def _validate_non_negative_int(value: Any, label: str) -> None:
@@ -607,10 +594,7 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
         iteration = entry.get("iteration")
         findings = _objects(entry.get("findings"), f"history[{iteration}].findings")
         if "demoted" in entry:
-            try:
-                validate_demoted(entry["demoted"])
-            except StateValidationError as e:
-                raise StateValidationError(f"history[{iteration}].{e}") from e
+            validate_demoted(entry["demoted"], f"history[{iteration}].demoted")
             out["demoted"].extend({"iteration": iteration, **record} for record in entry["demoted"])
 
         addressed = _optional_list(entry.get("addressed"), f"history[{iteration}].addressed")

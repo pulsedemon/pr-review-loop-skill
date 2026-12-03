@@ -6,6 +6,7 @@ import copy
 import io
 import json
 import os
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -1253,19 +1254,20 @@ _DEMOTION = {
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"line": "3"}, "'line' must be an integer >= 1"),
-        ({"line": True}, "'line' must be an integer >= 1"),
-        ({"file": ""}, "'file' must be a non-empty string"),
-        ({"reason": "dropped"}, "'reason' must be one of"),
-        ({"reason": ["not_a_problem"]}, "'reason' must be one of"),
-        ({"iteration": 7}, "unexpected field"),
-        ({"note": {"why": "caller validates"}}, "'note' must be a string"),
+        ({"line": "3"}, "demoted[0].line: '3' is not of type 'integer'"),
+        ({"line": True}, "demoted[0].line: True is not of type 'integer'"),
+        ({"line": 0}, "demoted[0].line: 0 is less than the minimum of 1"),
+        ({"file": ""}, "demoted[0].file: '' should be non-empty"),
+        ({"reason": "dropped"}, "demoted[0].reason: 'dropped' is not one of"),
+        ({"reason": ["not_a_problem"]}, "demoted[0].reason: ['not_a_problem'] is not of type"),
+        ({"iteration": 7}, "demoted[0]: Additional properties are not allowed ('iteration'"),
+        ({"note": {"why": "caller validates"}}, "demoted[0].note: {'why': 'caller validates'} is"),
     ],
 )
 def test_append_history_entry_rejects_malformed_demotions(
     change: dict[str, object], message: str
 ) -> None:
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError, match=re.escape(message)):
         append_history_entry(
             state={"status": "running", "iteration": 1, "history": []},
             entry=make_history_entry(demoted=[{**_DEMOTION, **change}]),
@@ -1274,12 +1276,12 @@ def test_append_history_entry_rejects_malformed_demotions(
 
 @pytest.mark.parametrize(
     ("demoted", "message"),
-    [(None, "demoted must be a list"), ([[]], "demoted entries must be objects")],
+    [(None, "demoted: None is not of type 'array'"), ([[]], "demoted[0]: [] is not of type")],
 )
 def test_append_history_entry_rejects_a_malformed_demoted_list(
     demoted: object, message: str
 ) -> None:
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError, match=re.escape(message)):
         append_history_entry(
             state={"status": "running", "iteration": 1, "history": []},
             entry=make_history_entry(demoted=demoted),

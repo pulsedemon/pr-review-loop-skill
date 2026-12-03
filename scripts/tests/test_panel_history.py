@@ -230,10 +230,10 @@ def test_empty_history_yields_empty_lists() -> None:
 @pytest.mark.parametrize(
     ("demoted", "message"),
     [
-        (["x"], "history[1].demoted entries must be objects"),
+        (["x"], "history[1].demoted[0]: 'x' is not of type 'object'"),
         (
             [{**_demotion("a.py", 3, "s", "security", "not_a_problem"), "iteration": 99}],
-            "history[1].demoted entry has unexpected field(s): iteration",
+            "history[1].demoted[0]: Additional properties are not allowed ('iteration'",
         ),
     ],
 )
