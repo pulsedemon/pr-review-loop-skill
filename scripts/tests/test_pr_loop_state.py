@@ -9,6 +9,7 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 
+import finding_contract
 import pytest
 from jsonschema import Draft202012Validator
 from personas_manifest import load_manifest  # type: ignore[import-not-found]
@@ -1669,6 +1670,15 @@ def test_append_history_entry_accepts_dry_run_complete_status() -> None:
     )
 
     assert updated["status"] == "dry_run_complete"
+
+
+def test_finding_contract_enums_match_state_schema() -> None:
+    """finding_contract keeps its own severity and scope tuples; the schema owns the values."""
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    history_item = schema["properties"]["history"]["items"]["properties"]
+    finding = history_item["findings"]["items"]["properties"]
+    assert set(finding_contract.SEVERITIES) == set(finding["severity"]["enum"])
+    assert set(finding_contract.SCOPES) == set(finding["scope"]["enum"])
 
 
 def test_build_initial_state_persists_dry_run():
