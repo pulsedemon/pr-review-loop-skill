@@ -40,5 +40,4 @@ python3 "${HERE}/pr_loop_state.py" iteration-metric \
   --owner "$OWNER" \
   --repo "$REPO" \
   --pr-number "$PR_NUMBER" \
-  --timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
-  --script-name write_iteration_metric | python3 "${HERE}/append_metric.py"
+  --timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" | python3 "${HERE}/append_metric.py"

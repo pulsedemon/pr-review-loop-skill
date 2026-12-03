@@ -915,13 +915,13 @@ def _main(argv: list[str] | None = None) -> int:
     iteration_parser.add_argument("--repo", required=True)
     iteration_parser.add_argument("--pr-number", required=True, type=int)
     iteration_parser.add_argument("--timestamp", required=True)
-    iteration_parser.add_argument("--script-name", default="write_iteration_metric")
+    iteration_parser.set_defaults(script_name="write_iteration_metric")
 
     terminal_parser = subparsers.add_parser("terminal-metric")
     terminal_parser.add_argument("--state", required=True)
     terminal_parser.add_argument("--terminal-status", required=True)
     terminal_parser.add_argument("--timestamp", required=True)
-    terminal_parser.add_argument("--script-name", default="write_terminal_metric")
+    terminal_parser.set_defaults(script_name="write_terminal_metric")
 
     append_history_parser = subparsers.add_parser("append-history")
     append_history_parser.add_argument("--state", required=True)
@@ -929,7 +929,6 @@ def _main(argv: list[str] | None = None) -> int:
     append_input.add_argument("--entry-json")
     append_input.add_argument("--input-json")
     append_history_parser.add_argument("--status")
-    append_history_parser.add_argument("--script-name", default="pr_loop_state")
 
     resume_parser = subparsers.add_parser("resume-decision")
     resume_parser.add_argument("--state", required=True)
