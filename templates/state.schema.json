@@ -182,6 +182,22 @@
       "maximum": 2,
       "description": "legacy field, retained for reading historical state. new runs do not write it."
     },
+    "pr_scope_mode": { "type": ["string", "null"], "enum": ["auto", "true", "false", null] },
+    "max_new_loc": { "type": ["integer", "null"], "minimum": 1 },
+    "approvers_required": { "type": ["string", "null"] },
+    "approvers_required_list": {
+      "type": ["array", "null"],
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "suggestion_promotion_threshold": { "type": ["integer", "null"], "minimum": 0 },
+    "adversary_promotion": { "type": ["boolean", "null"] },
+    "adversary_solo_promotion": { "type": ["boolean", "null"] },
+    "adversary_panel_visibility": {
+      "type": ["string", "null"],
+      "enum": ["blind", "verdicts_only", "full", null]
+    },
     "comment_ledger": {
       "type": "array",
       "description": "top-level, loop-scoped latest successful inline disposition per thread root. append-history atomically upserts fresh reply receipts with the original reviewed history snapshot. only inline review comments enter here; reply_pr_comments.sh owns cross-run idempotency. absence means [] for backward compatibility. see docs/comment-handling.md.",
