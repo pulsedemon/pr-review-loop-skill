@@ -467,6 +467,27 @@ def test_validate_pr_scope_output_accepts_reasonable_partial_split() -> None:
     )
 
 
+def test_validate_pr_scope_output_rejects_blank_partial_hunk() -> None:
+    with pytest.raises(PrScopeOutputValidationError, match="non-empty string 'hunks' list"):
+        validate_pr_scope_output(
+            payload=make_payload(
+                splits=[
+                    CATALOG_SPLIT,
+                    INVOICE_SPLIT,
+                    {
+                        "name": "strings-partial",
+                        "rationale": "Move a single hunk out of the strings utilities.",
+                        "files": [{"path": "apps/web/utils/strings.ts", "hunks": [" "]}],
+                        "estimated_new_loc": 20,
+                    },
+                ],
+            ),
+            per_file=PER_FILE,
+            excluded_paths=EXCLUDED_PATHS,
+            new_loc_total=NEW_LOC_TOTAL,
+        )
+
+
 def test_validate_pr_scope_output_rejects_whole_file_overcount_in_partial_split() -> None:
     with pytest.raises(
         PrScopeOutputValidationError,
