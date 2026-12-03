@@ -18,7 +18,7 @@ After dedupe, the synthesizer hands the findings to `scripts/promote_findings.py
 
 ```bash
 jq --argjson f "$findings" --argjson dem "$demoted" \
-  '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, earlier_demoted:[.history[]? | select(has("demoted")) | .demoted]}' \
+  '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem}' \
   "$(git rev-parse --git-dir)/pr-loop/state.json" \
   | python3 "$SKILL_ROOT/scripts/promote_findings.py"
 ```
@@ -62,7 +62,7 @@ When the synthesizer drops a finding as not-a-problem or demotes a `blocker` to 
 {"file": "src/a.ts", "line": 42, "summary": "unchecked json.loads", "reviewer": "security", "reason": "not_a_problem", "note": "input is controlled by caller"}
 ```
 
-`reason` is `"not_a_problem"` (dropped entirely) or `"synthesis_demoted"` (downgraded blocker → suggestion or blocker → nit). `note` is optional but recommended. A record that does not match `templates/state.schema.json` makes `promote_findings.py` exit 2. Persist `demoted[]` to `history[].demoted[]` at iteration end alongside `findings`, `addressed`, `deferred`. Later panels receive these records through `loop_history` ([`reviewers/_loop_history_addendum.md`](../reviewers/_loop_history_addendum.md)), so a missing record lets a settled finding come back. §4d.0.5 reads `demoted[]` from this and every earlier iteration to detect panelist objection, since a later panel withholds a settled finding instead of raising it again: an absent or empty `demoted[]` is treated as "no panelist objected", so a forgotten record may let an unfounded adversary suggestion auto-promote.
+`reason` is `"not_a_problem"` (dropped entirely) or `"synthesis_demoted"` (downgraded blocker → suggestion or blocker → nit). `note` is optional but recommended. A record that does not match `templates/state.schema.json` makes `promote_findings.py` exit 2. Persist `demoted[]` to `history[].demoted[]` at iteration end alongside `findings`, `addressed`, `deferred`. Later panels receive these records through `loop_history` ([`reviewers/_loop_history_addendum.md`](../reviewers/_loop_history_addendum.md)), so a missing record lets a settled finding come back. §4d.0.5 reads `demoted[]` from this and every earlier iteration to detect panelist objection, since a later panel withholds a settled finding instead of raising it again: a stored entry without `demoted[]`, or an empty list, counts as "no panelist objected", so a forgotten record may let an unfounded adversary suggestion auto-promote.
 
 ## Synthesis knobs
 

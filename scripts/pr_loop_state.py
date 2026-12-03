@@ -258,8 +258,9 @@ def _validate_panel_selection(panel_selection: Any) -> None:
 def validate_demoted(demoted: Any) -> None:
     """Check demoted[] records field by field against templates/state.schema.json.
 
-    §4c and §4d.0.5 run this through promote_findings.py before any edit, because the
-    objection check would otherwise read a malformed record as no objection.
+    promote_findings.py runs it before objection matching and panel-history before dispatch,
+    so a bad location cannot silently miss the ±5-line window and bad metadata never reaches
+    a panel prompt.
     """
     if not isinstance(demoted, list):
         raise StateValidationError("demoted must be a list")
