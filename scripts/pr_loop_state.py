@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
+from finding_contract import owners
 
 # Source of truth: reviewers/personas.yaml `panel:`. This duplicate is kept here
 # so state operations stay free of a runtime pyyaml dependency (preconditions
@@ -538,6 +539,95 @@ def resume_decision(
     }
 
 
+def _objects(value: Any, label: str) -> list[dict[str, Any]]:
+    items = _optional_list(value, label)
+    if not all(isinstance(item, dict) for item in items):
+        raise StateValidationError(f"{label} entries must be objects")
+    return items
+
+
+def _same_location(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return a.get("file") == b.get("file") and a.get("line") == b.get("line")
+
+
+def _settled_severity(record: dict[str, Any], findings: list[dict[str, Any]]) -> str | None:
+    """The severity a demoted finding was persisted at, when one finding identifies it.
+
+    Summaries are not compared because synthesis may reword a demoted finding, and a
+    blocker is no answer: the adversary merge can store one over a demoted suggestion.
+    """
+    matches = [
+        f
+        for f in findings
+        if f.get("severity") in ("suggestion", "nit")
+        and _same_location(f, record)
+        and record.get("reviewer") in owners(f)
+    ]
+    return matches[0]["severity"] if len(matches) == 1 else None
+
+
+def _fixed_item(
+    source: dict[str, Any], finding: dict[str, Any] | None, iteration: Any, commit: Any
+) -> dict[str, Any]:
+    item: dict[str, Any] = {"iteration": iteration, "commit": commit}
+    for key in ("file", "line", "summary"):
+        if key in source:
+            item[key] = source[key]
+    reviewers = owners(finding or source)
+    if reviewers:
+        item["reviewers"] = sorted(reviewers)
+    for key in ("detail", "suggested_fix"):
+        if finding and key in finding:
+            item[key] = finding[key]
+    return item
+
+
+def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
+    """Earlier iterations' settled findings, for the §4b panel prompt's `loop_history`.
+
+    `fixed` reads promotion and `fixed_from` records too, because a promoted suggestion
+    keeps `severity: "suggestion"` in `findings` while §4e fixes it as a blocker.
+    """
+    out: dict[str, list[Any]] = {"demoted": [], "fixed": [], "notes": [], "deferred": []}
+    for entry in _objects(state.get("history"), "state.json field 'history'"):
+        iteration = entry.get("iteration")
+        findings = _objects(entry.get("findings"), f"history[{iteration}].findings")
+        for record in _objects(entry.get("demoted"), f"history[{iteration}].demoted"):
+            item = {"iteration": iteration, **record}
+            if record.get("reason") == "synthesis_demoted" and (
+                severity := _settled_severity(record, findings)
+            ):
+                item["severity"] = severity
+            out["demoted"].append(item)
+
+        addressed = _optional_list(entry.get("addressed"), f"history[{iteration}].addressed")
+        out["notes"].extend(
+            {"iteration": iteration, "note": a} for a in addressed if isinstance(a, str)
+        )
+        out["deferred"].extend(
+            {"iteration": iteration, "entry": d}
+            for d in _optional_list(entry.get("deferred"), f"history[{iteration}].deferred")
+        )
+
+        commit = entry.get("head_sha_after")
+        if commit == entry.get("head_sha_before") or entry.get("tests_regressed") is True:
+            continue
+        for f in findings:
+            if f.get("severity") == "blocker" and f.get("scope") == "in_scope":
+                out["fixed"].append(_fixed_item(f, f, iteration, commit))
+        for record in (a for a in addressed if isinstance(a, dict)):
+            finding = next(
+                (
+                    f
+                    for f in findings
+                    if _same_location(f, record) and f.get("summary") == record.get("summary")
+                ),
+                None,
+            )
+            out["fixed"].append(_fixed_item(record, finding, iteration, commit))
+    return out
+
+
 def _jq_default(value: Any, default: Any) -> Any:
     return default if value is None or value is False else value
 
@@ -932,6 +1022,9 @@ def _main(argv: list[str] | None = None) -> int:
     completion_parser = subparsers.add_parser("completion-marker")
     completion_parser.add_argument("--state", required=True)
 
+    panel_history_parser = subparsers.add_parser("panel-history")
+    panel_history_parser.add_argument("--state", required=True)
+
     args = parser.parse_args(argv)
 
     try:
@@ -953,6 +1046,8 @@ def _main(argv: list[str] | None = None) -> int:
         state = load_state(args.state)
         if args.command == "completion-marker":
             return print_json(has_completion_marker(state))
+        if args.command == "panel-history":
+            return print_json(panel_history(state))
         if args.command == "resume-decision":
             return print_json(
                 resume_decision(

@@ -156,7 +156,7 @@ Launch the panel as one batch: build every persona's prompt first, then issue on
 - PR metadata + body + linked ticket content
 - The diff
 - The changed file list, plus this iteration's head SHA (§4a); see [`reviewers/_working_tree_addendum.md`](reviewers/_working_tree_addendum.md)
-- Its persona prompt from `reviewers/<name>.md`
+- Its persona prompt from `reviewers/<name>.md`, plus `loop_history` from `scripts/pr_loop_state.py panel-history --state <state.json>` (rules: [`reviewers/_loop_history_addendum.md`](reviewers/_loop_history_addendum.md))
 
 Each reviewer MUST return strict JSON matching `reviewers/output.schema.json` (object: `reviewer`, `verdict` ∈ {`approve`, `request_changes`, `comment`}, `findings[]`). The schema is canonical for required-vs-optional finding fields, including the `scope == "in_scope"` rule that requires `file`/`line`/`detail`. §4c validates each response with `scripts/validate_reviewer_output.py --reviewer <dispatched persona>` before synthesis; receipt and failure handling: [`docs/reviewer-orchestration.md`](docs/reviewer-orchestration.md#completed-reviewer-responses).
 
@@ -204,7 +204,7 @@ Otherwise:
 
 ##### 4d.0 Adversarial pass
 
-Spawn one subagent using `reviewers/adversary.md` (5 inputs, fifth shaped by `adversary_panel_visibility`; no `human_comments`); apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). Record `history[].adversary` or `history[].adversary_error`. On the approval path, invalid or shallow output takes §4i's incomplete-review path; valid output without findings goes to §4d.1, findings to §4d.0.5. The forced path retains real blockers and the `shallow_adversary_runs` cap. Knobs: `adversary_panel_visibility`, `adversary_promotion`, `adversary_solo_promotion`. Mechanics: [`docs/adversary.md`](docs/adversary.md).
+Spawn one subagent using `reviewers/adversary.md` (5 inputs, fifth shaped by `adversary_panel_visibility`; no `human_comments` or `loop_history`); apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). Record `history[].adversary` or `history[].adversary_error`. On the approval path, invalid or shallow output takes §4i's incomplete-review path; valid output without findings goes to §4d.1, findings to §4d.0.5. The forced path retains real blockers and the `shallow_adversary_runs` cap. Knobs: `adversary_panel_visibility`, `adversary_promotion`, `adversary_solo_promotion`. Mechanics: [`docs/adversary.md`](docs/adversary.md).
 
 ##### 4d.0.5 Re-synthesize after adversary
 

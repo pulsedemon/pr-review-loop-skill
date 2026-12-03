@@ -11,16 +11,17 @@
 # the manifest. It does NOT pin the per-persona links, which is the half that
 # actually delivers the rules to the reviewer. This file pins those.
 #
-# Three addendums are covered:
+# Four addendums are covered:
 #
-#   _working_tree_addendum.md   — every panel persona AND the adversary. The
+#   _working_tree_addendum.md: every panel persona AND the adversary. The
 #     adversary is not in `panel:`, so a panel-driven loop misses it; it gets
 #     its own @test, mirroring how test_move_c_drift_guard.bats handles Move C
 #     inheritance.
-#   _human_comments_addendum.md — panel personas only. The adversary is
-#     deliberately excluded (it receives no human_comments; SKILL.md §4b), and
-#     that exclusion is asserted rather than assumed.
-#   _output_addendum.md         — every panel persona AND the adversary, linked
+#   _human_comments_addendum.md and _loop_history_addendum.md: panel
+#     personas only. The adversary is deliberately excluded (it receives
+#     neither human_comments nor loop_history; SKILL.md §4b), and that
+#     exclusion is asserted rather than assumed.
+#   _output_addendum.md: every panel persona AND the adversary, linked
 #     from `## Output`. Its key lists restate reviewers/output.schema.json, so
 #     they are compared with the schema here.
 
@@ -28,6 +29,7 @@ load test_helper
 
 WORKING_TREE_ADDENDUM="_working_tree_addendum.md"
 HUMAN_COMMENTS_ADDENDUM="_human_comments_addendum.md"
+LOOP_HISTORY_ADDENDUM="_loop_history_addendum.md"
 OUTPUT_ADDENDUM="_output_addendum.md"
 
 # Maximum non-blank line count for a persona's "## Working tree" section.
@@ -99,12 +101,12 @@ _resolve_link() {
   declared=$(python3 "${SCRIPTS}/personas_manifest.py" --list addendums)
 
   local a
-  for a in "$WORKING_TREE_ADDENDUM" "$HUMAN_COMMENTS_ADDENDUM" "$OUTPUT_ADDENDUM"; do
+  for a in "$WORKING_TREE_ADDENDUM" "$HUMAN_COMMENTS_ADDENDUM" "$LOOP_HISTORY_ADDENDUM" "$OUTPUT_ADDENDUM"; do
     grep -qxF "$a" <<<"$declared" || {
       echo "$a is not declared in reviewers/personas.yaml addendums:"
       echo "manifest addendums: $declared"
       echo ""
-      echo "Fix reviewers/personas.yaml — an undeclared addendum also fails"
+      echo "Fix reviewers/personas.yaml. An undeclared addendum also fails"
       echo "test_reviewer_enum_filesystem_sync.bats."
       return 1
     }
@@ -173,38 +175,46 @@ _resolve_link() {
   }
 }
 
-@test "addendums: every panel persona links the human-comments addendum, resolved on disk" {
+@test "addendums: every panel persona links each panel-only addendum, resolved on disk" {
   local files=()
   while IFS= read -r line; do files+=("$line"); done < <(_panel_files)
 
-  local f section resolved expected
-  expected="${REPO_ROOT}/reviewers/${HUMAN_COMMENTS_ADDENDUM}"
-  for f in "${files[@]}"; do
-    section=$(_extract_section "$f" "## Human comments addendum")
-    [[ -n "$section" ]] || {
-      echo "'## Human comments addendum' section missing in $f"
-      return 1
-    }
-    resolved=$(_resolve_link "$f" "$section" "$HUMAN_COMMENTS_ADDENDUM")
-    [[ "$resolved" = "$expected" ]] || {
-      echo "human-comments link in $f resolves to '$resolved', not '$expected'"
-      return 1
-    }
+  local f heading addendum section resolved expected
+  for heading in "## Human comments addendum" "## Loop history addendum"; do
+    case "$heading" in
+      "## Human comments addendum") addendum="$HUMAN_COMMENTS_ADDENDUM" ;;
+      *) addendum="$LOOP_HISTORY_ADDENDUM" ;;
+    esac
+    expected="${REPO_ROOT}/reviewers/${addendum}"
+    for f in "${files[@]}"; do
+      section=$(_extract_section "$f" "$heading")
+      [[ -n "$section" ]] || {
+        echo "'$heading' section missing in $f"
+        return 1
+      }
+      resolved=$(_resolve_link "$f" "$section" "$addendum")
+      [[ "$resolved" = "$expected" ]] || {
+        echo "$addendum link in $f resolves to '$resolved', not '$expected'"
+        return 1
+      }
+    done
   done
 }
 
-@test "addendums: the adversary does NOT link the human-comments addendum" {
-  # Deliberate asymmetry, not an oversight: the adversary receives no
-  # human_comments block (SKILL.md §4b, docs/adversary.md). Asserting the
-  # absence keeps a future "add the missing link everywhere" sweep from
-  # quietly handing it context the design withholds.
-  local f
+@test "addendums: the adversary links neither panel-only addendum" {
+  # Deliberate asymmetry, not an oversight: the adversary receives neither
+  # human_comments nor loop_history (SKILL.md §4b, docs/adversary.md).
+  # Asserting the absence keeps a future "add the missing link everywhere"
+  # sweep from quietly handing it context the design withholds.
+  local f addendum
   f="${REPO_ROOT}/reviewers/adversary.md"
-  ! grep -qF "$HUMAN_COMMENTS_ADDENDUM" "$f" || {
-    echo "reviewers/adversary.md links ${HUMAN_COMMENTS_ADDENDUM}, but the"
-    echo "adversary is intentionally not given human_comments (SKILL.md §4b)."
-    return 1
-  }
+  for addendum in "$HUMAN_COMMENTS_ADDENDUM" "$LOOP_HISTORY_ADDENDUM"; do
+    ! grep -qF "$addendum" "$f" || {
+      echo "reviewers/adversary.md links ${addendum}, but the adversary is"
+      echo "intentionally not given that input (SKILL.md §4b)."
+      return 1
+    }
+  done
 }
 
 @test "addendums: working-tree addendum keeps its prohibition and permission canaries" {
@@ -256,7 +266,7 @@ _resolve_link() {
     echo "working-tree addendum no longer tells reviewers to re-verify every"
     echo "modified file a finding rests on"
     echo "(this is the rule that keeps a finding from being raised against"
-    echo " uncommitted bytes. do not pin it on 'git show <head_sha>:<path>' —"
+    echo " uncommitted bytes. do not pin it on 'git show <head_sha>:<path>':"
     echo " that string also appears in the mutation-testing block above, so"
     echo " the canary would pass with this paragraph deleted.)"
     return 1

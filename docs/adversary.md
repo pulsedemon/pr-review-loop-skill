@@ -15,7 +15,7 @@ Spawn one subagent using `reviewers/adversary.md`. Inputs in the order the promp
    - `"verdicts_only"`: per-reviewer `{name, verdict}` pairs only. Not the findings or reasoning.
    - `"full"` (default): raw reviewer JSON including findings. Default raised from `"verdicts_only"` to `"full"` in the recall-improvements PR (2026-05); see `SKILL.md` Inputs for the rationale.
 
-The list stays at five items. The adversary does NOT receive `human_comments`: that block is panel-only by design (see `SKILL.md` §4a / §4b).
+The list stays at five items. The adversary does NOT receive `human_comments` or `loop_history`: both are panel-only by design (see `SKILL.md` §4a / §4b).
 
 the adversary returns JSON matching `reviewers/output.schema.json` with `reviewer: "adversary"`. validate it with `scripts/validate_reviewer_output.py --reviewer adversary`.
 

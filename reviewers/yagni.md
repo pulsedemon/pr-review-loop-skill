@@ -93,6 +93,10 @@ Return only the JSON object. No prose before or after. Read [_output_addendum.md
 
 Read [_human_comments_addendum.md](_human_comments_addendum.md) before judging. Its rules apply to this persona.
 
+## Loop history addendum
+
+Read [_loop_history_addendum.md](_loop_history_addendum.md) before judging. Its rules apply to this persona.
+
 ## Working tree
 
 Read [_working_tree_addendum.md](_working_tree_addendum.md) before judging. Its rules apply to this persona.

@@ -62,7 +62,7 @@ When the synthesizer drops a finding as not-a-problem or demotes a `blocker` to 
 {"file": "src/a.ts", "line": 42, "summary": "unchecked json.loads", "reviewer": "security", "reason": "not_a_problem", "note": "input is controlled by caller"}
 ```
 
-`reason` is `"not_a_problem"` (dropped entirely) or `"synthesis_demoted"` (downgraded blocker → suggestion or blocker → nit). `note` is optional but recommended. Persist `demoted[]` to `history[].demoted[]` at iteration end alongside `findings`, `addressed`, `deferred`. §4d.0.5 reads it to detect panelist objection: an absent or empty `demoted[]` is treated as "no panelist objected", so a forgotten record may let an unfounded adversary suggestion auto-promote.
+`reason` is `"not_a_problem"` (dropped entirely) or `"synthesis_demoted"` (downgraded blocker → suggestion or blocker → nit). `note` is optional but recommended. Persist `demoted[]` to `history[].demoted[]` at iteration end alongside `findings`, `addressed`, `deferred`. Later panels receive these records through `loop_history` ([`reviewers/_loop_history_addendum.md`](../reviewers/_loop_history_addendum.md)), so a missing record lets a settled finding come back. §4d.0.5 reads this iteration's `demoted[]` to detect panelist objection: an absent or empty `demoted[]` is treated as "no panelist objected", so a forgotten record may let an unfounded adversary suggestion auto-promote.
 
 ## Synthesis knobs
 
