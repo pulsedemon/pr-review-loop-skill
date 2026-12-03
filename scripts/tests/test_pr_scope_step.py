@@ -786,7 +786,7 @@ def test_persist_pr_scope_outcome_reports_pr_scope_replace_failure(
         )
 
     assert state_path.read_text(encoding="utf-8") == original
-    assert not pr_scope_path.exists()
+    assert [path.name for path in tmp_path.iterdir()] == ["state.json"]
 
 
 def test_persist_pr_scope_outcome_restores_state_if_pr_scope_replace_fails(
