@@ -56,7 +56,7 @@ def main() -> int:
     try:
         a = _load(sys.argv[1])
         b = _load(sys.argv[2])
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:
         print(f"ERROR: cannot read input: {e}", file=sys.stderr)
         return 2
 

@@ -368,7 +368,7 @@ def _main(argv: list[str] | None = None) -> int:
             new_loc_total=args.new_loc_total,
         )
         return 0
-    except (json.JSONDecodeError, PrScopeOutputValidationError) as exc:
+    except ValueError as exc:
         print(f"validate_pr_scope_output: {exc}", file=sys.stderr)
         return 2
 

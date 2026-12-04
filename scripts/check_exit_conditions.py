@@ -189,7 +189,7 @@ def _review_completion_reason(state: dict) -> str | None:
 
     try:
         validator = load_validator()
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, SchemaError, ValueError) as exc:
+    except (OSError, SchemaError, ValueError) as exc:
         raise StateValidationError(f"invalid or unreadable reviewer schema: {exc}") from exc
     adversary = entry.get("adversary")
     if not validator.is_valid(adversary):
@@ -345,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         data = json.load(sys.stdin)
-    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+    except ValueError as e:
         return _fail(f"stdin is not valid JSON: {e}")
     if not isinstance(data, dict):
         return _fail("stdin must be a JSON object")

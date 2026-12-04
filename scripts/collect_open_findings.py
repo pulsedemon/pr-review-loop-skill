@@ -548,7 +548,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         data = json.load(sys.stdin)
-    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+    except ValueError as e:
         return _fail(f"stdin is not valid JSON: {e}")
     if not isinstance(data, dict):
         return _fail("stdin must be a JSON object")

@@ -73,6 +73,55 @@ promote() {
   [[ "$output" == *'"suggestions"'* ]]
 }
 
+@test "promotion reports invalid finding entries before counting agreement" {
+  bats_require_minimum_version 1.5.0
+  local input='{
+    "findings": [{
+      "reviewer":"tests","severity":"suggestion","scope":"in_scope",
+      "file":"src/a.ts","line":10,"summary":"missing null check","detail":"d",
+      "source_reviewers":["tests", " "]
+    }],
+    "suggestion_promotion_threshold": 2,
+    "adversary_promotion": false,
+    "adversary_solo_promotion": false,
+    "demoted": []
+  }'
+  run promote "$input"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"findings[0]: source_reviewers contains a blank owner"* ]]
+  local split
+  split=$(jq '.panel_findings = .findings | del(.findings) | .adversary_findings = []' <<<"$input")
+  run promote "$split"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"panel_findings[0]: source_reviewers contains a blank owner"* ]]
+  split=$(jq '.adversary_findings = .panel_findings | .panel_findings = []' <<<"$split")
+  run promote "$split"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"adversary_findings[0]: source_reviewers contains a blank owner"* ]]
+
+  run promote "$(jq '.findings[0].source_reviewers[1] = "unknown"' <<<"$input")"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"findings[0]: unknown source reviewer 'unknown'"* ]]
+
+  run promote "$(jq '.findings[0] = null' <<<"$input")"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"findings[0]: expected an object"* ]]
+
+  run --separate-stderr promote "$(jq '.findings[0].source_reviewers = {"tests":1,"security":1}' <<<"$input")"
+  [[ "$status" -eq 2 ]]
+  [[ -z "$output" ]]
+  [[ "$stderr" == *"findings[0]: source_reviewers must be a list of strings"* ]]
+
+  split=$(jq '
+    .panel_findings = [.findings[0] | .reviewer = " " | .severity = "nit" | .source_reviewers = ["tests"]]
+    | .adversary_findings = [.findings[0] | .reviewer = "adversary" | .severity = "blocker" | .source_reviewers = ["adversary"]]
+    | del(.findings)
+  ' <<<"$input")
+  run promote "$split"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"panel_findings[0]: invalid reviewer ' '"* ]]
+}
+
 @test "threshold=1 with one source still promotes (verifies >= not >)" {
   local input='{
     "findings": [{

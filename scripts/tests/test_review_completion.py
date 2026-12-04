@@ -5,6 +5,7 @@ import io
 import json
 
 import pytest
+import validate_reviewer_output
 from check_exit_conditions import _review_completion_reason, decide, main
 from pr_loop_state import APPROVER_LIST
 
@@ -264,10 +265,21 @@ def test_missing_fresh_head_is_a_cli_setup_error(
     assert f"completion requires {missing}" in capsys.readouterr().err
 
 
-def test_unreadable_reviewer_schema_is_a_cli_setup_error(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("fault", ["unreadable", "regex_overflow"])
+def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypatch, capsys):
     state_path = tmp_path / "state.json"
     state_path.write_text(json.dumps(reviewed_state()))
-    monkeypatch.setattr("validate_reviewer_output.SCHEMA_PATH", tmp_path / "missing-schema.json")
+    schema_path = tmp_path / "reviewer-schema.json"
+    if fault == "regex_overflow":
+        schema = json.loads(validate_reviewer_output.SCHEMA_PATH.read_text())
+        schema["pattern"] = "a{18446744073709551616}"
+        schema_path.write_text(json.dumps(schema))
+    monkeypatch.setattr(validate_reviewer_output, "SCHEMA_PATH", schema_path)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(completion_request())))
+
     assert main(["--state", str(state_path)]) == 2
-    assert "invalid or unreadable reviewer schema" in capsys.readouterr().err
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "invalid or unreadable reviewer schema" in captured.err
+    if fault == "regex_overflow":
+        assert "repetition number is too large" in captured.err

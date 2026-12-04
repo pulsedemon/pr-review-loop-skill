@@ -167,6 +167,19 @@ def _run(paths: dict[str, Path], *args: str) -> subprocess.CompletedProcess[str]
     )
 
 
+@pytest.mark.parametrize("key", ["state_schema", "out_schema"])
+def test_check_reports_integer_decode_limit(key, tmp_path: Path, monkeypatch) -> None:
+    paths = _seed(tmp_path)
+    paths[key].write_text('{"minimum":' + "1" * 641 + "}")
+    monkeypatch.setenv("PYTHONINTMAXSTRDIGITS", "640")
+
+    result = _run(paths, "--check")
+
+    assert result.returncode == 3
+    assert f"{paths[key].name} is not valid JSON" in result.stderr
+    assert "641 digits" in result.stderr
+
+
 def test_check_clean_tree_exits_zero(tmp_path: Path) -> None:
     paths = _seed(tmp_path)
     result = _run(paths, "--check", "--out-of-region-root", str(tmp_path))

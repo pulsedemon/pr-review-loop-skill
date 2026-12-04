@@ -53,7 +53,7 @@ def check_frontmatter(path: Path) -> None:
 def check_schema(path: Path) -> None:
     try:
         schema = json.loads(path.read_text())
-    except json.JSONDecodeError as e:
+    except ValueError as e:
         errors.append(f"{path}: invalid JSON: {e}")
         return
     try:

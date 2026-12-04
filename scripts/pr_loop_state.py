@@ -4,19 +4,27 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import re
 import sys
 import tempfile
+from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 
 from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
-from finding_contract import classification_error, owners
+from finding_contract import classification_error, owners, source_reviewers_error
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import best_match
+from jsonschema import exceptions as schema_errors
+from referencing import Registry
+from referencing.exceptions import Unresolvable
+from referencing.jsonschema import DRAFT202012
+from select_panel import full_panel_selection
 
 STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
 
@@ -38,36 +46,20 @@ APPROVER_LIST = [
     "blind_spots",
 ]
 DEFAULT_ADVERSARY_PANEL_VISIBILITY = "full"
-ALLOWED_STATE_STATUSES = {
-    "running",
-    "success",
-    "max_iterations",
-    "no_progress",
-    "tests_regressed",
-    "ci_stuck",
-    "external_push",
-    "scope_split_recommended",
-    "dry_run_complete",
-    "setup_error",
-    "review_incomplete",
-}
-ALLOWED_CI_STATUSES = {"success", "failure", "timeout", "skipped", "pending"}
-ALLOWED_PANEL_SELECTION_MODES = {"full", "delta_gated"}
-ALLOWED_PR_SCOPE_VERDICTS = {"under_threshold", "atomic", "request_split"}
-ALLOWED_PR_SCOPE_USER_DECISIONS = {
-    "not_prompted",
-    "declined_agent",
-    "agent_failed",
-    "continue",
-    "abort",
-}
-REQUIRED_PANEL_SELECTION_KEYS = (
-    "mode",
-    "ran",
-    "skipped",
-    "gate_relevant",
-    "gate_fail_open",
-    "open_blocker_carryover",
+_STATUS_ENUM = "/properties/status/enum"
+_HISTORY_PROPERTIES = "/properties/history/items/properties"
+_PANEL_SELECTION = f"{_HISTORY_PROPERTIES}/panel_selection"
+_TERMINAL_SCHEMA_RECOVERY_STATUSES = frozenset(
+    {
+        "setup_error",
+        "external_push",
+        "max_iterations",
+        "scope_split_recommended",
+        "review_incomplete",
+        "ci_stuck",
+        "no_progress",
+        "tests_regressed",
+    }
 )
 REQUIRED_META_KEYS = (
     "url",
@@ -81,6 +73,172 @@ REQUIRED_META_KEYS = (
 
 class StateValidationError(ValueError):
     """Raised when state.json content is missing or malformed."""
+
+
+_SCHEMA_MAPS = ("$defs", "definitions", "dependentSchemas", "patternProperties", "properties")
+_SCHEMA_ARRAYS = ("allOf", "anyOf", "oneOf", "prefixItems")
+_SCHEMA_VALUES = (
+    "additionalProperties",
+    "contains",
+    "contentSchema",
+    "else",
+    "if",
+    "items",
+    "not",
+    "propertyNames",
+    "then",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+)
+
+
+def _schema_uri(base_uri: str, value: str, pointer: str) -> tuple[str, str]:
+    if value.startswith("#"):
+        return base_uri, value[1:]
+    try:
+        joined = urljoin(base_uri, value)
+        urlsplit(joined)
+    except ValueError as exc:
+        raise StateValidationError(
+            f"{STATE_SCHEMA_PATH}: invalid URI {value!r} at {pointer}: {exc}"
+        ) from exc
+    return urldefrag(joined)
+
+
+@dataclass(frozen=True)
+class _SchemaLocation:
+    pointer: str
+    value: Any
+    resource_uri: str
+    is_resource: bool
+
+
+@dataclass(frozen=True)
+class _LoadedStateSchema:
+    document: Any
+    locations: dict[str, _SchemaLocation]
+    registry: Registry
+
+
+def _schema_locations(schema: Any, retrieval_uri: str) -> Iterator[_SchemaLocation]:
+    """walk schema-bearing keywords, leaving annotation data untouched."""
+    pending = [("", retrieval_uri, schema)]
+    while pending:
+        pointer, parent_uri, node = pending.pop()
+        identifier = node.get("$id") if isinstance(node, dict) else None
+        resource_uri = parent_uri
+        if identifier is not None:
+            resource_uri, _ = _schema_uri(parent_uri, identifier, f"{pointer}/$id")
+        yield _SchemaLocation(pointer, node, resource_uri, not pointer or identifier is not None)
+        if not isinstance(node, dict):
+            continue
+        for keyword in _SCHEMA_VALUES:
+            if keyword in node:
+                pending.append((f"{pointer}/{keyword}", resource_uri, node[keyword]))
+        for keyword in _SCHEMA_ARRAYS:
+            for index, child in enumerate(node.get(keyword, [])):
+                pending.append((f"{pointer}/{keyword}/{index}", resource_uri, child))
+        for keyword in _SCHEMA_MAPS:
+            for name, child in node.get(keyword, {}).items():
+                escaped = name.replace("~", "~0").replace("/", "~1")
+                pending.append((f"{pointer}/{keyword}/{escaped}", resource_uri, child))
+
+
+def _index_state_schema(schema: Any) -> _LoadedStateSchema:
+    retrieval_uri = STATE_SCHEMA_PATH.as_uri()
+    locations = {
+        location.pointer: location for location in _schema_locations(schema, retrieval_uri)
+    }
+    resources = {}
+    anchors = set()
+    for location in locations.values():
+        if location.is_resource:
+            uri = location.resource_uri
+            if uri in resources:
+                first = resources[uri].pointer or "/"
+                raise StateValidationError(
+                    f"{STATE_SCHEMA_PATH}: duplicate schema resource {uri!r} at "
+                    f"{first} and {location.pointer}"
+                )
+            resources[uri] = location
+        if not isinstance(location.value, dict):
+            continue
+        for keyword in ("$anchor", "$dynamicAnchor"):
+            if keyword in location.value:
+                anchors.add((location.resource_uri, location.value[keyword]))
+
+    for location in locations.values():
+        if not isinstance(location.value, dict):
+            continue
+        for keyword in ("$ref", "$dynamicRef"):
+            if keyword not in location.value:
+                continue
+            reference = location.value[keyword]
+            uri, fragment = _schema_uri(
+                location.resource_uri, reference, f"{location.pointer}/{keyword}"
+            )
+            resource = resources.get(uri)
+            if resource is None:
+                raise StateValidationError(
+                    f"{STATE_SCHEMA_PATH}: schema reference {reference!r} "
+                    "points outside the installed schema"
+                )
+            if fragment and not fragment.startswith("/"):
+                declared = (uri, fragment) in anchors
+            else:
+                declared = resource.pointer + unquote(fragment) in locations
+            if not declared:
+                raise StateValidationError(
+                    f"{STATE_SCHEMA_PATH}: unresolved schema reference {reference!r}"
+                )
+
+    try:
+        registry = (
+            Registry().with_resource(retrieval_uri, DRAFT202012.create_resource(schema)).crawl()
+        )
+    except AttributeError as exc:
+        raise StateValidationError(
+            f"{STATE_SCHEMA_PATH}: cannot index schema resources: {exc}"
+        ) from exc
+    return _LoadedStateSchema(schema, locations, registry)
+
+
+@functools.cache
+def _load_state_schema() -> _LoadedStateSchema:
+    """defer the schema read so _main can report failures as exit 2."""
+    try:
+        schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
+    except (OSError, RecursionError, ValueError) as exc:
+        raise StateValidationError(
+            f"failed to read state schema {STATE_SCHEMA_PATH}: {exc}"
+        ) from exc
+    try:
+        Draft202012Validator.check_schema(schema)
+    except schema_errors.SchemaError as exc:
+        pointer = "/" + "/".join(map(str, exc.absolute_path))
+        raise StateValidationError(f"{STATE_SCHEMA_PATH}: {pointer}: {exc.message}") from exc
+    except RecursionError as exc:
+        raise StateValidationError(f"{STATE_SCHEMA_PATH}: exceeds schema recursion limit") from exc
+    except OverflowError as exc:
+        raise StateValidationError(f"{STATE_SCHEMA_PATH}: invalid state schema: {exc}") from exc
+    return _index_state_schema(schema)
+
+
+def _schema_at(pointer: str) -> Any:
+    node = _load_state_schema().document
+    try:
+        for key in pointer.split("/")[1:]:
+            node = node[key]
+    except (KeyError, TypeError) as exc:
+        raise StateValidationError(f"{STATE_SCHEMA_PATH}: cannot read {pointer} ({exc})") from exc
+    return node
+
+
+def _schema_strings_at(pointer: str) -> list[str]:
+    values = _schema_at(pointer)
+    if any(not isinstance(value, str) for value in values):
+        raise StateValidationError(f"{STATE_SCHEMA_PATH}: {pointer} must be a list of strings")
+    return values
 
 
 def validate_timestamp(value: Any, label: str) -> None:
@@ -187,7 +345,7 @@ def load_state(path: str | Path) -> dict[str, Any]:
             data = json.load(fh)
     except OSError as exc:
         raise StateValidationError(f"failed to read state.json ({exc})") from exc
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except ValueError as exc:
         raise StateValidationError(f"failed to parse state.json ({exc})") from exc
     if not isinstance(data, dict):
         raise StateValidationError("state.json top level must be an object")
@@ -203,16 +361,18 @@ def _validate_optional_status(status: Any) -> None:
         return
     if not isinstance(status, str):
         raise StateValidationError("status must be a string when present")
-    if status not in ALLOWED_STATE_STATUSES:
-        allowed = ", ".join(sorted(ALLOWED_STATE_STATUSES))
+    statuses = _schema_strings_at(_STATUS_ENUM)
+    if status not in statuses:
+        allowed = ", ".join(sorted(statuses))
         raise StateValidationError(f"status must be one of: {allowed}")
 
 
 def _validate_ci_status(ci_status: Any) -> None:
     if not isinstance(ci_status, str) or not ci_status.strip():
         raise StateValidationError("ci_status must be a non-empty string")
-    if ci_status not in ALLOWED_CI_STATUSES:
-        allowed = ", ".join(sorted(ALLOWED_CI_STATUSES))
+    ci_statuses = _schema_strings_at(f"{_HISTORY_PROPERTIES}/ci_status/enum")
+    if ci_status not in ci_statuses:
+        allowed = ", ".join(sorted(ci_statuses))
         raise StateValidationError(f"ci_status must be one of: {allowed}")
 
 
@@ -236,41 +396,81 @@ def _validate_panel_selection(panel_selection: Any) -> None:
     if not isinstance(panel_selection, dict):
         raise StateValidationError("panel_selection must be an object")
 
-    for field in REQUIRED_PANEL_SELECTION_KEYS:
+    required = _schema_strings_at(f"{_PANEL_SELECTION}/required")
+    properties = _schema_at(f"{_PANEL_SELECTION}/properties")
+    if set(required) != set(properties) or set(required) != set(full_panel_selection([])):
+        raise StateValidationError(
+            f"{STATE_SCHEMA_PATH}: panel_selection.required and properties must match panel output"
+        )
+    for field in required:
         if field not in panel_selection:
             raise StateValidationError(f"panel_selection missing required field '{field}'")
 
-    unexpected = sorted(set(panel_selection) - set(REQUIRED_PANEL_SELECTION_KEYS))
+    unexpected = sorted(set(panel_selection) - set(required))
     if unexpected:
         raise StateValidationError(
             "panel_selection has unexpected field(s): " + ", ".join(unexpected)
         )
 
     mode = panel_selection["mode"]
-    if mode not in ALLOWED_PANEL_SELECTION_MODES:
-        allowed = ", ".join(sorted(ALLOWED_PANEL_SELECTION_MODES))
+    modes = _schema_strings_at(f"{_PANEL_SELECTION}/properties/mode/enum")
+    if mode not in modes:
+        allowed = ", ".join(sorted(modes))
         raise StateValidationError(f"panel_selection.mode must be one of: {allowed}")
 
-    for field in REQUIRED_PANEL_SELECTION_KEYS[1:]:
+    for field in required:
+        if field == "mode":
+            continue
         value = panel_selection[field]
         if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
             raise StateValidationError(f"panel_selection.{field} must be a list of strings")
 
 
 def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
+    schema = _load_state_schema()
+    pointer = f"{_HISTORY_PROPERTIES}/{field}"
+    if item:
+        pointer += "/items"
+    location = schema.locations.get(pointer)
+    if location is None:
+        raise StateValidationError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}")
     try:
-        schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
-        field_schema = schema["properties"]["history"]["items"]["properties"][field]
-        if item:
-            field_schema = field_schema["items"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+        validator = Draft202012Validator(schema.document, registry=schema.registry)
+        errors = validator.descend(
+            value, location.value, resolver=schema.registry.resolver(location.resource_uri)
+        )
+        error = schema_errors.best_match(errors)
+    except Unresolvable as exc:
+        reference = getattr(exc, "ref", None) or str(exc)
         raise StateValidationError(
-            f"cannot load {field} schema from {STATE_SCHEMA_PATH}: {exc}"
+            f"{STATE_SCHEMA_PATH}: {pointer} has an unresolved schema reference {reference!r}"
         ) from exc
-    error = best_match(Draft202012Validator(field_schema).iter_errors(value))
+    except RecursionError as exc:
+        raise StateValidationError(
+            f"{STATE_SCHEMA_PATH}: {pointer} exceeds schema recursion limit"
+        ) from exc
     if error is not None:
         path = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path)
         raise StateValidationError(f"{label}{path}: {error.message}")
+
+
+def promotion_source_reviewers_error(sources: Any) -> str | None:
+    if error := source_reviewers_error(sources):
+        return error
+    for source in sources:
+        if source != "adversary" and source not in APPROVER_LIST:
+            return f"unknown source reviewer {source!r}"
+    return None
+
+
+def _validate_new_history_field(field: str, records: Any) -> None:
+    validate_history_field(field, records, field)
+    if field not in {"addressed", "deferred"} or not isinstance(records, list):
+        return
+    for index, record in enumerate(records):
+        if isinstance(record, dict) and "source_reviewers" in record:
+            if error := promotion_source_reviewers_error(record["source_reviewers"]):
+                raise StateValidationError(f"{field}[{index}]: {error}")
 
 
 def _validate_non_negative_int(value: Any, label: str) -> None:
@@ -331,9 +531,11 @@ def _validate_pr_scope_update(pr_scope: dict[str, Any]) -> None:
             not isinstance(item, str) or not item.strip() for item in agent_errors
         ):
             raise StateValidationError("pr_scope.agent_errors must be a list of non-empty strings")
-    if "verdict" in pr_scope and pr_scope["verdict"] not in ALLOWED_PR_SCOPE_VERDICTS:
-        allowed = ", ".join(sorted(ALLOWED_PR_SCOPE_VERDICTS))
-        raise StateValidationError(f"pr_scope.verdict must be one of: {allowed}")
+    if "verdict" in pr_scope:
+        verdicts = _schema_strings_at("/properties/pr_scope/properties/verdict/enum")
+        if pr_scope["verdict"] not in verdicts:
+            allowed = ", ".join(sorted(verdicts))
+            raise StateValidationError(f"pr_scope.verdict must be one of: {allowed}")
     if "verdict" in pr_scope and pr_scope["verdict"] in {"atomic", "request_split"}:
         summary = pr_scope.get("summary")
         if not isinstance(summary, str) or not summary.strip():
@@ -374,12 +576,11 @@ def _validate_pr_scope_update(pr_scope: dict[str, Any]) -> None:
             not isinstance(item, str) or not item.strip() for item in remaining
         ):
             raise StateValidationError("pr_scope.remaining_in_original must be a list of strings")
-    if (
-        "user_decision" in pr_scope
-        and pr_scope["user_decision"] not in ALLOWED_PR_SCOPE_USER_DECISIONS
-    ):
-        allowed = ", ".join(sorted(ALLOWED_PR_SCOPE_USER_DECISIONS))
-        raise StateValidationError(f"pr_scope.user_decision must be one of: {allowed}")
+    if "user_decision" in pr_scope:
+        decisions = _schema_strings_at("/properties/pr_scope/properties/user_decision/enum")
+        if pr_scope["user_decision"] not in decisions:
+            allowed = ", ".join(sorted(decisions))
+            raise StateValidationError(f"pr_scope.user_decision must be one of: {allowed}")
 
 
 def apply_pr_scope_update(
@@ -437,7 +638,7 @@ def append_history_entry(
     _validate_panel_selection(entry["panel_selection"])
     for field in ("demoted", "addressed", "deferred"):
         if field in entry:
-            validate_history_field(field, entry[field], field)
+            _validate_new_history_field(field, entry[field])
     if "reviewers_completed" in entry:
         reviewers_completed = entry["reviewers_completed"]
         if (
@@ -841,11 +1042,19 @@ def build_terminal_metric(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build the terminal rollup metric payload from state.json."""
-    if terminal_status.lower() not in ALLOWED_STATE_STATUSES - {"running"}:
-        allowed = ", ".join(sorted(s.upper() for s in ALLOWED_STATE_STATUSES - {"running"}))
-        raise StateValidationError(
-            f"terminal status must be one of {allowed}, got '{terminal_status}'"
-        )
+    status = terminal_status.lower()
+    try:
+        terminal = set(_schema_strings_at(_STATUS_ENUM)) - {"running"}
+    except StateValidationError:
+        # early exits must still be recorded if the schema cannot load.
+        if status not in _TERMINAL_SCHEMA_RECOVERY_STATUSES:
+            raise
+    else:
+        if status not in terminal:
+            allowed = ", ".join(sorted(s.upper() for s in terminal))
+            raise StateValidationError(
+                f"terminal status must be one of {allowed}, got '{terminal_status}'"
+            )
     iteration = _validated_iteration(state, require_present=False)
     history = state.get("history")
     if not isinstance(history, list):
@@ -1052,9 +1261,7 @@ def _main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "validate-addressed":
-            validate_history_field(
-                "addressed", _load_append_json_arg("-", "addressed"), "addressed"
-            )
+            _validate_new_history_field("addressed", _load_append_json_arg("-", "addressed"))
             return 0
         if args.command == "init-state":
             meta = _load_json_arg(args.meta_json, "meta")

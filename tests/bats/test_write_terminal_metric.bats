@@ -13,8 +13,10 @@ setup() {
 EOF
   TERMINAL_STATUS=REVIEW_INCOMPLETE run bash "${SCRIPTS}/write_terminal_metric.sh"
   [[ "$status" -eq 0 ]]
-  jq -e '.status == "review_incomplete" and (.completed_at | type == "string")' .git/pr-loop/state.json
-  jq -e '.terminal_status == "REVIEW_INCOMPLETE"' .git/pr-loop/metrics.jsonl
+  jq -es 'length == 1 and .[0].status == "review_incomplete"' .git/pr-loop/state.json
+  run python3 "${SCRIPTS}/pr_loop_state.py" completion-marker --state .git/pr-loop/state.json
+  [[ "$status" -eq 0 && "$output" == true ]]
+  jq -es 'length == 1 and .[0].terminal_status == "REVIEW_INCOMPLETE"' .git/pr-loop/metrics.jsonl
   jq -e '.properties.status.enum | index("review_incomplete") != null' "${REPO_ROOT}/templates/state.schema.json"
 }
 
@@ -55,6 +57,46 @@ EOF
   [[ "$(jq -r .status .git/pr-loop/state.json)" == "no_progress" ]]
   [[ "$(jq -r .completed_at .git/pr-loop/state.json)" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
   [[ "$(jq -r .iteration .git/pr-loop/state.json)" == "1" ]]
+}
+
+@test "write_terminal_metric records failed runs without the schema" {
+  copy_skill_tree
+  mv "${BATS_TEST_TMPDIR}/skill/templates/state.schema.json" "${BATS_TEST_TMPDIR}/disabled-schema.json"
+  cat > "${BATS_TEST_TMPDIR}/initial-state.json" <<'EOF'
+{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"status":"running","history":[]}
+EOF
+  local count=0
+  for terminal in EXTERNAL_PUSH MAX_ITERATIONS SCOPE_SPLIT_RECOMMENDED SETUP_ERROR REVIEW_INCOMPLETE CI_STUCK NO_PROGRESS TESTS_REGRESSED; do
+    cp "${BATS_TEST_TMPDIR}/initial-state.json" .git/pr-loop/state.json
+    TERMINAL_STATUS="$terminal" run bash "${BATS_TEST_TMPDIR}/skill/scripts/write_terminal_metric.sh"
+    [[ "$status" -eq 0 ]]
+    jq -es --arg expected "$terminal" 'length == 1 and .[0].status == ($expected | ascii_downcase)' .git/pr-loop/state.json
+    run python3 "${BATS_TEST_TMPDIR}/skill/scripts/pr_loop_state.py" completion-marker --state .git/pr-loop/state.json
+    [[ "$status" -eq 0 && "$output" == true ]]
+    count=$((count + 1))
+    jq -es --arg expected "$terminal" --argjson count "$count" 'length == $count and .[-1].terminal_status == $expected' .git/pr-loop/metrics.jsonl
+  done
+}
+
+@test "write_terminal_metric records setup failures for malformed schemas" {
+  copy_skill_tree
+  local schema="${BATS_TEST_TMPDIR}/skill/templates/state.schema.json"
+  cat > "${BATS_TEST_TMPDIR}/initial-state.json" <<'EOF'
+{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"status":"running","history":[]}
+EOF
+
+  local count=0
+  for filter in '.["$id"] = "https://[#"' '.properties.title.pattern = "a{18446744073709551616}"'; do
+    jq "$filter" "${REPO_ROOT}/templates/state.schema.json" > "$schema"
+    cp "${BATS_TEST_TMPDIR}/initial-state.json" .git/pr-loop/state.json
+    TERMINAL_STATUS=SETUP_ERROR run bash "${BATS_TEST_TMPDIR}/skill/scripts/write_terminal_metric.sh"
+    [[ "$status" -eq 0 ]]
+    jq -es 'length == 1 and .[0].status == "setup_error"' .git/pr-loop/state.json
+    count=$((count + 1))
+    jq -es --argjson count "$count" 'length == $count and .[-1].terminal_status == "SETUP_ERROR"' .git/pr-loop/metrics.jsonl
+    run python3 "${BATS_TEST_TMPDIR}/skill/scripts/pr_loop_state.py" completion-marker --state .git/pr-loop/state.json
+    [[ "$status" -eq 0 && "$output" == true ]]
+  done
 }
 
 @test "write_terminal_metric rejects a misspelled status before marking state" {

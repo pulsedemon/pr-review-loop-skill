@@ -97,7 +97,7 @@ def _render_out_enum_body(values: list[str], indent: int = 14) -> str:
 def _regen_state_schema(text: str, values: list[str]) -> str:
     try:
         json.loads(text)
-    except json.JSONDecodeError as e:
+    except ValueError as e:
         generator_io.fail(f"regen_move_a1_enum: state.schema.json is not valid JSON: {e}")
     # a substring check is enough here; the slice regex below locates the enum.
     if "move_a1_pattern" not in text:
@@ -124,7 +124,7 @@ def _regen_state_schema(text: str, values: list[str]) -> str:
 def _regen_out_schema(text: str, values: list[str]) -> str:
     try:
         json.loads(text)
-    except json.JSONDecodeError as e:
+    except ValueError as e:
         generator_io.fail(f"regen_move_a1_enum: output.schema.json is not valid JSON: {e}")
     if "move_a1_pattern" not in text:
         generator_io.fail("regen_move_a1_enum: move_a1_pattern key not found in output.schema.json")

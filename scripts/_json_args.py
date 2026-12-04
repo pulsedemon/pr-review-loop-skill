@@ -55,5 +55,5 @@ def load_json_or_file(
 
     try:
         return json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         raise error_cls(f"failed to parse {label} JSON ({exc})") from exc

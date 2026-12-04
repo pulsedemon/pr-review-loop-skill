@@ -56,7 +56,7 @@ def _regenerated(text: str, names: list[str]) -> str:
     # a specific message instead of letting the regex silently miss.
     try:
         data = json.loads(text)
-    except json.JSONDecodeError as e:
+    except ValueError as e:
         generator_io.fail(f"regen_schema_enum: reviewers/output.schema.json is not valid JSON: {e}")
     try:
         data["properties"]["reviewer"]["enum"]

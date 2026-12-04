@@ -49,7 +49,11 @@ if str(SCRIPT_DIR) not in sys.path:
 from finding_contract import annotate_evidence_failure  # noqa: E402
 from finding_matcher import LINE_WINDOW  # noqa: E402
 from finding_matcher import is_match as _is_match  # noqa: E402
-from pr_loop_state import StateValidationError, validate_history_field  # noqa: E402
+from pr_loop_state import (  # noqa: E402
+    StateValidationError,
+    promotion_source_reviewers_error,
+    validate_history_field,
+)
 
 # Cap on file size for _verify_evidence reads. finding_evidence.file is sourced
 # from LLM-produced JSON; without a cap, a multi-GB lockfile or generated asset
@@ -105,6 +109,20 @@ def _plain_deferred(f: dict) -> str:
     line = f.get("line", "?")
     summary = f.get("summary", "")
     return f"`{file_}:{line}`: {summary}"
+
+
+def _checked_findings(data: dict, key: str) -> list:
+    _require(data, key, list)
+    findings = data[key]
+    for index, finding in enumerate(findings):
+        if not isinstance(finding, dict):
+            _die(f"{key}[{index}]: expected an object")
+        sources = finding.get("source_reviewers", [])
+        if error := promotion_source_reviewers_error(sources):
+            _die(f"{key}[{index}]: {error}")
+        if "reviewer" in finding and promotion_source_reviewers_error([finding["reviewer"]]):
+            _die(f"{key}[{index}]: invalid reviewer {finding['reviewer']!r}")
+    return findings
 
 
 def _provenance(f: dict, promoted_by: str, reason: str) -> dict:
@@ -300,7 +318,7 @@ def main() -> int:
     try:
         raw = sys.stdin.read()
         data = json.loads(raw)
-    except json.JSONDecodeError as e:
+    except ValueError as e:
         _die(f"invalid JSON on stdin: {e}")
 
     if not isinstance(data, dict):
@@ -327,12 +345,11 @@ def main() -> int:
     objections = [d for demoted in earlier for d in demoted] + data["demoted"]
 
     if has_split:
-        _require(data, "panel_findings", list)
-        _require(data, "adversary_findings", list)
-        findings = _merge_adversary(data["panel_findings"], data["adversary_findings"])
+        findings = _merge_adversary(
+            _checked_findings(data, "panel_findings"), _checked_findings(data, "adversary_findings")
+        )
     else:
-        _require(data, "findings", list)
-        findings = data["findings"]
+        findings = _checked_findings(data, "findings")
 
     plan = partition(
         findings,

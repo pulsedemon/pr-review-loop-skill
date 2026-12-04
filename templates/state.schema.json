@@ -18,6 +18,28 @@
           "description": "Concrete host model the phase spawned with (e.g. 'sonnet', 'opus', 'gpt-6.1-sol'). When a phase ran on several routes, the models joined by `, ` in route order. Omitted when tier resolved to 'inherit' and the host did not name the parent-session model."
         }
       }
+    },
+    "promotion_provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "line", "summary", "promoted_from", "promoted_by", "source_reviewers"],
+      "properties": {
+        "file": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "summary": { "type": "string" },
+        "promoted_from": { "type": "string", "enum": ["suggestion"] },
+        "promoted_by": { "type": "string", "enum": ["multi-persona", "adversary"] },
+        "promotion_reason": {
+          "type": "string",
+          "enum": ["multi_source", "adversary_endorsed", "evidence_gated_solo_adversary", "evidence_verification_failed"],
+          "description": "Optional on read for older state files. promote_findings.py always populates it on writes. See SKILL.md §4d.0.5."
+        },
+        "source_reviewers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Personas whose findings contributed to this record."
+        }
+      }
     }
   },
   "required": [
@@ -52,7 +74,7 @@
     "max_iterations": { "type": "integer", "minimum": 1 },
     "dry_run": {
       "type": "boolean",
-      "description": "Resolved dry_run mode for this loop. Persisted at init so a mid-iteration resume honors it rather than re-parsing the default. Absent means false: dry_run had no runtime effect before it was wired, so a state file without this field is a normal run."
+      "description": "Resolved dry_run mode for this loop. Persisted at init so a mid-iteration resume honors it rather than re-parsing the default. Absent means false, so a state file without this field resumes as a normal run."
     },
     "status": {
       "type": "string",
@@ -160,6 +182,22 @@
       "maximum": 2,
       "description": "legacy field, retained for reading historical state. new runs do not write it."
     },
+    "pr_scope_mode": { "type": ["string", "null"], "enum": ["auto", "true", "false", null] },
+    "max_new_loc": { "type": ["integer", "null"], "minimum": 1 },
+    "approvers_required": { "type": ["string", "null"] },
+    "approvers_required_list": {
+      "type": ["array", "null"],
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "suggestion_promotion_threshold": { "type": ["integer", "null"], "minimum": 0 },
+    "adversary_promotion": { "type": ["boolean", "null"] },
+    "adversary_solo_promotion": { "type": ["boolean", "null"] },
+    "adversary_panel_visibility": {
+      "type": ["string", "null"],
+      "enum": ["blind", "verdicts_only", "full", null]
+    },
     "comment_ledger": {
       "type": "array",
       "description": "top-level, loop-scoped latest successful inline disposition per thread root. append-history atomically upserts fresh reply receipts with the original reviewed history snapshot. only inline review comments enter here; reply_pr_comments.sh owns cross-run idempotency. absence means [] for backward compatibility. see docs/comment-handling.md.",
@@ -255,24 +293,10 @@
               "oneOf": [
                 { "type": "string" },
                 {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": ["file", "line", "summary", "promoted_from", "promoted_by", "source_reviewers"],
+                  "$ref": "#/$defs/promotion_provenance",
                   "properties": {
-                    "file": { "type": "string" },
-                    "line": { "type": "integer", "minimum": 1 },
-                    "summary": { "type": "string" },
-                    "promoted_from": { "type": "string", "enum": ["suggestion"] },
-                    "promoted_by": { "type": "string", "enum": ["multi-persona", "adversary"] },
                     "promotion_reason": {
-                      "type": "string",
-                      "enum": ["multi_source", "adversary_endorsed", "evidence_gated_solo_adversary"],
-                      "description": "Optional on read for backward compat with PR #5 state files. promote_findings.py always populates on writes. See SKILL.md §4d.0.5."
-                    },
-                    "source_reviewers": {
-                      "type": "array",
-                      "items": { "type": "string" },
-                      "description": "Personas whose findings matched and triggered the promotion. For adversary-endorsed promotion this is the adversary plus any panel personas whose suggestion was endorsed."
+                      "not": { "const": "evidence_verification_failed" }
                     }
                   }
                 },
@@ -296,34 +320,14 @@
             "items": {
               "oneOf": [
                 { "type": "string" },
-                {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": ["file", "line", "summary", "promoted_from", "promoted_by", "source_reviewers"],
-                  "properties": {
-                    "file": { "type": "string" },
-                    "line": { "type": "integer", "minimum": 1 },
-                    "summary": { "type": "string" },
-                    "promoted_from": { "type": "string", "enum": ["suggestion"] },
-                    "promoted_by": { "type": "string", "enum": ["multi-persona", "adversary"] },
-                    "promotion_reason": {
-                      "type": "string",
-                      "enum": ["multi_source", "adversary_endorsed", "evidence_gated_solo_adversary", "evidence_verification_failed"],
-                      "description": "Optional on read for backward compat with PR #5 state files. promote_findings.py always populates on writes. See SKILL.md §4d.0.5."
-                    },
-                    "source_reviewers": {
-                      "type": "array",
-                      "items": { "type": "string" }
-                    }
-                  }
-                }
+                { "$ref": "#/$defs/promotion_provenance" }
               ]
             }
           },
           "tests_regressed": { "type": "boolean" },
           "ci_status": {
             "type": "string",
-            "enum": ["success", "failure", "timeout", "skipped", "pending"]
+            "enum": ["success", "failure", "timeout", "skipped"]
           },
           "ci_failed_checks": {
             "type": "array",

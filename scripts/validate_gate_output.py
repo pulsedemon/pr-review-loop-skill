@@ -31,19 +31,18 @@ def main() -> int:
     args = parser.parse_args()
     try:
         schema = json.loads(SCHEMA_PATH.read_text())
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"validate_gate_output: cannot load schema ({exc})", file=sys.stderr)
         return 2
     try:
         Draft202012Validator.check_schema(schema)
-    except jsonschema.SchemaError as exc:
+    except (jsonschema.SchemaError, OverflowError) as exc:
         print(f"validate_gate_output: schema is malformed ({exc})", file=sys.stderr)
         return 2
 
-    raw = sys.stdin.read()
     try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
+        data = json.load(sys.stdin)
+    except ValueError as exc:
         print(f"validate_gate_output: stdin is not valid JSON ({exc})", file=sys.stderr)
         return 2
 

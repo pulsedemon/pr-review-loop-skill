@@ -167,7 +167,7 @@ dev = [
 [package.metadata.requires-dev]
 dev = [
     { name = "cogapp" },
-    { name = "jsonschema" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "pyyaml" },

@@ -78,6 +78,14 @@ def well_formed(f: dict, *, owner_required: bool = True) -> bool:
     return located_fields_ok(f)
 
 
+def source_reviewers_error(sources: object) -> str | None:
+    if not isinstance(sources, list) or not all(isinstance(name, str) for name in sources):
+        return "source_reviewers must be a list of strings"
+    if any(not name.strip() for name in sources):
+        return "source_reviewers contains a blank owner"
+    return None
+
+
 def classification_error(finding: object) -> str | None:
     """accept historical source-only ownership when classifying a stored finding."""
     if not isinstance(finding, dict):
@@ -98,10 +106,8 @@ def classification_error(finding: object) -> str | None:
     if not isinstance(reviewer, str):
         return "reviewer must be a string"
     sources = finding.get("source_reviewers", [])
-    if not isinstance(sources, list) or not all(isinstance(name, str) for name in sources):
-        return "source_reviewers must be a list of strings"
-    if any(not name.strip() for name in sources):
-        return "source_reviewers contains a blank owner"
+    if error := source_reviewers_error(sources):
+        return error
     if not reviewer.strip() and not sources:
         return "expected an owner in reviewer or source_reviewers"
     return None

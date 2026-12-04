@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import generator_io
@@ -49,6 +51,32 @@ def test_check_returns_0_when_schema_matches_manifest(tmp_path: Path) -> None:
     schema = _write_schema(tmp_path, ["alpha", "beta", "adversary"])
     rc = _run(["--check", "--manifest", str(manifest), "--schema", str(schema)])
     assert rc == 0
+
+
+def test_check_reports_integer_decode_limit(tmp_path: Path, monkeypatch) -> None:
+    manifest = write_personas_yaml(tmp_path, ["alpha"])
+    schema = tmp_path / "output.schema.json"
+    schema.write_text('{"minimum":' + "1" * 641 + "}")
+    monkeypatch.setenv("PYTHONINTMAXSTRDIGITS", "640")
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            regen_schema_enum.__file__,
+            "--check",
+            "--manifest",
+            str(manifest),
+            "--schema",
+            str(schema),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 3
+    assert "output.schema.json is not valid JSON" in result.stderr
+    assert "641 digits" in result.stderr
 
 
 def test_write_rewrites_drifted_schema(tmp_path: Path) -> None:
