@@ -6,6 +6,7 @@ import copy
 import io
 import json
 import os
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -1239,6 +1240,99 @@ def test_append_history_entry_rejects_schema_invalid_panel_selection(
         append_history_entry(
             state={"status": "running", "iteration": 1, "history": []},
             entry=make_history_entry(panel_selection=panel_selection),
+        )
+
+
+_DEMOTION = {
+    "file": "src/a.py",
+    "line": 3,
+    "summary": "unchecked input",
+    "reviewer": "security",
+    "reason": "not_a_problem",
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"line": "3"}, "demoted[0].line: '3' is not of type 'integer'"),
+        ({"line": True}, "demoted[0].line: True is not of type 'integer'"),
+        ({"line": 0}, "demoted[0].line: 0 is less than the minimum of 1"),
+        ({"file": ""}, "demoted[0].file: '' should be non-empty"),
+        ({"reason": "dropped"}, "demoted[0].reason: 'dropped' is not one of"),
+        ({"reason": ["not_a_problem"]}, "demoted[0].reason: ['not_a_problem'] is not of type"),
+        ({"iteration": 7}, "demoted[0]: Additional properties are not allowed ('iteration'"),
+        ({"note": {"why": "caller validates"}}, "demoted[0].note: {'why': 'caller validates'} is"),
+    ],
+)
+def test_append_history_entry_rejects_malformed_demotions(
+    change: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)):
+        append_history_entry(
+            state={"status": "running", "iteration": 1, "history": []},
+            entry=make_history_entry(demoted=[{**_DEMOTION, **change}]),
+        )
+
+
+@pytest.mark.parametrize(
+    ("demoted", "message"),
+    [(None, "demoted: None is not of type 'array'"), ([[]], "demoted[0]: [] is not of type")],
+)
+def test_append_history_entry_rejects_a_malformed_demoted_list(
+    demoted: object, message: str
+) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)):
+        append_history_entry(
+            state={"status": "running", "iteration": 1, "history": []},
+            entry=make_history_entry(demoted=demoted),
+        )
+
+
+@pytest.mark.parametrize(
+    "change", [{}, {"line": 3.0}, {"summary": " "}, {"note": "caller validates"}]
+)
+def test_append_history_entry_keeps_schema_valid_demotions(change: dict[str, object]) -> None:
+    demotion = {**_DEMOTION, **change}
+    updated = append_history_entry(
+        state={"status": "running", "iteration": 0, "history": []},
+        entry=make_history_entry(demoted=[demotion]),
+    )
+
+    assert updated["history"][-1]["demoted"] == [demotion]
+
+
+def test_append_rejects_an_invalid_addressed_record() -> None:
+    with pytest.raises(StateValidationError, match=r"addressed\[0\]"):
+        append_history_entry(
+            state={"status": "running", "iteration": 0, "history": []},
+            entry=make_history_entry(addressed=[None]),
+        )
+
+
+def test_precommit_check_accepts_notes_and_rejects_failed_promotions(monkeypatch, capsys) -> None:
+    record = {
+        "file": "a.py",
+        "line": 1,
+        "summary": "unverified",
+        "promoted_by": "adversary",
+        "promoted_from": "suggestion",
+        "source_reviewers": ["adversary"],
+        "promotion_reason": "evidence_verification_failed",
+    }
+    for records, code in [(["declined: stale: removed"], 0), ([record], 2)]:
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(records)))
+        assert _main(["validate-addressed"]) == code
+    assert "addressed[0]" in capsys.readouterr().err
+
+
+def test_append_reports_a_missing_history_schema(tmp_path, monkeypatch) -> None:
+    missing = tmp_path / "state.schema.json"
+    monkeypatch.setattr("pr_loop_state.STATE_SCHEMA_PATH", missing)
+    with pytest.raises(StateValidationError, match=re.escape(str(missing))):
+        append_history_entry(
+            state={"status": "running", "iteration": 0, "history": []},
+            entry=make_history_entry(demoted=[_DEMOTION]),
         )
 
 

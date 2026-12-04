@@ -201,3 +201,10 @@ scenarios:
     title: Required small fixes under higher-priority instructions
     tier: design_only
     reason: see the scenario's missing evidence for the host runs of both variants.
+  - number: 32
+    file: 32-settled-findings-not-reraised.md
+    title: Settled findings are not re-raised
+    tier: manual_validated
+    reason: a dated comparison records an error_handling reviewer raising a settled finding
+      without loop_history and leaving it out in three runs with it, while still raising a real
+      control defect.

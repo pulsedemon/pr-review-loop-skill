@@ -156,7 +156,7 @@ Launch the panel as one batch: build every persona's prompt first, then issue on
 - PR metadata + body + linked ticket content
 - The diff
 - The changed file list, plus this iteration's head SHA (§4a); see [`reviewers/_working_tree_addendum.md`](reviewers/_working_tree_addendum.md)
-- Its persona prompt from `reviewers/<name>.md`
+- Its persona prompt from `reviewers/<name>.md`, plus `loop_history` from `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>` (rules: [`reviewers/_loop_history_addendum.md`](reviewers/_loop_history_addendum.md)); if it exits nonzero, surface its stderr and exit `SETUP_ERROR` before dispatch
 
 Each reviewer MUST return strict JSON matching `reviewers/output.schema.json` (object: `reviewer`, `verdict` ∈ {`approve`, `request_changes`, `comment`}, `findings[]`). The schema is canonical for required-vs-optional finding fields, including the `scope == "in_scope"` rule that requires `file`/`line`/`detail`. §4c validates each response with `scripts/validate_reviewer_output.py --reviewer <dispatched persona>` before synthesis; receipt and failure handling: [`docs/reviewer-orchestration.md`](docs/reviewer-orchestration.md#completed-reviewer-responses).
 
@@ -204,11 +204,11 @@ Otherwise:
 
 ##### 4d.0 Adversarial pass
 
-Spawn one subagent using `reviewers/adversary.md` (5 inputs, fifth shaped by `adversary_panel_visibility`; no `human_comments`); apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). Record `history[].adversary` or `history[].adversary_error`. On the approval path, invalid or shallow output takes §4i's incomplete-review path; valid output without findings goes to §4d.1, findings to §4d.0.5. The forced path retains real blockers and the `shallow_adversary_runs` cap. Knobs: `adversary_panel_visibility`, `adversary_promotion`, `adversary_solo_promotion`. Mechanics: [`docs/adversary.md`](docs/adversary.md).
+Spawn one subagent using `reviewers/adversary.md` (5 inputs, fifth shaped by `adversary_panel_visibility`; no `human_comments` or `loop_history`); apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). Record `history[].adversary` or `history[].adversary_error`. On the approval path, invalid or shallow output takes §4i's incomplete-review path; valid output without findings goes to §4d.1, findings to §4d.0.5. The forced path retains real blockers and the `shallow_adversary_runs` cap. Knobs: `adversary_panel_visibility`, `adversary_promotion`, `adversary_solo_promotion`. Mechanics: [`docs/adversary.md`](docs/adversary.md).
 
 ##### 4d.0.5 Re-synthesize after adversary
 
-Runs only when §4d.0 returned findings. Inputs: panel findings, adversary findings, this iteration's `demoted[]`. Output: merged `{blockers, suggestions, nits, addressed, deferred}` with `promotion_reason` on each promoted/deferred entry. Branches: merged blockers > 0 → §4e (iteration budget checked before edits); merged blockers == 0 → §4d.1 (approval) or §4e with pre-merge list (forced). Knobs: `suggestion_promotion_threshold`, `adversary_promotion`, `adversary_solo_promotion`. Mechanics (matcher + three promotion paths + evidence-gate verification): [`docs/adversary.md`](docs/adversary.md), [`docs/synthesis.md`](docs/synthesis.md).
+Runs only when §4d.0 returned findings. Inputs: panel findings, the panel's `addressed` list (including an empty list), adversary findings, and `demoted[]` from this and earlier iterations. Output: merged `{blockers, suggestions, nits, addressed, deferred}` with `promotion_reason` on each promotion and failed-evidence provenance record. Branches: merged blockers > 0 → §4e (iteration budget checked before edits); merged blockers == 0 → §4d.1 (approval) or §4e with pre-merge list (forced). Knobs: `suggestion_promotion_threshold`, `adversary_promotion`, `adversary_solo_promotion`. Mechanics (matcher + three promotion paths + evidence-gate verification): [`docs/adversary.md`](docs/adversary.md), [`docs/synthesis.md`](docs/synthesis.md).
 
 ##### 4d.1 Final CI check (only when reviewers approve)
 
@@ -255,7 +255,7 @@ Exit-code handling:
 
 #### 4g. Commit
 
-Use the format in `templates/commit_message.md`. One commit per iteration summarizing what it addressed.
+Validate the final `addressed` array before committing as described in [the commit format](templates/commit_message.md). Use that format for one commit per iteration.
 
 #### 4h. Push
 
@@ -277,7 +277,7 @@ Exits 2 (usage), 10, and 11 of `safe_push.sh` map to `SETUP_ERROR`; exit 12, whi
 Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) to append this iteration's history entry to `<git-dir>/pr-loop/state.json` and advance the top-level iteration counter. §4i is the unified end-of-iteration record point: it runs after §4h on the normal commit/push path, is invoked from §4d.1 before the `SUCCESS` exit on the approval-without-changes path, and is invoked from §4c before the `DRY_RUN_COMPLETE` exit. The full per-iteration record shape is canonical in [`templates/state.schema.json`](templates/state.schema.json). Notable operational rules:
 
 - `ci_status` is required on every entry; record `"skipped"` when §4d.1 didn't run, otherwise the actual `success`/`failure`/`timeout`. On a `failure`, you must record the failed check names in `ci_failed_checks`.
-- On the §4d.1 SUCCESS path no commit was produced: `head_sha_before == head_sha_after`. Record this iteration's merged `findings` and `deferred` as on other paths; `addressed` may be omitted.
+- On the §4d.1 SUCCESS path no commit was produced: `head_sha_before == head_sha_after`. Record this iteration's merged `findings` and `deferred` as on other paths, plus any `addressed` decline notes; omit `addressed` only when it is empty.
 - On the §4c `DRY_RUN_COMPLETE` path no commit was produced either, but the synthesized `findings` are recorded (not `[]`) so the terminal metric reports what the panel found; skip the comment disposition/reply step.
 - `adversary` and `adversary_error` are mutually exclusive.
 - An incomplete review records its actual findings, receipts, and errors through the no-commit history path. Omit `human_comments` because it was not dispositioned. The head SHAs are equal and CI is skipped unless it already ran. Skip replies, then exit `REVIEW_INCOMPLETE` through Step 5.

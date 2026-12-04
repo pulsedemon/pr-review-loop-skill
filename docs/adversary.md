@@ -15,7 +15,7 @@ Spawn one subagent using `reviewers/adversary.md`. Inputs in the order the promp
    - `"verdicts_only"`: per-reviewer `{name, verdict}` pairs only. Not the findings or reasoning.
    - `"full"` (default): raw reviewer JSON including findings. Default raised from `"verdicts_only"` to `"full"` in the recall-improvements PR (2026-05); see `SKILL.md` Inputs for the rationale.
 
-The list stays at five items. The adversary does NOT receive `human_comments`: that block is panel-only by design (see `SKILL.md` §4a / §4b).
+The list stays at five items. The adversary does NOT receive `human_comments` or `loop_history`: both are panel-only by design (see `SKILL.md` §4a / §4b).
 
 the adversary returns JSON matching `reviewers/output.schema.json` with `reviewer: "adversary"`. validate it with `scripts/validate_reviewer_output.py --reviewer adversary`.
 
@@ -38,7 +38,7 @@ a fresh valid final adversary response.
 The cap is 2.
 <!-- regen:adversary-caps:end -->
 
-The cap value is generator-managed: edit `cap` in `manifests/adversary-caps.yaml`, then run `scripts/regen.sh`; the docstring of `scripts/regen_adversary_caps.py` lists the surfaces it writes. Nothing validates `state.json` against `templates/state.schema.json`: the host enforces the cap at the §4d gate in `SKILL.md`, and the schema `maximum` records it. Shell scripts refer to `ADVERSARY_CAP`, and Markdown surfaces (`SKILL.md`, `CLAUDE.md`) refer to "the cap" or "its cap." Frozen historical specs under `docs/superpowers/` and the recall-harness report at `tools/recall-harness/REPORT.md` may still name the literal: they are excluded from the drift guard by design. Manual test fixtures under `tests/scenarios/` may name the literal directly because they encode specific cap-boundary expectations. At runtime, `state_init.sh` cross-checks `ADVERSARY_CAP` against the schema `maximum` for both counter fields and prints both values to stderr on mismatch (exit 6). The drift guard in `tests/run.sh` enforces the canonical-home rule for contract prose.
+The cap value is generator-managed: edit `cap` in `manifests/adversary-caps.yaml`, then run `scripts/regen.sh`; the docstring of `scripts/regen_adversary_caps.py` lists the surfaces it writes. At runtime no validator checks the counter values stored in `state.json` against their schema `maximum`: the host enforces the cap at the §4d gate in `SKILL.md`, and the schema `maximum` records it. Shell scripts refer to `ADVERSARY_CAP`, and Markdown surfaces (`SKILL.md`, `CLAUDE.md`) refer to "the cap" or "its cap." Frozen historical specs under `docs/superpowers/` and the recall-harness report at `tools/recall-harness/REPORT.md` may still name the literal: they are excluded from the drift guard by design. Manual test fixtures under `tests/scenarios/` may name the literal directly because they encode specific cap-boundary expectations. At runtime, `state_init.sh` cross-checks `ADVERSARY_CAP` against the schema `maximum` for both counter fields and prints both values to stderr on mismatch (exit 6). The drift guard in `tests/run.sh` enforces the canonical-home rule for contract prose.
 
 ## Forced-path counter
 
@@ -63,11 +63,15 @@ write `shallow_approval_adversary_runs`, `shallow_blocker`, or
 Only runs when §4d.0 returned findings. Invoke `scripts/promote_findings.py` once, passing the panel and adversary finding lists separately so the script handles both the matcher merge and the three promotion paths:
 
 ```bash
+set -o pipefail
 jq --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjson dem "$demoted" \
-  '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem}' \
+  '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, earlier_demoted:[.history | if type == "array" then .[] else error("history must be an array") end | if type == "object" then select(has("demoted")) else error("history entry must be an object") end | .demoted]}' \
   "$(git rev-parse --git-dir)/pr-loop/state.json" \
-  | python3 "$SKILL_ROOT/scripts/promote_findings.py"
+  | python3 "$SKILL_ROOT/scripts/promote_findings.py" \
+  | jq --argjson addressed "$panel_addressed" '.addressed += ($addressed | if type == "array" then map(strings) else error("panel_addressed must be an array") end)'
 ```
+
+Pass the §4c `addressed` array as `panel_addressed`, including `[]` when empty. The final filter retains its notes alongside the recomputed promotions. On a nonzero pipeline exit, surface stderr and exit `SETUP_ERROR` before using the result.
 
 The script:
 
@@ -87,7 +91,7 @@ When a finding qualifies for the evidence-gated path, `promote_findings.py` veri
 
 On success: the finding moves to `blockers[]` and a provenance entry lands in `addressed[]`. On any verification failure: the finding lands in `deferred[]` as a provenance object with `promotion_reason: "evidence_verification_failed"` (the failure reason is appended to the summary).
 
-The `demoted[]` array driving the panelist-objection check is the one this iteration's §4c synthesizer recorded ([demotion recording](synthesis.md#demotion-recording)). Absence/empty is treated as "no panelist objected": a soft contract on the synthesizer's recordkeeping.
+The panelist-objection check reads `demoted` and `earlier_demoted` in the command above: this iteration's records and every earlier `history[].demoted` list that is present, each validated before use; an entry without the field contributes nothing ([demotion recording](synthesis.md#demotion-recording)). Pass `demoted: []` when this iteration recorded none; omitting it exits 2.
 
 ## Post-merge blocker routing
 

@@ -8,4 +8,4 @@ When a human comment aligns with a finding you would raise anyway, prefer the hu
 
 For an `out_of_scope` finding, `detail` is optional per `reviewers/output.schema.json` but still the right place to cite a human comment; do not put cites in `summary`.
 
-PR-author comments are tagged `is_pr_author: true`; weigh them as intent clarification, not as approval. A PR-author comment requesting changes against their own PR is still intent clarification, not a blocker — the human is steering, not voting.
+PR-author comments are tagged `is_pr_author: true`; weigh them as intent clarification, not as approval. A PR-author comment requesting changes against their own PR is still intent clarification, not a blocker. The human is steering, not voting.
