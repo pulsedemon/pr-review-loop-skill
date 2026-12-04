@@ -137,14 +137,24 @@ def test_fixed_holds_in_scope_blockers_from_committed_iterations_only() -> None:
     ]
 
 
-def test_fixed_includes_promoted_suggestions_even_when_also_demoted() -> None:
+@pytest.mark.parametrize(
+    ("finding_owners", "expected_reviewers"),
+    [
+        ({"reviewer": "yagni"}, ["adversary", "yagni"]),
+        ({"source_reviewers": ["tests", "yagni"]}, ["adversary", "tests", "yagni"]),
+    ],
+)
+def test_fixed_includes_promoted_suggestions_even_when_also_demoted(
+    finding_owners, expected_reviewers
+) -> None:
     promoted = _finding(
         "suggestion",
         "h.py",
         5,
         "duplicate id set",
-        source_reviewers=["yagni", "adversary"],
         detail="rows already hold the ids",
+        suggested_fix="reuse the row ids",
+        **finding_owners,
     )
     neighbour = _finding("nit", "h.py", 5, "duplicate id set", detail="separate nit")
     deferred_twin = _finding(
@@ -172,9 +182,11 @@ def test_fixed_includes_promoted_suggestions_even_when_also_demoted() -> None:
 
     fixed = panel_history(state)["fixed"]
 
-    assert [(f["summary"], f.get("reviewers"), f.get("detail")) for f in fixed] == [
-        ("duplicate id set", ["adversary", "yagni"], "rows already hold the ids"),
-        ("fixed typo", None, None),
+    assert [
+        (f["summary"], f.get("reviewers"), f.get("detail"), f.get("suggested_fix")) for f in fixed
+    ] == [
+        ("duplicate id set", expected_reviewers, "rows already hold the ids", "reuse the row ids"),
+        ("fixed typo", None, None, None),
     ]
 
 

@@ -580,12 +580,13 @@ def _objects(value: Any, label: str) -> list[dict[str, Any]]:
     return value
 
 
-def _fixed_item(record: dict[str, Any], iteration: Any, commit: Any) -> dict[str, Any]:
+def _fixed_item(
+    record: dict[str, Any], iteration: Any, commit: Any, reviewers: set[str]
+) -> dict[str, Any]:
     item: dict[str, Any] = {"iteration": iteration, "commit": commit, "summary": record["summary"]}
     for key in ("file", "line", "detail", "suggested_fix"):
         if key in record:
             item[key] = record[key]
-    reviewers = owners(record)
     if reviewers:
         item["reviewers"] = sorted(reviewers)
     return item
@@ -637,7 +638,7 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
             continue
         for f in findings:
             if f.get("severity") == "blocker" and f.get("scope") == "in_scope":
-                out["fixed"].append(_fixed_item(f, iteration, commit))
+                out["fixed"].append(_fixed_item(f, iteration, commit, owners(f)))
         for record in fixed_records:
             # promotions come only from in-scope findings; a required fix can be either scope
             matches = [
@@ -647,8 +648,11 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
                 and f.get("severity") == record.get("promoted_from", record.get("fixed_from"))
                 and all(f.get(k) == record.get(k) for k in ("file", "line", "summary"))
             ]
-            source = matches[0] if len(matches) == 1 else record
-            out["fixed"].append(_fixed_item(source, iteration, commit))
+            reviewers = owners(record)
+            if len(matches) == 1:
+                record = matches[0]
+                reviewers.update(owners(record))
+            out["fixed"].append(_fixed_item(record, iteration, commit, reviewers))
     return out
 
 
