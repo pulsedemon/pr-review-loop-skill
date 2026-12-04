@@ -31,7 +31,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         schema = json.loads(SCHEMA_PATH.read_text())
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"validate_gate_output: cannot load schema ({exc})", file=sys.stderr)
         return 2
     try:

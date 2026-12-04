@@ -938,6 +938,18 @@ def test_load_state_wraps_invalid_utf8(tmp_path) -> None:
         load_state(state_path)
 
 
+def test_load_state_wraps_integer_decode_limit(tmp_path) -> None:
+    state_path = tmp_path / "state.json"
+    state_path.write_text('{"iteration":' + "1" * 641 + "}")
+    original_limit = sys.get_int_max_str_digits()
+    try:
+        sys.set_int_max_str_digits(640)
+        with pytest.raises(StateValidationError, match="failed to parse state.json"):
+            load_state(state_path)
+    finally:
+        sys.set_int_max_str_digits(original_limit)
+
+
 def make_step_pr_scope(**updates: object) -> dict[str, object]:
     pr_scope: dict[str, object] = {
         "threshold": 1000,
@@ -1431,11 +1443,15 @@ def test_append_reports_invalid_ci_enum(enum, tmp_path, capsys, isolated_schema_
     assert path.read_text() == original
 
 
-def test_validate_addressed_reports_unresolved_provenance(
-    monkeypatch, capsys, isolated_schema_path
+@pytest.mark.parametrize("definition", [_MISSING, None], ids=["missing", "invalid"])
+def test_validate_addressed_reports_invalid_provenance(
+    definition, monkeypatch, capsys, isolated_schema_path
 ) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
-    del schema["$defs"]["promotion_provenance"]
+    if definition is _MISSING:
+        del schema["$defs"]["promotion_provenance"]
+    else:
+        schema["$defs"]["promotion_provenance"] = definition
     isolated_schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr("sys.stdin", io.StringIO('["a valid legacy note"]'))
 
@@ -1443,6 +1459,57 @@ def test_validate_addressed_reports_unresolved_provenance(
     error = capsys.readouterr().err
     assert str(isolated_schema_path) in error
     assert "/$defs/promotion_provenance" in error
+
+
+@pytest.mark.parametrize("removed", ["mode", "ran", "mode.enum"])
+def test_append_reports_invalid_panel_schema(
+    removed, tmp_path, capsys, isolated_schema_path
+) -> None:
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    selection_schema = schema["properties"]["history"]["items"]["properties"]["panel_selection"]
+    entry = make_history_entry()
+    selection = entry["panel_selection"]
+    assert isinstance(selection, dict)
+    if removed == "mode.enum":
+        del selection_schema["properties"]["mode"]["enum"]
+    else:
+        selection_schema["required"].remove(removed)
+        del selection[removed]
+    isolated_schema_path.write_text(json.dumps(schema))
+    path = tmp_path / "state.json"
+    original = '{"status":"running","iteration":0,"history":[]}'
+    path.write_text(original)
+
+    args = ["append-history", "--state", str(path), "--input-json", json.dumps({"entry": entry})]
+    assert _main(args) == 2
+    error = capsys.readouterr().err
+    assert str(isolated_schema_path) in error
+    assert "panel_selection" in error
+    assert path.read_text() == original
+
+
+def test_terminal_setup_error_obeys_readable_schema(capsys, isolated_schema_path) -> None:
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    schema["properties"]["status"]["enum"].remove("setup_error")
+    isolated_schema_path.write_text(json.dumps(schema))
+    path = isolated_schema_path.with_name("state.json")
+    path.write_text('{"owner":"o","repo":"r","pr_number":9,"iteration":0,"history":[]}')
+
+    assert (
+        _main(
+            [
+                "terminal-metric",
+                "--state",
+                str(path),
+                "--terminal-status",
+                "SETUP_ERROR",
+                "--timestamp",
+                "2026-08-19T00:00:00Z",
+            ]
+        )
+        == 2
+    )
+    assert "terminal status must be one of" in capsys.readouterr().err
 
 
 def test_main_append_history_returns_updated_state_json(tmp_path, capsys) -> None:

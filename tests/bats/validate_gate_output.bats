@@ -24,6 +24,14 @@ validate() {
   [[ "$output" == *"cannot load schema"* ]]
 }
 
+@test "gate schema integer decode limit exits 2 with schema-load error" {
+  copy_skill_tree
+  python3 -c 'print("{\"minimum\":" + "1" * 641 + "}")' > "${BATS_TEST_TMPDIR}/skill/reviewers/gate.schema.json"
+  PYTHONINTMAXSTRDIGITS=640 run python3 "${BATS_TEST_TMPDIR}/skill/scripts/validate_gate_output.py"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"cannot load schema"*"641 digits"* ]]
+}
+
 @test "malformed gate schema exits 2 with schema-malformed error" {
   copy_skill_tree
   python3 - <<PY

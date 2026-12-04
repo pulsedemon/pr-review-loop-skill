@@ -17,8 +17,13 @@ from typing import Any
 from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
 from finding_contract import classification_error, owners
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import best_match
-from referencing.exceptions import Unresolvable
+from jsonschema import exceptions as schema_errors
+
+# jsonschema before 4.18 exposes its own resolver error without the referencing package.
+if "RefResolutionError" in vars(schema_errors):
+    from jsonschema.exceptions import RefResolutionError as SchemaReferenceError
+else:
+    from referencing.exceptions import Unresolvable as SchemaReferenceError
 
 STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
 
@@ -43,6 +48,9 @@ DEFAULT_ADVERSARY_PANEL_VISIBILITY = "full"
 _STATUS_ENUM = "/properties/status/enum"
 _HISTORY_PROPERTIES = "/properties/history/items/properties"
 _PANEL_SELECTION = f"{_HISTORY_PROPERTIES}/panel_selection"
+_PRE_SCHEMA_TERMINAL_STATUSES = frozenset(
+    {"setup_error", "external_push", "max_iterations", "scope_split_recommended"}
+)
 REQUIRED_META_KEYS = (
     "url",
     "number",
@@ -62,11 +70,17 @@ def _schema_at(pointer: str) -> Any:
     """defer the schema read so _main can report failures as exit 2."""
     if not pointer:
         try:
-            return json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
+            schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise StateValidationError(
                 f"failed to read state schema {STATE_SCHEMA_PATH}: {exc}"
             ) from exc
+        try:
+            Draft202012Validator.check_schema(schema)
+        except schema_errors.SchemaError as exc:
+            pointer = "/" + "/".join(map(str, exc.absolute_path))
+            raise StateValidationError(f"{STATE_SCHEMA_PATH}: {pointer}: {exc.message}") from exc
+        return schema
     node = _schema_at("")
     try:
         for key in pointer.split("/")[1:]:
@@ -187,7 +201,7 @@ def load_state(path: str | Path) -> dict[str, Any]:
             data = json.load(fh)
     except OSError as exc:
         raise StateValidationError(f"failed to read state.json ({exc})") from exc
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except ValueError as exc:
         raise StateValidationError(f"failed to parse state.json ({exc})") from exc
     if not isinstance(data, dict):
         raise StateValidationError("state.json top level must be an object")
@@ -239,9 +253,10 @@ def _validate_panel_selection(panel_selection: Any) -> None:
         raise StateValidationError("panel_selection must be an object")
 
     required = _schema_strings_at(f"{_PANEL_SELECTION}/required")
-    if "mode" not in required:
+    properties = _schema_at(f"{_PANEL_SELECTION}/properties")
+    if "mode" not in required or set(required) != set(properties):
         raise StateValidationError(
-            f"{STATE_SCHEMA_PATH}: panel_selection.required must include mode"
+            f"{STATE_SCHEMA_PATH}: panel_selection.required must include mode and match properties"
         )
     for field in required:
         if field not in panel_selection:
@@ -276,10 +291,11 @@ def validate_history_field(field: str, value: Any, label: str, *, item: bool = F
     # validate against the root so the field's $ref into $defs resolves
     validator = Draft202012Validator(schema).evolve(schema=field_schema)
     try:
-        error = best_match(validator.iter_errors(value))
-    except Unresolvable as exc:
+        error = schema_errors.best_match(validator.iter_errors(value))
+    except SchemaReferenceError as exc:
+        reference = getattr(exc, "ref", None) or str(exc)
         raise StateValidationError(
-            f"{STATE_SCHEMA_PATH}: {pointer} has an unresolved schema reference {exc.ref!r}"
+            f"{STATE_SCHEMA_PATH}: {pointer} has an unresolved schema reference {reference!r}"
         ) from exc
     if error is not None:
         path = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path)
@@ -855,10 +871,15 @@ def build_terminal_metric(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build the terminal rollup metric payload from state.json."""
-    # setup errors can come from the schema itself and must still complete the run.
-    if terminal_status.lower() != "setup_error":
+    status = terminal_status.lower()
+    try:
         terminal = set(_schema_strings_at(_STATUS_ENUM)) - {"running"}
-        if terminal_status.lower() not in terminal:
+    except StateValidationError:
+        # fetch_pr and setup failures can terminate before the schema is available.
+        if status not in _PRE_SCHEMA_TERMINAL_STATUSES:
+            raise
+    else:
+        if status not in terminal:
             allowed = ", ".join(sorted(s.upper() for s in terminal))
             raise StateValidationError(
                 f"terminal status must be one of {allowed}, got '{terminal_status}'"
