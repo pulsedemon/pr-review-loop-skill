@@ -1178,6 +1178,23 @@ def test_append_history_entry_rejects_an_unreadable_finding():
     assert state == {"iteration": 0, "history": []}
 
 
+@pytest.mark.parametrize(
+    ("ownership", "diagnostic"),
+    [({"reviewer": " "}, "expected an owner"), ({"source_reviewers": [" "]}, "blank owner")],
+)
+def test_append_history_entry_rejects_ownership_that_would_fail_replay(ownership, diagnostic):
+    state = {"iteration": 0, "history": []}
+    finding = {
+        "reviewer": "tests",
+        "scope": "in_scope",
+        "severity": "blocker",
+        "summary": "blank input",
+    }
+    with pytest.raises(StateValidationError, match=diagnostic):
+        append_history_entry(state=state, entry=make_history_entry(findings=[finding | ownership]))
+    assert state == {"iteration": 0, "history": []}
+
+
 def test_append_history_entry_rejects_non_string_status() -> None:
     with pytest.raises(ValueError, match="status must be a string"):
         append_history_entry(

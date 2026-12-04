@@ -478,6 +478,13 @@ def addressed_record_field(record: Any, label: str) -> str:
     return field
 
 
+def validate_persisted_findings(findings: Any) -> None:
+    validate_history_field("findings", findings, "findings")
+    for index, finding in enumerate(findings):
+        if reason := classification_error(finding):
+            raise StateValidationError(f"findings[{index}]: {reason}")
+
+
 def promotion_sources(entry: dict) -> dict[tuple, set[str]] | None:
     """return owners by promotion key, or None when provenance is unreadable."""
     addressed = entry.get("addressed", [])
@@ -678,8 +685,8 @@ def append_history_entry(
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
     validate_panel_selection(entry["panel_selection"])
+    validate_persisted_findings(entry["findings"])
     for field in (
-        "findings",
         "demoted",
         "addressed",
         "deferred",

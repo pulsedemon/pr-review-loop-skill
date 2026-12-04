@@ -66,19 +66,9 @@ def owners(f: dict) -> set[str]:
     return {reviewer} if isinstance(reviewer, str) and reviewer.strip() else set()
 
 
-def well_formed(f: dict, *, owner_required: bool = True, nullable_location: bool = False) -> bool:
-    """Whether a persisted finding satisfies the schema's finding contract.
-
-    `owner_required=False` admits a finding whose owner cannot be determined.
-    A caller that only *matches* findings needs the shape, not the owner, and
-    rejecting the finding would drop it from the set it is reconstructing.
-    """
+def matchable_finding(f: dict, *, nullable_location: bool = False) -> bool:
+    """check summary matching fields while retaining findings with unknown owners."""
     if not isinstance(f.get("summary"), str):
-        return False
-    # `reviewer` specifically, not `owners`: templates/state.schema.json requires
-    # it on every persisted finding, and loosening the check here would change
-    # which history entries check_exit_conditions.py trusts.
-    if owner_required and not isinstance(f.get("reviewer"), str):
         return False
     if f.get("severity") not in SEVERITIES or f.get("scope") not in SCOPES:
         return False

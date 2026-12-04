@@ -30,6 +30,8 @@ def load_gate_validator() -> Draft202012Validator:
         schema = json.loads(SCHEMA_PATH.read_text())
     except (OSError, ValueError) as exc:
         raise ValueError(f"cannot load schema ({exc})") from exc
+    if not isinstance(schema, dict):
+        raise ValueError("schema root must be an object")
     try:
         Draft202012Validator.check_schema(schema)
     except (jsonschema.SchemaError, OverflowError) as exc:

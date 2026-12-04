@@ -14,6 +14,7 @@ from pathlib import Path
 import collect_open_findings as cof
 import pytest
 from finding_contract import annotate_evidence_failure
+from validate_reviewer_output import load_validator
 
 SCRIPT = Path(__file__).resolve().parents[1] / "collect_open_findings.py"
 _ADVERSARY_APPROVAL = {
@@ -454,6 +455,15 @@ def test_legacy_full_mode_covers_only_reviewers_named_in_the_selection():
     assert summaries(collect(current(3), history)["suggestions"]) == [f["summary"]]
 
 
+def test_current_forced_sweep_can_cover_a_reviewer_missing_from_a_legacy_selection():
+    f = finding()
+    later = entry(2, ran=["security"])
+    later["panel_selection"]["skipped"] = ["tests"]
+    history = [entry(1, findings=[f]), later]
+    assert summaries(collect(current(2), history)["suggestions"]) == [f["summary"]]
+    assert collect(current(2, full_sweep=True), history)["suggestions"] == []
+
+
 @pytest.mark.parametrize("change", [{"skipped": ["tests"]}, {"gate_relevant": None}])
 def test_a_contradictory_or_incomplete_selection_cannot_withdraw_a_finding(change):
     f = finding()
@@ -483,6 +493,28 @@ def test_readable_findings_survive_alongside_an_unreadable_row():
     result = collect(current(3), history)
     assert summaries(result["suggestions"]) == [f["summary"]]
     assert summaries(result["nits"]) == [nit["summary"]]
+
+
+@pytest.mark.parametrize("ci_status", ["success", "skipped"])
+def test_an_earlier_approval_with_omitted_findings_cannot_withdraw_them(ci_status):
+    f = finding()
+    history = [
+        entry(1, findings=[f]),
+        entry(2, ci_status=ci_status, head_sha_after="a" * 40, adversary=_ADVERSARY_APPROVAL),
+    ]
+    assert summaries(collect(current(3), history)["suggestions"]) == [f["summary"]]
+    assert collect(current(2), history)["suggestions"] == []
+
+
+@pytest.mark.parametrize("field", ["file", "line"])
+def test_null_locations_are_usable_only_in_current_cli_findings(field):
+    f = finding()
+    deferred = {**f, "scope": "out_of_scope", field: None}
+    initial = entry(1, findings=[f])
+    assert summaries(
+        collect(current(3), [initial, entry(2, findings=[deferred])])["suggestions"]
+    ) == [f["summary"]]
+    assert collect(current(2, findings=[deferred]), [initial])["suggestions"] == []
 
 
 @pytest.mark.parametrize(
@@ -695,19 +727,6 @@ def test_cli_rejects_a_missing_state_file(tmp_path):
 def test_cli_rejects_non_object_stdin(state_file):
     proc = run_cli([], state_file)
     assert proc.returncode == 2
-
-
-def test_well_formed_defaults_to_requiring_an_owner():
-    # check_exit_conditions.py relies on the default: a persisted finding with no
-    # `reviewer` makes the whole entry untrusted, so NO_PROGRESS cannot fire off
-    # a blocker set reconstructed from partial data. This collector is the caller
-    # that opts out, and nothing else should inherit that.
-    import finding_contract
-
-    ownerless = {"summary": "s", "severity": "blocker", "scope": "in_scope"}
-    assert not finding_contract.well_formed(ownerless)
-    assert finding_contract.well_formed(ownerless, owner_required=False)
-    assert finding_contract.well_formed(dict(ownerless, reviewer="tests"))
 
 
 def test_a_synthesized_finding_is_owned_by_its_source_reviewers():
@@ -1111,29 +1130,42 @@ def test_unusable_adversary_approval_cannot_withdraw_a_finding(change):
     assert summaries(result["suggestions"]) == [f["summary"]]
 
 
-def test_forced_sweep_cannot_take_the_adversarys_place(tmp_path):
-    f = finding(reviewer="adversary")
+@pytest.mark.parametrize(
+    ("roster", "remaining"),
+    [
+        (["tests"], ["adversary"]),
+        (None, ["adversary"]),
+        (["tests", "adversary"], ["tests", "adversary"]),
+    ],
+)
+def test_forced_sweep_uses_only_a_valid_panel_roster(tmp_path, roster, remaining):
+    findings = {name: finding(reviewer=name) for name in ("tests", "adversary")}
     state_file = tmp_path / "state.json"
     state_file.write_text(
         json.dumps(
             {
-                "approvers_required_list": ["tests", "adversary"],
-                "history": [entry(1, findings=[f])],
+                "approvers_required": "tests",
+                "approvers_required_list": roster,
+                "history": [entry(1, findings=list(findings.values()))],
             }
         )
     )
     proc = run_cli(current(2, full_sweep=True), state_file)
     assert proc.returncode == 0, proc.stderr
-    assert summaries(json.loads(proc.stdout)["suggestions"]) == [f["summary"]]
+    assert set(summaries(json.loads(proc.stdout)["suggestions"])) == {
+        findings[name]["summary"] for name in remaining
+    }
 
 
-def test_missing_adversary_schema_preserves_the_open_finding(monkeypatch):
-    def unavailable_schema():
-        raise FileNotFoundError("reviewer schema unavailable")
-
+@pytest.mark.parametrize("schema_body", [None, "true"])
+def test_unusable_adversary_schema_preserves_the_open_finding(monkeypatch, tmp_path, schema_body):
     f = finding(reviewer="adversary")
     history = [entry(1, findings=[f])]
     payload = current(2, adversary=_ADVERSARY_APPROVAL)
     assert collect(payload, history)["suggestions"] == []
-    monkeypatch.setattr(cof, "_adversary_validator", unavailable_schema)
+    schema_path = tmp_path / "schema.json"
+    if schema_body is not None:
+        schema_path.write_text(schema_body)
+    monkeypatch.setattr("validate_reviewer_output.SCHEMA_PATH", schema_path)
+    monkeypatch.setattr(cof, "_adversary_validator", load_validator)
     assert summaries(collect(payload, history)["suggestions"]) == [f["summary"]]

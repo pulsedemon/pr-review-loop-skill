@@ -23,7 +23,7 @@ from comment_context import (
     disposition_roots,
     reviewed_comments,
 )
-from finding_contract import is_open_blocker, located_fields_ok, well_formed
+from finding_contract import is_open_blocker, located_fields_ok
 from finding_matcher import is_match_or_summary
 from jsonschema.exceptions import SchemaError
 from pr_loop_state import (
@@ -34,6 +34,7 @@ from pr_loop_state import (
     promotion_sources,
     valid_panel_reviewers,
     validate_comment_ledger,
+    validate_persisted_findings,
 )
 from validate_reviewer_output import has_read_evidence, load_validator
 
@@ -49,18 +50,14 @@ def _blockers(entry: dict) -> list[dict] | None:
     a blocker set that genuinely shrank. Treat the whole entry as unusable.
     """
     findings = entry.get("findings")
-    if not isinstance(findings, list):
+    try:
+        validate_persisted_findings(findings)
+    except StateValidationError:
         return None
     promoted = promotion_sources(entry)
     if promoted is None:
         return None
-    blockers = []
-    for f in findings:
-        if not isinstance(f, dict) or not well_formed(f):
-            return None
-        if is_open_blocker(f, promoted):
-            blockers.append(f)
-    return blockers
+    return [finding for finding in findings if is_open_blocker(finding, promoted)]
 
 
 def _pairs_off(current: list[dict], previous: list[dict]) -> bool:

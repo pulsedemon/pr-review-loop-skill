@@ -203,6 +203,18 @@ setup() {
   done
 }
 
+@test "invalid optional metadata in a saved finding cannot stop the loop" {
+  local malformed original
+  original=$(blocker "src/parse.ts" 31 "$NULLDEREF")
+  for malformed in '{"source_reviewers":[null]}' '{"detail":null}'; do
+    write_state "$STATE" "$(jq -nc --argjson f "$original" --argjson bad "$malformed" \
+      '[{iteration:1,findings:[($f + $bad)]}]')"
+    run check_exit "$(jq -nc --argjson f "$original" '{blockers:[$f]}')" "$STATE"
+    [[ "$status" -eq 0 ]]
+    [[ "$(status_of "$output")" == "null" ]]
+  done
+}
+
 @test "a history entry with any malformed finding is unusable, not trimmed" {
   # Skipping the bad finding alone would leave {A}, which the current {A}
   # matches exactly, firing NO_PROGRESS on a set that really went 2 -> 1.

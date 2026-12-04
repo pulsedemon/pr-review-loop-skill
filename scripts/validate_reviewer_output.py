@@ -32,6 +32,8 @@ def has_read_evidence(reviewer: dict) -> bool:
 
 def load_validator() -> Draft202012Validator:
     schema = json.loads(SCHEMA_PATH.read_text())
+    if not isinstance(schema, dict):
+        raise ValueError(f"{SCHEMA_PATH}: schema root must be an object")
     try:
         Draft202012Validator.check_schema(schema)
     except OverflowError as exc:

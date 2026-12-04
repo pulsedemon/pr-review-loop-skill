@@ -69,9 +69,9 @@ from finding_contract import (
     base_summary,
     finding_key,
     located_fields_ok,
+    matchable_finding,
     owners,
     source_reviewers_error,
-    well_formed,
 )
 from finding_matcher import is_match_or_summary, token_overlap
 from jsonschema.exceptions import SchemaError
@@ -162,14 +162,10 @@ def _all_findings(entry: dict, *, nullable_location: bool = False) -> list[dict]
     findings = entry.get("findings")
     if not isinstance(findings, list):
         return []
-    # owner_required=False: a finding is dropped here only for a shape the
-    # matcher cannot read. `reviewer` is required of persisted findings but not
-    # of synthesized ones, and rejecting one for its absence would lose it.
     return [
         f
         for f in findings
-        if isinstance(f, dict)
-        and well_formed(f, owner_required=False, nullable_location=nullable_location)
+        if isinstance(f, dict) and matchable_finding(f, nullable_location=nullable_location)
     ]
 
 
@@ -304,6 +300,14 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
         raw_findings = entry.get("findings")
         # an unreadable finding may be the one an owner re-raised.
         readable = isinstance(raw_findings, list) and len(raw_findings) == len(findings)
+        # an earlier empty approval may be a legacy placeholder for omitted findings.
+        empty_approval = (
+            not findings
+            and entry.get("head_sha_before") == entry.get("head_sha_after")
+            and (entry.get("ci_status") == "success" or isinstance(entry.get(ADVERSARY), dict))
+        )
+        if empty_approval and iteration != current["iteration"]:
+            readable = False
         rounds.append(
             {
                 "iteration": iteration,
@@ -628,7 +632,13 @@ def main(argv: list[str] | None = None) -> int:
     if not isinstance(history, list):
         history = []
 
-    configured_panel = state.get("approvers_required_list", APPROVER_LIST)
+    configured_panel = state.get("approvers_required_list")
+    if configured_panel is None:
+        legacy_panel = state.get("approvers_required")
+        if legacy_panel in (None, "all"):
+            configured_panel = APPROVER_LIST
+        elif isinstance(legacy_panel, str):
+            configured_panel = [name.strip() for name in legacy_panel.split(",")]
     panel = set(configured_panel) if valid_panel_reviewers(configured_panel) else set()
     json.dump(collect(_current_round(data), history, panel), sys.stdout)
     sys.stdout.write("\n")

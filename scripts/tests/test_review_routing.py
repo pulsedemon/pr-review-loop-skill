@@ -67,7 +67,10 @@ def test_promoted_suggestion_owners_cannot_be_skipped_by_delta_gates():
     assert output["skipped"] == ["correctness"]
 
 
-def test_gate_result_cannot_skip_a_persona_when_its_schema_is_missing(monkeypatch, tmp_path):
+@pytest.mark.parametrize("schema_body", [None, "true"])
+def test_gate_result_cannot_skip_a_persona_when_its_schema_is_unusable(
+    monkeypatch, tmp_path, schema_body
+):
     payload = {
         "panel": ["tests"],
         "iteration": 2,
@@ -77,7 +80,10 @@ def test_gate_result_cannot_skip_a_persona_when_its_schema_is_missing(monkeypatc
         "gate_results": [{"reviewer": "tests", "relevant": False, "reason": "docs only"}],
     }
     assert select(payload)["skipped"] == ["tests"]
-    monkeypatch.setattr("validate_gate_output.SCHEMA_PATH", tmp_path / "missing.json")
+    schema_path = tmp_path / "schema.json"
+    if schema_body is not None:
+        schema_path.write_text(schema_body)
+    monkeypatch.setattr("validate_gate_output.SCHEMA_PATH", schema_path)
     selected = select(payload)
     assert selected["ran"] == selected["gate_fail_open"] == ["tests"]
     assert selected["skipped"] == []
