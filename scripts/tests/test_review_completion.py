@@ -7,52 +7,12 @@ import json
 import pytest
 import validate_reviewer_output
 from check_exit_conditions import _review_completion_reason, decide, main
+from completion_fixtures import completion_request, state_reviewed_by
 from pr_loop_state import APPROVER_LIST
 
 
-def empty_comments():
-    return {
-        "fetch_error": None,
-        "issue_comments": [],
-        "review_comments": [],
-        "reviews": [],
-        "review_threads": [],
-    }
-
-
 def reviewed_state():
-    return {
-        "iteration": 1,
-        "max_iterations": 15,
-        "comment_ledger": [],
-        "approvers_required_list": ["tests", "security"],
-        "history": [
-            {
-                "iteration": 1,
-                "head_sha_before": "reviewed-head",
-                "head_sha_after": "reviewed-head",
-                "reviewers_completed": ["tests", "security"],
-                "reviewer_errors": [],
-                "human_comments": empty_comments(),
-                "adversary": {
-                    "reviewer": "adversary",
-                    "verdict": "approve",
-                    "findings": [],
-                    "evidence": {"files_read": ["scripts/check_exit_conditions.py"]},
-                },
-            }
-        ],
-    }
-
-
-def completion_request():
-    return {
-        "phase": "completion",
-        "iteration": 1,
-        "comments": empty_comments(),
-        "current_head": "reviewed-head",
-        "remote_head": "reviewed-head",
-    }
+    return state_reviewed_by(("tests", "security"))
 
 
 def test_complete_required_subset_can_finish():
