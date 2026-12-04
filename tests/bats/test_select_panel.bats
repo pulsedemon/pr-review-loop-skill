@@ -258,7 +258,7 @@ only_correctness_relevant() {
      prev_history:($prev + {addressed:7}),
      gate_results:[$p[] | {reviewer:., relevant:false, reason:"documentation only"}]}')
   out=$(select_panel "$input")
-  jq -e --argjson p "$PANEL" '.ran == $p and .skipped == [] and .open_blocker_carryover == $p' <<<"$out"
+  jq -e --argjson p "$PANEL" '.ran == $p and .skipped == [] and .open_blocker_carryover == []' <<<"$out"
 }
 
 @test "unusable gate results leave candidates eligible" {
@@ -273,16 +273,19 @@ only_correctness_relevant() {
   done
 }
 
-@test "conflicting gate verdicts leave the candidate eligible in either order" {
-  local pair input out
-  pair='[{"reviewer":"tests","relevant":true,"reason":"assertions changed"},
-         {"reviewer":"tests","relevant":false,"reason":"documentation only"}]'
-  for pair in "$pair" "$(jq 'reverse' <<<"$pair")"; do
-    input=$(jq -nc --argjson p "$PANEL" --argjson g "$pair" '
-      {panel:$p, iteration:3, delta_gate:true, delta_gate_min_candidates:1,
-       prev_history:{findings:[]}, gate_results:$g}')
-    out=$(select_panel "$input")
-    jq -e '(.ran | index("tests")) != null and (.gate_fail_open | index("tests")) != null' <<<"$out"
+@test "conflicting or invalid gate retries leave the candidate eligible in either order" {
+  local retry pair ordered input out
+  for retry in true '"undecided"'; do
+    pair=$(jq -nc --argjson retry "$retry" '[
+      {reviewer:"tests",relevant:$retry,reason:"assertions changed"},
+      {reviewer:"tests",relevant:false,reason:"documentation only"}]')
+    for ordered in "$pair" "$(jq 'reverse' <<<"$pair")"; do
+      input=$(jq -nc --argjson p "$PANEL" --argjson g "$ordered" '
+        {panel:$p, iteration:3, delta_gate:true, delta_gate_min_candidates:1,
+         prev_history:{findings:[]}, gate_results:$g}')
+      out=$(select_panel "$input")
+      jq -e '(.ran | index("tests")) != null and (.gate_fail_open | index("tests")) != null' <<<"$out"
+    done
   done
 }
 

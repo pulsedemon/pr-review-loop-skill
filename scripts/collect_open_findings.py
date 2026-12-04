@@ -73,12 +73,16 @@ from finding_contract import (
     well_formed,
 )
 from finding_matcher import is_match_or_summary, token_overlap
+from jsonschema.exceptions import SchemaError
 from pr_loop_state import (
+    APPROVER_LIST,
     StateValidationError,
     addressed_record_field,
     load_state,
     validate_history_field,
+    validate_panel_selection,
 )
+from validate_reviewer_output import load_validator
 
 OPEN_SEVERITIES = ("suggestion", "nit")
 ADVERSARY = "adversary"
@@ -165,55 +169,66 @@ def _all_findings(entry: dict) -> list[dict]:
     return [f for f in findings if isinstance(f, dict) and well_formed(f, owner_required=False)]
 
 
-def _ran(entry: dict) -> tuple[set[str], bool]:
-    """(personas named as run, whether the whole panel ran) for one entry.
+def _adversary_reviewed(entry: dict) -> bool:
+    adversary = entry.get(ADVERSARY)
+    if not isinstance(adversary, dict) or "adversary_error" in entry:
+        return False
+    # legacy records may omit the reviewer and carry a separate shallow flag.
+    response = {"reviewer": ADVERSARY, **adversary}
+    if not isinstance(response.pop("shallow_blocker", False), bool):
+        return False
+    try:
+        validator = load_validator()
+    except (OSError, SchemaError, ValueError):
+        return False
+    return (
+        response["reviewer"] == ADVERSARY
+        and validator.is_valid(response)
+        and (response["verdict"] == "approve" or bool(response["findings"]))
+    )
 
-    Malformed or absent panel_selection reads as "nothing known to have run",
-    which keeps earlier findings open. Fail-open is the right direction here:
-    a stale bullet is noise the author can dismiss, while a dropped one is the
-    bug this script exists to fix.
 
-    `forced_full_sweep` is checked because panel_selection records the *initial*
-    §4a.1 selection only; the pre-approval sweep runs personas it does not
-    list (templates/state.schema.json, docs/delta-gate.md). It covers the panel,
-    not the adversary, which is not a panel persona.
-
-    Selection is not review. `panel_selection.ran` is written before the
-    subagents produce anything, so a persona whose output failed validation
-    (`reviewer_errors[]`, without a replacement response) or
-    that came back shallow (`shallow_review[]`, approve with no evidence) is
-    named there having decided nothing. Letting either resolve an earlier
-    finding would retire it on a review that did not happen, which is why the
-    same entry's `adversary_error` leaves `adversary` absent.
-    """
+def _ran(entry: dict, panel: set[str]) -> set[str]:
+    """use selection only when legacy history lacks completed review receipts."""
     selection = entry.get("panel_selection")
     ran: set[str] = set()
-    full = entry.get("forced_full_sweep") is True
-    if isinstance(selection, dict):
-        mode = selection.get("mode")
-        names = selection.get("ran")
-        if mode in ("full", "delta_gated") and not source_reviewers_error(names):
-            ran.update(names)
-            full = full or mode == "full"
-    if isinstance(entry.get(ADVERSARY), dict):
+    if "reviewers_completed" in entry:
+        completed = entry["reviewers_completed"]
+        if not source_reviewers_error(completed):
+            ran.update(completed)
+    elif entry.get("forced_full_sweep") is True:
+        ran.update(panel)
+    else:
+        try:
+            validate_panel_selection(selection)
+        except StateValidationError:
+            selection = None
+        if selection is not None:
+            selected = set(selection["ran"])
+            skipped = selection["skipped"]
+            if selected.isdisjoint(skipped) and (selection["mode"] != "full" or not skipped):
+                ran.update(selected)
+    ran.discard(ADVERSARY)
+    if _adversary_reviewed(entry):
         ran.add(ADVERSARY)
-    return ran, full
+    return ran
 
 
-def _no_verdict(entry: dict) -> set[str] | None:
+def _no_verdict(entry: dict, *, nullable: bool = False) -> set[str] | None:
     """return personas without a usable verdict, or None for unreadable review evidence.
 
     legacy `shallow_blocker` and `adversary_shallow_giveup` records cannot
     settle earlier findings even when `adversary` is populated.
     """
-    errors = entry.get("reviewer_errors")
-    shallow = entry.get("shallow_review")
-    if errors is not None and not isinstance(errors, list):
+    errors = entry.get("reviewer_errors", [])
+    shallow = entry.get("shallow_review", [])
+    if nullable:
+        errors = [] if errors is None else errors
+        shallow = [] if shallow is None else shallow
+    if not isinstance(errors, list) or source_reviewers_error(shallow):
         return None
-    if shallow is not None and source_reviewers_error(shallow):
-        return None
-    names = set(shallow or [])
-    for record in errors or []:
+    names = set(shallow)
+    for record in errors:
         name = record.get("reviewer") if isinstance(record, dict) else None
         if not isinstance(name, str) or not name.strip():
             return None
@@ -247,15 +262,7 @@ def _owners_ran(item: dict, rnd: dict) -> bool:
 
 def _owner_ran(reviewer: str, rnd: dict) -> bool:
     no_verdict = rnd["no_verdict"]
-    if no_verdict is None or reviewer in no_verdict:
-        # Checked ahead of full_panel: a sweep that ran every persona still did
-        # not get a verdict out of this one.
-        return False
-    if reviewer == ADVERSARY:
-        # The adversary runs on its own schedule (§4d.0), so a full panel sweep
-        # says nothing about whether it looked again.
-        return ADVERSARY in rnd["ran"]
-    return rnd["full_panel"] or reviewer in rnd["ran"]
+    return no_verdict is not None and reviewer not in no_verdict and reviewer in rnd["ran"]
 
 
 def _unmatched(findings: list[dict], previous: list[dict], rnd: dict) -> list[dict]:
@@ -264,7 +271,7 @@ def _unmatched(findings: list[dict], previous: list[dict], rnd: dict) -> list[di
     return [f for index, f in enumerate(findings) if index not in paired]
 
 
-def _rounds(history: list, current: dict) -> list[dict]:
+def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
     """History entries oldest-first, with the current iteration folded in.
 
     The current iteration reaches Step 5 in one of two states: not yet in
@@ -274,6 +281,8 @@ def _rounds(history: list, current: dict) -> list[dict]:
     SUCCESS entry with `findings: []`, which leaves the stdin partitions as the
     only record that iteration's panel produced anything at all.
     """
+    if current["full_sweep"]:
+        current = {**current, "ran": current["ran"] | panel}
     rounds = []
     for entry in history:
         if not isinstance(entry, dict):
@@ -286,7 +295,6 @@ def _rounds(history: list, current: dict) -> list[dict]:
             # `iteration` is required by templates/state.schema.json, so an
             # entry without one was not written by this loop.
             continue
-        ran, full_panel = _ran(entry)
         settled = _settled(entry)
         rounds.append(
             {
@@ -294,8 +302,8 @@ def _rounds(history: list, current: dict) -> list[dict]:
                 "findings": _all_findings(entry),
                 "candidates": _candidates(entry, settled),
                 "settled": settled,
-                "ran": ran,
-                "full_panel": full_panel,
+                "ran": _ran(entry, panel),
+                "has_receipts": "reviewers_completed" in entry,
                 "no_verdict": _no_verdict(entry),
             }
         )
@@ -332,8 +340,8 @@ def _rounds(history: list, current: dict) -> list[dict]:
     kept_ids = {id(f) for f in [*kept, *settlers]}
     existing["findings"] += [f for f in current["findings"] if id(f) in kept_ids]
     existing["candidates"] += kept
-    existing["ran"] |= current["ran"]
-    existing["full_panel"] = existing["full_panel"] or current["full_panel"]
+    if not existing["has_receipts"]:
+        existing["ran"] |= current["ran"]
     if existing["no_verdict"] is None or current["no_verdict"] is None:
         existing["no_verdict"] = None
     else:
@@ -415,7 +423,7 @@ def _pair(items: list[dict], findings: list[dict], rnd: dict) -> dict[int, dict]
     return {ii: findings[fi] for fi, ii in owner_of.items()}
 
 
-def collect(current: dict, history: list) -> dict:
+def collect(current: dict, history: list, panel: set[str] | None = None) -> dict:
     """Walk the rounds oldest-first, carrying whatever no later round settled.
 
     An open item survives a later round unless that round re-raised it (the
@@ -425,7 +433,7 @@ def collect(current: dict, history: list) -> dict:
     nothing, which is the delta-gate case this exists for.
     """
     open_items: list[dict] = []
-    rounds = _rounds(history, current)
+    rounds = _rounds(history, current, set(APPROVER_LIST) if panel is None else panel)
     last_iteration = rounds[-1]["iteration"] if rounds else current["iteration"]
     for rnd in rounds:
         paired = _pair(open_items, rnd["findings"], rnd)
@@ -529,11 +537,12 @@ def _current_round(data: dict) -> dict:
     deferred.extend(
         {**record, "summary": base_summary(record["summary"])}
         for record in data.get("deferred") or []
-        if isinstance(record, dict) and _settles(record, "deferred")
+        if isinstance(record, dict)
     )
     names = data.get("panel_ran") or []
     ran = set() if source_reviewers_error(names) else set(names)
-    if isinstance(data.get(ADVERSARY), dict):
+    ran.discard(ADVERSARY)
+    if _adversary_reviewed(data):
         # §4d.0 runs before MAX_ITERATIONS and the approval exit, so the
         # adversary can have reviewed this iteration. It is not a panel persona
         # and never appears in panel_ran.
@@ -544,12 +553,12 @@ def _current_round(data: dict) -> dict:
         "findings": [*blockers, *deferred, *suggestions, *nits],
         "candidates": [*suggestions, *nits],
         "ran": ran,
-        "full_panel": data.get("forced_full_sweep") is True,
+        "full_sweep": data.get("forced_full_sweep") is True,
         # Same rule the history path applies, over the same two fields: this
         # iteration is not in history[] on any exit before §4i, so without them
         # a persona that errored or reviewed shallowly would be read straight
         # off panel_ran as having looked again.
-        "no_verdict": _no_verdict(data),
+        "no_verdict": _no_verdict(data, nullable=True),
     }
 
 
@@ -608,7 +617,9 @@ def main(argv: list[str] | None = None) -> int:
     if not isinstance(history, list):
         history = []
 
-    json.dump(collect(_current_round(data), history), sys.stdout)
+    configured_panel = state.get("approvers_required_list", APPROVER_LIST)
+    panel = set() if source_reviewers_error(configured_panel) else set(configured_panel)
+    json.dump(collect(_current_round(data), history, panel), sys.stdout)
     sys.stdout.write("\n")
     return 0
 

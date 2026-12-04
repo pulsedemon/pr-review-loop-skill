@@ -185,7 +185,7 @@ setup() {
 }
 
 @test "schema-integral blocker lines can match a repeated blocker" {
-  write_state "$STATE" '[{"iteration":1,"findings":[{"reviewer":"tests","severity":"blocker","scope":"in_scope","file":"a.py","line":10.0,"summary":"reject blank input"}]}]'
+  printf '%s\n' '{"iteration":2,"history":[{"iteration":1,"findings":[{"reviewer":"tests","severity":"blocker","scope":"in_scope","file":"a.py","line":10.0,"summary":"reject blank input"}]}]}' > "$STATE"
   run check_exit '{"blockers":[{"file":"a.py","line":10.0,"summary":"reject blank input"}]}' "$STATE"
   [[ "$status" -eq 0 ]]
   [[ "$(status_of "$output")" == "NO_PROGRESS" ]]

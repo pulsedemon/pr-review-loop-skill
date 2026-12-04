@@ -103,6 +103,8 @@ def _require(obj: dict, key: str, expected_type) -> None:
 def _plain_deferred(f: dict) -> str:
     file_ = f.get("file", "?")
     line = f.get("line", "?")
+    if is_integral_line(line):
+        line = int(line)
     summary = f.get("summary", "")
     return f"`{file_}:{line}`: {summary}"
 

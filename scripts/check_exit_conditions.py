@@ -98,6 +98,8 @@ def _same_set(current: list[dict], previous: list[dict]) -> bool:
 
 
 def _check_no_progress(blockers: list[dict], history: list[dict]) -> str | None:
+    if not blockers:
+        return None
     # Compare against each of the last two entries separately. Pooling them
     # would let a current {A,B} match a union of {B} and {A} and fire on a set
     # that repeats neither iteration. An oscillation (A/B/A) repeats no
@@ -115,10 +117,7 @@ def _check_no_progress(blockers: list[dict], history: list[dict]) -> str | None:
 
 
 def _check_ci_stuck(failed: list[str], history: list[dict]) -> str | None:
-    # Walk back to the most recent entry that recorded failures. Iterations
-    # that skip §4d.1 persist ci_status "skipped" and no ci_failed_checks, so
-    # comparing against history[-1] would intersect with nothing and never
-    # fire. Absent and [] mean the same thing: nothing recorded.
+    # a skipped or unreadable entry cannot replace the last usable failure.
     if not failed:
         return None
     for entry in reversed(history):

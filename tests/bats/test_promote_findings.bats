@@ -232,7 +232,7 @@ promote() {
   local input='{
     "findings": [{
       "reviewer":"readability","severity":"suggestion","scope":"out_of_scope",
-      "file":"a.py","line":7,"summary":"optional readability","detail":"preference"
+      "file":"a.py","line":7.0,"summary":"optional readability","detail":"preference"
     }],
     "suggestion_promotion_threshold":0,"adversary_promotion":false,
     "adversary_solo_promotion":false,"demoted":[]
@@ -419,7 +419,7 @@ PY
   [[ "$output" == *'"suggestions"'* ]]
 }
 
-@test "solo-adversary suggestion with full evidence and no objection promotes" {
+@test "solo-adversary suggestion with integral decimal evidence and no objection promotes" {
   make_tmp_repo
   mkdir -p src
   for i in $(seq 1 50); do echo "// line $i foo"; done > src/a.ts
@@ -428,7 +428,7 @@ PY
       "reviewer":"adversary","severity":"suggestion","scope":"in_scope",
       "file":"src/a.ts","line":42,"summary":"adversary caught X","detail":"d",
       "source_reviewers":["adversary"],
-      "finding_evidence":{"file":"src/a.ts","line":42,"symbol":"foo"}
+      "finding_evidence":{"file":"src/a.ts","line":42.0,"symbol":"foo"}
     }],
     "suggestion_promotion_threshold": 2,
     "adversary_promotion": true,

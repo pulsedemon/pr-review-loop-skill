@@ -129,8 +129,8 @@ Four details in that fallback are load-bearing:
 
 ## CI_STUCK
 
-Walks `history` backwards to the most recent entry that recorded any `ci_failed_checks`, and fires on
-a **non-empty intersection** with this visit's names.
+Walks `history` backwards to the most recent failure with a nonempty list of valid `ci_failed_checks`.
+It fires on a **non-empty intersection** with this visit's names.
 
 - **Not `history[-1]`.** §4d.1 runs only when the panel has nothing left to flag, so iterations in
   between persist `ci_status: "skipped"` and no names. Absent and `[]` mean the same thing.

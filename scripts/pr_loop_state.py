@@ -24,6 +24,7 @@ from jsonschema import exceptions as schema_errors
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
+from select_panel import full_panel_selection
 
 STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
 
@@ -391,18 +392,7 @@ def _validate_ci_failed_checks(entry: dict[str, Any]) -> None:
             raise StateValidationError("every ci_failed_checks entry must be a non-empty string")
 
 
-def full_panel_selection(panel: list) -> dict:
-    return {
-        "mode": "full",
-        "ran": list(panel),
-        "skipped": [],
-        "gate_relevant": [],
-        "gate_fail_open": [],
-        "open_blocker_carryover": [],
-    }
-
-
-def _validate_panel_selection(panel_selection: Any) -> None:
+def validate_panel_selection(panel_selection: Any) -> None:
     if not isinstance(panel_selection, dict):
         raise StateValidationError("panel_selection must be an object")
 
@@ -675,7 +665,7 @@ def append_history_entry(
         raise StateValidationError("findings must be a list")
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
-    _validate_panel_selection(entry["panel_selection"])
+    validate_panel_selection(entry["panel_selection"])
     for field in ("demoted", "addressed", "deferred", "reviewer_errors", "shallow_review"):
         if field in entry:
             _validate_new_history_field(field, entry[field])

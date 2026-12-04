@@ -240,7 +240,7 @@ def test_an_adversary_re_run_that_drops_it_resolves_it():
     f = finding(reviewer="adversary")
     history = [
         entry(1, findings=[f], ran=["tests"], adversary={"verdict": "comment"}),
-        entry(2, findings=[], ran=["tests"], adversary={"verdict": "approve"}),
+        entry(2, findings=[], ran=["tests"], adversary={"verdict": "approve", "findings": []}),
     ]
     assert collect(current(3, ran=[]), history)["suggestions"] == []
 
@@ -378,13 +378,19 @@ def test_an_errored_adversary_did_not_look_again():
     assert summaries(collect(current(3, ran=[]), history)["suggestions"]) == [f["summary"]]
 
 
-def test_a_malformed_provenance_record_settles_nothing_rather_than_the_entry():
-    # The documented divergence from check_exit_conditions.py: skipping one bad
-    # record costs a duplicated bullet, dropping the entry costs every finding
-    # on it.
+def test_a_malformed_promotion_cannot_settle_its_matching_finding():
     f = finding()
     e = entry(1, findings=[f], ran=["tests"])
-    e["addressed"] = [{"promoted_from": "suggestion", "summary": None}]
+    e["addressed"] = [
+        {
+            "file": f["file"],
+            "line": f["line"],
+            "summary": f["summary"],
+            "promoted_from": "suggestion",
+            "promoted_by": "multi-persona",
+            "source_reviewers": [None],
+        }
+    ]
     assert summaries(collect(current(2, ran=[]), [e])["suggestions"]) == [f["summary"]]
 
 
@@ -400,8 +406,10 @@ def test_a_malformed_provenance_list_preserves_the_finding(field):
     [
         ("reviewer_errors", 7),
         ("reviewer_errors", [{}]),
+        ("reviewer_errors", None),
         ("shallow_review", 7),
         ("shallow_review", [None]),
+        ("shallow_review", None),
     ],
 )
 @pytest.mark.parametrize(("current_iteration", "ran"), [(2, ["tests"]), (3, [])])
@@ -412,6 +420,43 @@ def test_unreadable_review_evidence_cannot_withdraw_a_finding(
     history = [entry(1, findings=[f]), entry(2, **{field: evidence})]
     current_result = current(current_iteration, ran=ran)
     assert summaries(collect(current_result, history)["suggestions"]) == [f["summary"]]
+
+
+def test_persisted_receipts_cannot_be_widened_by_the_current_selection():
+    f = finding()
+    history = [entry(1, findings=[f]), entry(2, mode="full", reviewers_completed=["security"])]
+    result = collect(current(2, ran=["tests"], full_sweep=True), history)
+    assert summaries(result["suggestions"]) == [f["summary"]]
+
+
+def test_legacy_full_mode_covers_only_reviewers_named_in_the_selection():
+    f = finding()
+    history = [entry(1, findings=[f]), entry(2, mode="full", ran=["security"])]
+    assert summaries(collect(current(3), history)["suggestions"]) == [f["summary"]]
+
+
+@pytest.mark.parametrize("change", [{"skipped": ["tests"]}, {"gate_relevant": None}])
+def test_a_contradictory_or_incomplete_selection_cannot_withdraw_a_finding(change):
+    f = finding()
+    revised = entry(2)
+    revised["panel_selection"].update(change)
+    assert summaries(collect(current(3), [entry(1, findings=[f]), revised])["suggestions"]) == [
+        f["summary"]
+    ]
+
+
+@pytest.mark.parametrize(
+    "adversary",
+    [{}, {"verdict": "comment", "findings": []}, {"verdict": "comment", "findings": [None]}],
+)
+def test_an_incomplete_adversary_review_cannot_withdraw_a_finding(adversary):
+    f = finding(reviewer="adversary")
+    initial = entry(1, findings=[f])
+    assert summaries(collect(current(2, adversary=adversary), [initial])["suggestions"]) == [
+        f["summary"]
+    ]
+    result = collect(current(3), [initial, entry(2, adversary=adversary)])
+    assert summaries(result["suggestions"]) == [f["summary"]]
 
 
 @pytest.mark.parametrize("owners", [7, ["tests", None]])
@@ -549,6 +594,15 @@ def test_cli_emits_the_open_sets(state_file):
 
 def test_cli_does_not_infer_a_completed_review_from_malformed_panel_names(state_file):
     proc = run_cli(current(2, ran=["tests", None]), state_file)
+    assert proc.returncode == 0, proc.stderr
+    assert summaries(json.loads(proc.stdout)["suggestions"]) == [finding()["summary"]]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("reviewer_errors", [{}]), ("shallow_review", [None])]
+)
+def test_cli_keeps_findings_when_current_review_evidence_is_unreadable(state_file, field, value):
+    proc = run_cli(current(2, ran=["tests"], **{field: value}), state_file)
     assert proc.returncode == 0, proc.stderr
     assert summaries(json.loads(proc.stdout)["suggestions"]) == [finding()["summary"]]
 

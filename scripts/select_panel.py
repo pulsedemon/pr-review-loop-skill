@@ -23,10 +23,19 @@ import json
 import sys
 
 from finding_contract import classification_error, finding_key, is_open_blocker
-from pr_loop_state import full_panel_selection, promotion_sources
-from validate_gate_output import load_gate_validator
 
 REQUIRED = ("panel", "iteration", "delta_gate", "delta_gate_min_candidates")
+
+
+def full_panel_selection(panel: list) -> dict:
+    return {
+        "mode": "full",
+        "ran": list(panel),
+        "skipped": [],
+        "gate_relevant": [],
+        "gate_fail_open": [],
+        "open_blocker_carryover": [],
+    }
 
 
 def _usable_prev_history(prev_history: dict | None) -> bool:
@@ -37,16 +46,13 @@ def _usable_prev_history(prev_history: dict | None) -> bool:
     )
 
 
-def _open_blocker_personas(prev_history: dict, panel: list) -> list:
-    """Personas that owned an open (not deferred) blocker in history[N-1].
+def _open_blocker_personas(prev_history: dict, panel: list) -> list | None:
+    """include owners from the finding and its promotion, or signal unreadable history."""
+    from pr_loop_state import promotion_sources
 
-    Owners are `source_reviewers` plus the singular `reviewer` that
-    templates/state.schema.json requires on a persisted finding. Read both so
-    a blocker never loses an owner: a blocker cannot vanish via skipping.
-    """
     promoted = promotion_sources(prev_history)
     if promoted is None:
-        return list(panel)
+        return None
     panel_set = set(panel)
     out = []
     for finding in prev_history["findings"]:
@@ -66,6 +72,8 @@ def _open_blocker_personas(prev_history: dict, panel: list) -> list:
 def _gate_verdicts(results: object) -> dict[str, bool | None]:
     if not isinstance(results, list) or not results:
         return {}
+    from validate_gate_output import load_gate_validator
+
     try:
         validator = load_gate_validator()
     except ValueError:
@@ -95,6 +103,8 @@ def select(data: dict) -> dict:
         return full_panel_selection(panel)
 
     carryover = _open_blocker_personas(prev_history, panel)
+    if carryover is None:
+        return full_panel_selection(panel)
     carry_set = set(carryover)
     candidates = [p for p in panel if p not in carry_set]
 
