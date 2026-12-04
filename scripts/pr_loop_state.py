@@ -18,7 +18,7 @@ from typing import Any
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 
 from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
-from finding_contract import classification_error, owners
+from finding_contract import classification_error, owners, source_reviewers_error
 from jsonschema import Draft202012Validator
 from jsonschema import exceptions as schema_errors
 from select_panel import full_panel_selection
@@ -28,6 +28,7 @@ _LEGACY_SCHEMA_RESOLVER = "RefResolutionError" in vars(schema_errors)
 if _LEGACY_SCHEMA_RESOLVER:
     from jsonschema import RefResolver
     from jsonschema.exceptions import RefResolutionError as SchemaReferenceError
+    from jsonschema.validators import extend
 else:
     from referencing import Registry
     from referencing.exceptions import Unresolvable as SchemaReferenceError
@@ -160,8 +161,32 @@ if _LEGACY_SCHEMA_RESOLVER:
             # jsonschema applies the target's own ID when it enters the subschema.
             return target.parent_uri, target.value
 
-        def resolve_remote(self, uri):
-            raise SchemaReferenceError(f"resource {uri!r} is outside the installed schema")
+        def resolve_dynamic(self, ref: str) -> _SchemaLocation:
+            schema = self._installed_schema
+            target = schema.reference_target(self.base_uri, ref, "$dynamicRef")
+            _, name = urldefrag(ref)
+            if not isinstance(target.value, dict) or target.value.get("$dynamicAnchor") != name:
+                return target
+            for scope in reversed(self._scopes_stack):
+                scope_uri, _ = urldefrag(scope)
+                anchor = schema.anchors.get((scope_uri, name))
+                if anchor is not None and anchor.value.get("$dynamicAnchor") == name:
+                    target = anchor
+            return target
+
+    def _validate_legacy_dynamic_ref(validator, ref, instance, _schema):
+        # jsonschema 4.17 searches the initial URI in every enclosing resource.
+        resolver = validator.resolver
+        target = resolver.resolve_dynamic(ref)
+        resolver.push_scope(target.parent_uri)
+        try:
+            yield from validator.descend(instance, target.value)
+        finally:
+            resolver.pop_scope()
+
+    _LegacyHistoryValidator = extend(
+        Draft202012Validator, {"$dynamicRef": _validate_legacy_dynamic_ref}
+    )
 
 
 def _schema_locations(schema: Any) -> Iterator[_SchemaLocation]:
@@ -475,7 +500,7 @@ def validate_history_field(field: str, value: Any, label: str, *, item: bool = F
             if location.is_resource:
                 # the field's ID is already the resolver base.
                 field_schema = {key: rule for key, rule in field_schema.items() if key != "$id"}
-            errors = Draft202012Validator(field_schema, resolver=resolver).iter_errors(value)
+            errors = _LegacyHistoryValidator(field_schema, resolver=resolver).iter_errors(value)
         else:
             validator = Draft202012Validator(schema.document, registry=schema.registry)
             errors = validator.descend(
@@ -494,6 +519,25 @@ def validate_history_field(field: str, value: Any, label: str, *, item: bool = F
     if error is not None:
         path = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path)
         raise StateValidationError(f"{label}{path}: {error.message}")
+
+
+def promotion_source_reviewers_error(sources: Any) -> str | None:
+    if error := source_reviewers_error(sources):
+        return error
+    for source in sources:
+        if source != "adversary" and source not in APPROVER_LIST:
+            return f"unknown source reviewer {source!r}"
+    return None
+
+
+def _validate_new_history_field(field: str, records: Any) -> None:
+    validate_history_field(field, records, field)
+    if field not in {"addressed", "deferred"} or not isinstance(records, list):
+        return
+    for index, record in enumerate(records):
+        if isinstance(record, dict) and "source_reviewers" in record:
+            if error := promotion_source_reviewers_error(record["source_reviewers"]):
+                raise StateValidationError(f"{field}[{index}]: {error}")
 
 
 def _validate_non_negative_int(value: Any, label: str) -> None:
@@ -661,7 +705,7 @@ def append_history_entry(
     _validate_panel_selection(entry["panel_selection"])
     for field in ("demoted", "addressed", "deferred"):
         if field in entry:
-            validate_history_field(field, entry[field], field)
+            _validate_new_history_field(field, entry[field])
     if "reviewers_completed" in entry:
         reviewers_completed = entry["reviewers_completed"]
         if (
@@ -1284,9 +1328,7 @@ def _main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "validate-addressed":
-            validate_history_field(
-                "addressed", _load_append_json_arg("-", "addressed"), "addressed"
-            )
+            _validate_new_history_field("addressed", _load_append_json_arg("-", "addressed"))
             return 0
         if args.command == "init-state":
             meta = _load_json_arg(args.meta_json, "meta")

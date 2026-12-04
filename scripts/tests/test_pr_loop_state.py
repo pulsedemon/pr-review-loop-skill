@@ -1538,6 +1538,7 @@ def _provenance_reference(schema, field):
         "encoded_slash",
         "encoded_anchor",
         "empty_query",
+        "regex_overflow",
     ],
 )
 def test_validate_addressed_reports_invalid_provenance(
@@ -1566,6 +1567,9 @@ def test_validate_addressed_reports_invalid_provenance(
         schema["$id"] = "urn:pr-loop:state?"
         expected = "urn:pr-loop:state#/$defs/promotion_provenance"
         _provenance_reference(schema, "addressed")["$ref"] = expected
+    elif fault == "regex_overflow":
+        schema["properties"]["title"]["pattern"] = "a{18446744073709551616}"
+        expected = "invalid state schema"
     else:
         reference = _provenance_reference(schema, "addressed")
         if fault == "encoded_anchor":
@@ -1729,7 +1733,9 @@ def test_schema_rejects_references_outside_its_resources(
 
 
 @pytest.mark.parametrize("field", ["addressed", "deferred"])
-@pytest.mark.parametrize("resource_at", ["field", "history", "pointer", "dynamic"])
+@pytest.mark.parametrize(
+    "resource_at", ["field", "history", "pointer", "dynamic", "dynamic_branch", "dynamic_outer"]
+)
 def test_history_writes_and_reads_in_the_field_resource(
     field, resource_at, isolated_schema_path
 ) -> None:
@@ -1748,18 +1754,37 @@ def test_history_writes_and_reads_in_the_field_resource(
             "$id": "urn:pr-loop:field",
             "$defs": {"target": provenance, "field_detail": {"type": "string"}},
         }
+    elif resource_at == "dynamic_branch":
+        branch = _provenance_reference(schema, field)
+        del branch["$ref"]
+        provenance["$dynamicAnchor"] = "promotion"
+        branch.update(
+            {
+                "$id": "urn:pr-loop:field",
+                "$defs": {"target": provenance},
+                "$dynamicRef": "#promotion",
+            }
+        )
     else:
         resource["$id"] = "urn:pr-loop:field"
         resource["$defs"] = {"promotion_provenance": provenance}
         if resource_at == "history":
             resource["$defs"]["phase_model"] = schema["$defs"]["phase_model"]
-        if resource_at == "dynamic":
+        if resource_at in {"dynamic", "dynamic_outer"}:
             schema["$id"] = "https://schema.example.test/state.json"
-            schema["$defs"]["promotion_provenance"]["$dynamicAnchor"] = "promotion"
             provenance["$dynamicAnchor"] = "promotion"
             branch = _provenance_reference(schema, field)
             del branch["$ref"]
             branch["$dynamicRef"] = "#promotion"
+            if resource_at == "dynamic_outer":
+                schema["$defs"]["fallback"] = {
+                    **schema["$defs"]["promotion_provenance"],
+                    "$id": "urn:pr-loop:fallback",
+                    "$dynamicAnchor": "promotion",
+                }
+                branch["$dynamicRef"] = "urn:pr-loop:fallback#promotion"
+            else:
+                schema["$defs"]["promotion_provenance"]["$dynamicAnchor"] = "promotion"
     isolated_schema_path.write_text(json.dumps(schema))
     state = {"status": "running", "iteration": 0, "history": []}
     root_only = dict(_FAILED_EVIDENCE)
@@ -1783,6 +1808,51 @@ def test_history_writes_and_reads_in_the_field_resource(
     updated["history"][0][field] = [root_only]
     with pytest.raises(StateValidationError, match=re.escape(f"{field}[0]")):
         panel_history(updated)
+
+
+@pytest.mark.parametrize("field", ["addressed", "deferred"])
+@pytest.mark.parametrize("owner", [" ", "retired_persona"])
+def test_new_promotion_records_reject_invalid_owners(
+    field, owner, tmp_path, monkeypatch, capsys
+) -> None:
+    record = {
+        **_FAILED_EVIDENCE,
+        "promotion_reason": "adversary_endorsed",
+        "source_reviewers": ["tests", owner],
+    }
+    state_path = tmp_path / "state.json"
+    original = '{"status":"running","iteration":0,"history":[]}'
+    state_path.write_text(original)
+    entry = make_history_entry(**{field: [record]})
+    args = [
+        "append-history",
+        "--state",
+        str(state_path),
+        "--input-json",
+        json.dumps({"entry": entry}),
+    ]
+    diagnostic = "blank owner" if owner == " " else f"unknown source reviewer {owner!r}"
+    assert _main(args) == 2
+    error = capsys.readouterr().err
+    assert f"{field}[0]" in error
+    assert diagnostic in error
+    assert state_path.read_text() == original
+    if field == "addressed":
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps([record])))
+        assert _main(["validate-addressed"]) == 2
+        assert diagnostic in capsys.readouterr().err
+
+    replayed = panel_history(
+        {
+            "status": "running",
+            "iteration": 1,
+            "history": [{"iteration": 1, **entry}],
+        }
+    )
+    if field == "addressed":
+        assert owner in replayed["fixed"][0]["reviewers"]
+    else:
+        assert replayed["deferred"] == [{"iteration": 1, "entry": record}]
 
 
 @pytest.mark.parametrize("field", ["addressed", "deferred"])

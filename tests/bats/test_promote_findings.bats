@@ -73,7 +73,8 @@ promote() {
   [[ "$output" == *'"suggestions"'* ]]
 }
 
-@test "promotion rejects blank source reviewers before counting agreement" {
+@test "promotion reports invalid finding entries before counting agreement" {
+  bats_require_minimum_version 1.5.0
   local input='{
     "findings": [{
       "reviewer":"tests","severity":"suggestion","scope":"in_scope",
@@ -105,6 +106,20 @@ promote() {
   run promote "$(jq '.findings[0] = null' <<<"$input")"
   [[ "$status" -eq 2 ]]
   [[ "$output" == *"findings[0]: expected an object"* ]]
+
+  run --separate-stderr promote "$(jq '.findings[0].source_reviewers = {"tests":1,"security":1}' <<<"$input")"
+  [[ "$status" -eq 2 ]]
+  [[ -z "$output" ]]
+  [[ "$stderr" == *"findings[0]: source_reviewers must be a list of strings"* ]]
+
+  split=$(jq '
+    .panel_findings = [.findings[0] | .reviewer = " " | .severity = "nit" | .source_reviewers = ["tests"]]
+    | .adversary_findings = [.findings[0] | .reviewer = "adversary" | .severity = "blocker" | .source_reviewers = ["adversary"]]
+    | del(.findings)
+  ' <<<"$input")
+  run promote "$split"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"panel_findings[0]: invalid reviewer ' '"* ]]
 }
 
 @test "threshold=1 with one source still promotes (verifies >= not >)" {
