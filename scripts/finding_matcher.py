@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Shared finding matcher used by match_findings.py and promote_findings.py."""
 
 import re

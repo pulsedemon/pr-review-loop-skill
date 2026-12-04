@@ -1,5 +1,9 @@
-#!/usr/bin/env python3
-"""Shared checks for readers of persisted findings and promotion records."""
+"""Shared checks for persisted findings and promotion records.
+
+The exit checker discards an entry with an invalid finding. The summary collector
+skips that finding. Panel selection runs the full panel when it cannot classify
+the previous findings or read their promotion records.
+"""
 
 import re
 
