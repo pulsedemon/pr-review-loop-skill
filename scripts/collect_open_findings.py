@@ -142,19 +142,14 @@ def _settled(entry: dict) -> set[tuple]:
     return keys
 
 
-def _candidates(entry: dict, settled: set[tuple]) -> list[dict]:
+def _candidates(findings: list[dict], settled: set[tuple]) -> list[dict]:
     """In-scope suggestions and nits this entry left open.
 
     out_of_scope findings are dropped: partition() routes them to deferred[],
     which the summary renders in its own section.
     """
-    findings = entry.get("findings")
-    if not isinstance(findings, list):
-        return []
     out = []
     for f in findings:
-        if not isinstance(f, dict) or not well_formed(f, owner_required=False):
-            continue
         if f.get("severity") not in OPEN_SEVERITIES or f.get("scope") != "in_scope":
             continue
         if finding_key(f) in settled:
@@ -163,14 +158,19 @@ def _candidates(entry: dict, settled: set[tuple]) -> list[dict]:
     return out
 
 
-def _all_findings(entry: dict) -> list[dict]:
+def _all_findings(entry: dict, *, nullable_location: bool = False) -> list[dict]:
     findings = entry.get("findings")
     if not isinstance(findings, list):
         return []
     # owner_required=False: a finding is dropped here only for a shape the
     # matcher cannot read. `reviewer` is required of persisted findings but not
     # of synthesized ones, and rejecting one for its absence would lose it.
-    return [f for f in findings if isinstance(f, dict) and well_formed(f, owner_required=False)]
+    return [
+        f
+        for f in findings
+        if isinstance(f, dict)
+        and well_formed(f, owner_required=False, nullable_location=nullable_location)
+    ]
 
 
 def _adversary_reviewed(entry: dict) -> bool:
@@ -300,15 +300,19 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
             # entry without one was not written by this loop.
             continue
         settled = _settled(entry)
+        findings = _all_findings(entry)
+        raw_findings = entry.get("findings")
+        # an unreadable finding may be the one an owner re-raised.
+        readable = isinstance(raw_findings, list) and len(raw_findings) == len(findings)
         rounds.append(
             {
                 "iteration": iteration,
-                "findings": _all_findings(entry),
-                "candidates": _candidates(entry, settled),
+                "findings": findings,
+                "candidates": _candidates(findings, settled),
                 "settled": settled,
                 "ran": _ran(entry, panel),
                 "has_receipts": "reviewers_completed" in entry,
-                "no_verdict": _no_verdict(entry),
+                "no_verdict": _no_verdict(entry) if readable else None,
             }
         )
     existing = next((r for r in rounds if r["iteration"] == current["iteration"]), None)
@@ -344,8 +348,9 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
     kept_ids = {id(f) for f in [*kept, *settlers]}
     existing["findings"] += [f for f in current["findings"] if id(f) in kept_ids]
     existing["candidates"] += kept
-    if not existing["has_receipts"]:
-        existing["ran"] |= current["ran"]
+    # use the saved selection for review evidence when folding in current partitions.
+    if current["full_sweep"] and not existing["has_receipts"]:
+        existing["ran"] |= panel
     if existing["no_verdict"] is None or current["no_verdict"] is None:
         existing["no_verdict"] = None
     else:
@@ -537,7 +542,9 @@ def _current_round(data: dict) -> dict:
     suggestions = _partition(data.get("suggestions") or [], "suggestion")
     nits = _partition(data.get("nits") or [], "nit")
     blockers = data.get("blockers") or []
-    deferred = [f for f in _all_findings(data) if f.get("scope") == "out_of_scope"]
+    deferred = [
+        f for f in _all_findings(data, nullable_location=True) if f.get("scope") == "out_of_scope"
+    ]
     deferred.extend(
         {**record, "summary": base_summary(record["summary"])}
         for record in data.get("deferred") or []

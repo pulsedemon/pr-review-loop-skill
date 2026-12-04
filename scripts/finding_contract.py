@@ -66,7 +66,7 @@ def owners(f: dict) -> set[str]:
     return {reviewer} if isinstance(reviewer, str) and reviewer.strip() else set()
 
 
-def well_formed(f: dict, *, owner_required: bool = True) -> bool:
+def well_formed(f: dict, *, owner_required: bool = True, nullable_location: bool = False) -> bool:
     """Whether a persisted finding satisfies the schema's finding contract.
 
     `owner_required=False` admits a finding whose owner cannot be determined.
@@ -81,6 +81,8 @@ def well_formed(f: dict, *, owner_required: bool = True) -> bool:
     if owner_required and not isinstance(f.get("reviewer"), str):
         return False
     if f.get("severity") not in SEVERITIES or f.get("scope") not in SCOPES:
+        return False
+    if not nullable_location and any(key in f and f[key] is None for key in ("file", "line")):
         return False
     return located_fields_ok(f)
 

@@ -43,7 +43,7 @@ import sys
 from pathlib import Path
 
 from finding_contract import annotate_evidence_failure, is_integral_line
-from finding_matcher import LINE_WINDOW
+from finding_matcher import LINE_WINDOW, has_location
 from finding_matcher import is_match as _is_match
 from pr_loop_state import (
     StateValidationError,
@@ -62,8 +62,14 @@ def _merge_adversary(panel: list, adversary: list) -> list:
     merged = [dict(p, source_reviewers=list(p.get("source_reviewers", []))) for p in panel]
     for adv in adversary:
         matched = False
+        located = has_location(adv)
         for index, p in enumerate(merged):
-            if p.get("scope") != adv.get("scope") or not _is_match(p, adv):
+            if (
+                not located
+                or not has_location(p)
+                or p.get("scope") != adv.get("scope")
+                or not _is_match(p, adv)
+            ):
                 continue
             if (
                 p.get("severity") in ("suggestion", "nit")
@@ -266,7 +272,7 @@ def partition(findings, threshold, endorsement_promotion, solo_promotion, demote
             out["nits"].append(f)
             continue
 
-        if f.get("file") is None or f.get("line") is None:
+        if not has_location(f):
             out["suggestions"].append(f)
             continue
 

@@ -147,9 +147,14 @@ promote() {
 }
 
 @test "a suggestion without a location stays open above the promotion threshold" {
-  run promote '{"findings":[{"severity":"suggestion","scope":"in_scope","summary":"cover the empty input case","source_reviewers":["tests"]}],"suggestion_promotion_threshold":1,"adversary_promotion":false,"adversary_solo_promotion":false,"demoted":[]}'
+  run promote '{"findings":[
+    {"severity":"suggestion","scope":"in_scope","summary":"cover the empty input case","source_reviewers":["tests"]},
+    {"severity":"suggestion","scope":"in_scope","summary":"cover the blank input case","file":"a.py","source_reviewers":["tests"]},
+    {"severity":"suggestion","scope":"in_scope","summary":"cover the absent input case","line":7,"source_reviewers":["tests"]}
+  ],"suggestion_promotion_threshold":1,"adversary_promotion":false,"adversary_solo_promotion":false,"demoted":[]}'
   [[ "$status" -eq 0 ]]
-  jq -e '.blockers == [] and .addressed == [] and [.suggestions[].summary] == ["cover the empty input case"]' <<<"$output"
+  jq -e '.blockers == [] and .addressed == [] and
+    [.suggestions[].summary] == ["cover the empty input case","cover the blank input case","cover the absent input case"]' <<<"$output"
 }
 
 @test "threshold=1 with solo-adversary source routes through solo-adversary gate (not multi_source)" {

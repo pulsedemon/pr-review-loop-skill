@@ -1171,6 +1171,13 @@ def test_append_history_entry_rejects_unattributed_review_evidence(field, value,
     assert state == {"iteration": 0, "history": []}
 
 
+def test_append_history_entry_rejects_an_unreadable_finding():
+    state = {"iteration": 0, "history": []}
+    with pytest.raises(StateValidationError, match=r"findings\[0\]"):
+        append_history_entry(state=state, entry=make_history_entry(findings=[None]))
+    assert state == {"iteration": 0, "history": []}
+
+
 def test_append_history_entry_rejects_non_string_status() -> None:
     with pytest.raises(ValueError, match="status must be a string"):
         append_history_entry(

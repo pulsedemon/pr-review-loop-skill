@@ -678,7 +678,14 @@ def append_history_entry(
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
     validate_panel_selection(entry["panel_selection"])
-    for field in ("demoted", "addressed", "deferred", "reviewer_errors", "shallow_review"):
+    for field in (
+        "findings",
+        "demoted",
+        "addressed",
+        "deferred",
+        "reviewer_errors",
+        "shallow_review",
+    ):
         if field in entry:
             _validate_new_history_field(field, entry[field])
     if "reviewers_completed" in entry and not valid_panel_reviewers(entry["reviewers_completed"]):

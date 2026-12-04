@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from select_panel import select
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 FINDING = {
@@ -64,6 +65,42 @@ def test_promoted_suggestion_owners_cannot_be_skipped_by_delta_gates():
     assert output["ran"] == ["tests", "security"]
     assert output["open_blocker_carryover"] == ["tests", "security"]
     assert output["skipped"] == ["correctness"]
+
+
+def test_gate_result_cannot_skip_a_persona_when_its_schema_is_missing(monkeypatch, tmp_path):
+    payload = {
+        "panel": ["tests"],
+        "iteration": 2,
+        "delta_gate": True,
+        "delta_gate_min_candidates": 1,
+        "prev_history": {"findings": []},
+        "gate_results": [{"reviewer": "tests", "relevant": False, "reason": "docs only"}],
+    }
+    assert select(payload)["skipped"] == ["tests"]
+    monkeypatch.setattr("validate_gate_output.SCHEMA_PATH", tmp_path / "missing.json")
+    selected = select(payload)
+    assert selected["ran"] == selected["gate_fail_open"] == ["tests"]
+    assert selected["skipped"] == []
+
+
+def test_adversary_merge_preserves_distinct_findings_without_files():
+    panel = {**FINDING, "scope": "out_of_scope", "summary": "cover empty input in parser"}
+    del panel["file"]
+    adversary = {
+        **panel,
+        "reviewer": "adversary",
+        "source_reviewers": ["adversary"],
+        "summary": "cover empty input in validator",
+    }
+    proc = run_script(
+        "promote_findings.py",
+        {**PROMOTION_KNOBS, "panel_findings": [panel], "adversary_findings": [adversary]},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["deferred"] == [
+        "`?:10`: cover empty input in parser",
+        "`?:10`: cover empty input in validator",
+    ]
 
 
 @pytest.mark.parametrize("panel_scope", ["in_scope", "out_of_scope"])

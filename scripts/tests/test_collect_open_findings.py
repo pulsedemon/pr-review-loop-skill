@@ -434,6 +434,13 @@ def test_persisted_receipts_cannot_be_widened_by_the_current_selection():
     assert summaries(result["suggestions"]) == [f["summary"]]
 
 
+def test_a_valid_receipt_can_withdraw_a_finding_after_a_different_initial_selection():
+    f = finding()
+    later = entry(2, ran=["security"], reviewers_completed=["tests"])
+    later["panel_selection"]["skipped"] = ["tests"]
+    assert collect(current(3), [entry(1, findings=[f]), later])["suggestions"] == []
+
+
 @pytest.mark.parametrize("receipts", [["tests", "tests"], ["tests", "unknown"]])
 def test_malformed_receipts_cannot_withdraw_an_open_finding(receipts):
     f = finding()
@@ -452,9 +459,30 @@ def test_a_contradictory_or_incomplete_selection_cannot_withdraw_a_finding(chang
     f = finding()
     revised = entry(2)
     revised["panel_selection"].update(change)
-    assert summaries(collect(current(3), [entry(1, findings=[f]), revised])["suggestions"]) == [
-        f["summary"]
+    history = [entry(1, findings=[f]), revised]
+    assert summaries(collect(current(3), history)["suggestions"]) == [f["summary"]]
+    assert summaries(collect(current(2, ran=["tests"]), history)["suggestions"]) == [f["summary"]]
+
+
+@pytest.mark.parametrize("findings", [None, [None], [dict(finding(), line="10")]])
+def test_unreadable_saved_findings_do_not_withdraw_suggestions(findings):
+    f = finding()
+    history = [entry(1, findings=[f]), entry(2, reviewers_completed=["tests"])]
+    assert collect(current(3), history)["suggestions"] == []
+    history[1]["findings"] = findings
+    assert summaries(collect(current(3), history)["suggestions"]) == [f["summary"]]
+
+
+def test_readable_findings_survive_alongside_an_unreadable_row():
+    f = finding()
+    nit = finding("security", "nit", summary="check the alternate parser", line=20)
+    history = [
+        entry(1, findings=[f]),
+        entry(2, findings=[None, nit], reviewers_completed=["tests"]),
     ]
+    result = collect(current(3), history)
+    assert summaries(result["suggestions"]) == [f["summary"]]
+    assert summaries(result["nits"]) == [nit["summary"]]
 
 
 @pytest.mark.parametrize(
@@ -1097,3 +1125,15 @@ def test_forced_sweep_cannot_take_the_adversarys_place(tmp_path):
     proc = run_cli(current(2, full_sweep=True), state_file)
     assert proc.returncode == 0, proc.stderr
     assert summaries(json.loads(proc.stdout)["suggestions"]) == [f["summary"]]
+
+
+def test_missing_adversary_schema_preserves_the_open_finding(monkeypatch):
+    def unavailable_schema():
+        raise FileNotFoundError("reviewer schema unavailable")
+
+    f = finding(reviewer="adversary")
+    history = [entry(1, findings=[f])]
+    payload = current(2, adversary=_ADVERSARY_APPROVAL)
+    assert collect(payload, history)["suggestions"] == []
+    monkeypatch.setattr(cof, "_adversary_validator", unavailable_schema)
+    assert summaries(collect(payload, history)["suggestions"]) == [f["summary"]]

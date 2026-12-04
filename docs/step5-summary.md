@@ -98,7 +98,7 @@ An item's owning personas are its `source_reviewers`, every one of them. Persist
 
 Owners **accumulate across sightings**, including those from earlier partial panels. If any sighting has unknown ownership, a later partial re-raise cannot establish all its owners. A legacy finding with only the singular `reviewer` is treated as that persona's alone. The adversary is not a panel persona. An adversary-owned finding requires a usable adversary review before its absence can withdraw it.
 
-State written before the §4d.1 approval entry recorded its findings carries `findings: []` there, which read literally is "the full panel re-raised nothing" and would erase every carried item. Passing that iteration's own number on stdin folds its partitions onto the entry either way.
+State written before the §4d.1 approval entry recorded its findings carries `findings: []`. Passing that iteration's number on stdin folds its partitions into the saved round. Use the saved review evidence for withdrawal decisions and the separate forced-sweep flag for a legacy round without receipts.
 
 ### What this does not accumulate
 
