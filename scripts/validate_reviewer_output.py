@@ -28,7 +28,10 @@ EXPECTED_SCHEMA_ID = f"{EXPECTED_SCHEMA_ID_PREFIX}{EXPECTED_SCHEMA_VERSION}.json
 
 def load_validator() -> Draft202012Validator:
     schema = json.loads(SCHEMA_PATH.read_text())
-    Draft202012Validator.check_schema(schema)
+    try:
+        Draft202012Validator.check_schema(schema)
+    except OverflowError as exc:
+        raise ValueError(f"{SCHEMA_PATH}: {exc}") from exc
     schema_id = schema.get("$id")
     if schema_id != EXPECTED_SCHEMA_ID:
         raise ValueError(

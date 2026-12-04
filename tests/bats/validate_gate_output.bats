@@ -45,6 +45,14 @@ PY
   [[ "$output" == *"schema is malformed"* ]]
 }
 
+@test "gate schema regex overflow exits 2 with schema-malformed error" {
+  copy_skill_tree
+  jq '.pattern = "a{18446744073709551616}"' "${REPO_ROOT}/reviewers/gate.schema.json" > "${BATS_TEST_TMPDIR}/skill/reviewers/gate.schema.json"
+  run python3 "${BATS_TEST_TMPDIR}/skill/scripts/validate_gate_output.py" <<< '{"reviewer":"security","relevant":true,"reason":"x"}'
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"schema is malformed"*"repetition number is too large"* ]]
+}
+
 @test "unknown reviewer name fails" {
   run validate '{"reviewer":"adversary","relevant":true,"reason":"x"}'
   [ "$status" -eq 2 ]

@@ -42,6 +42,14 @@ load test_helper
   [[ "$output" == *"\$id"* ]]
 }
 
+@test "reviewer schema regex overflow exits 1 with a schema diagnostic" {
+  copy_skill_tree
+  jq '.pattern = "a{18446744073709551616}"' "${REPO_ROOT}/reviewers/output.schema.json" > "${BATS_TEST_TMPDIR}/skill/reviewers/output.schema.json"
+  run python3 "${BATS_TEST_TMPDIR}/skill/scripts/validate_reviewer_output.py" <<< '{"reviewer":"tests","verdict":"approve","findings":[]}'
+  [[ "$status" -eq 1 ]]
+  [[ "$output" == *"invalid or unreadable reviewer schema"*"repetition number is too large"* ]]
+}
+
 @test "missing reviewer field fails" {
   run bash -c "echo '{\"verdict\":\"approve\",\"findings\":[]}' | python3 ${SCRIPTS}/validate_reviewer_output.py"
   [[ "$status" -eq 1 ]]

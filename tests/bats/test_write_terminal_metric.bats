@@ -78,20 +78,25 @@ EOF
   done
 }
 
-@test "write_terminal_metric records setup failure when the schema has an invalid resource ID" {
+@test "write_terminal_metric records setup failures for malformed schemas" {
   copy_skill_tree
   local schema="${BATS_TEST_TMPDIR}/skill/templates/state.schema.json"
-  jq '.["$id"] = "https://[#"' "$schema" > "${BATS_TEST_TMPDIR}/invalid-schema.json"
-  mv "${BATS_TEST_TMPDIR}/invalid-schema.json" "$schema"
-  cat > .git/pr-loop/state.json <<'EOF'
+  cat > "${BATS_TEST_TMPDIR}/initial-state.json" <<'EOF'
 {"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"status":"running","history":[]}
 EOF
 
-  TERMINAL_STATUS=SETUP_ERROR run bash "${BATS_TEST_TMPDIR}/skill/scripts/write_terminal_metric.sh"
-  [[ "$status" -eq 0 ]]
-  jq -es 'length == 1 and .[0].terminal_status == "SETUP_ERROR"' .git/pr-loop/metrics.jsonl
-  run python3 "${BATS_TEST_TMPDIR}/skill/scripts/pr_loop_state.py" completion-marker --state .git/pr-loop/state.json
-  [[ "$status" -eq 0 && "$output" == true ]]
+  local count=0
+  for filter in '.["$id"] = "https://[#"' '.properties.title.pattern = "a{18446744073709551616}"'; do
+    jq "$filter" "${REPO_ROOT}/templates/state.schema.json" > "$schema"
+    cp "${BATS_TEST_TMPDIR}/initial-state.json" .git/pr-loop/state.json
+    TERMINAL_STATUS=SETUP_ERROR run bash "${BATS_TEST_TMPDIR}/skill/scripts/write_terminal_metric.sh"
+    [[ "$status" -eq 0 ]]
+    jq -es 'length == 1 and .[0].status == "setup_error"' .git/pr-loop/state.json
+    count=$((count + 1))
+    jq -es --argjson count "$count" 'length == $count and .[-1].terminal_status == "SETUP_ERROR"' .git/pr-loop/metrics.jsonl
+    run python3 "${BATS_TEST_TMPDIR}/skill/scripts/pr_loop_state.py" completion-marker --state .git/pr-loop/state.json
+    [[ "$status" -eq 0 && "$output" == true ]]
+  done
 }
 
 @test "write_terminal_metric rejects a misspelled status before marking state" {

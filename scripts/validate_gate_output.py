@@ -36,7 +36,7 @@ def main() -> int:
         return 2
     try:
         Draft202012Validator.check_schema(schema)
-    except jsonschema.SchemaError as exc:
+    except (jsonschema.SchemaError, OverflowError) as exc:
         print(f"validate_gate_output: schema is malformed ({exc})", file=sys.stderr)
         return 2
 

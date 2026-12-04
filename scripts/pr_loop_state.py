@@ -11,10 +11,11 @@ import re
 import sys
 import tempfile
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 
 from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
 from finding_contract import classification_error, owners
@@ -34,6 +35,7 @@ if _LEGACY_SCHEMA_RESOLVER:
 else:
     from referencing import Registry
     from referencing.exceptions import Unresolvable as SchemaReferenceError
+    from referencing.jsonschema import DRAFT202012
 
 STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
 
@@ -105,55 +107,80 @@ def _schema_uri(base_uri: str, value: str, pointer: str) -> tuple[str, str]:
     if value.startswith("#"):
         return base_uri, value[1:]
     try:
-        parsed = urlsplit(urljoin(base_uri, value))
+        joined = urljoin(base_uri, value)
+        urlsplit(joined)
     except ValueError as exc:
         raise StateValidationError(
             f"{STATE_SCHEMA_PATH}: invalid URI {value!r} at {pointer}: {exc}"
         ) from exc
-    return parsed._replace(fragment="").geturl(), parsed.fragment
+    return urldefrag(joined)
 
 
-def _schema_locations(schema: Any) -> Iterator[tuple[str, str, Any, bool]]:
+@dataclass(frozen=True)
+class _SchemaLocation:
+    pointer: str
+    value: Any
+    parent_uri: str
+    resource_uri: str
+    is_resource: bool
+
+
+@dataclass(frozen=True)
+class _LoadedStateSchema:
+    document: Any
+    locations: dict[str, _SchemaLocation]
+    resources: dict[str, Any]
+    registry: Registry | None
+
+
+def _schema_locations(schema: Any) -> Iterator[_SchemaLocation]:
     """walk schema-bearing keywords, leaving annotation data untouched."""
     pending = [("", "", schema)]
     while pending:
-        pointer, base_uri, node = pending.pop()
+        pointer, parent_uri, node = pending.pop()
         identifier = node.get("$id") if isinstance(node, dict) else None
+        resource_uri = parent_uri
         if identifier is not None:
-            base_uri, _ = _schema_uri(base_uri, identifier, f"{pointer}/$id")
-        yield pointer, base_uri, node, not pointer or identifier is not None
+            resource_uri, _ = _schema_uri(parent_uri, identifier, f"{pointer}/$id")
+        yield _SchemaLocation(
+            pointer, node, parent_uri, resource_uri, not pointer or identifier is not None
+        )
         if not isinstance(node, dict):
             continue
         for keyword in _SCHEMA_VALUES:
             if keyword in node:
-                pending.append((f"{pointer}/{keyword}", base_uri, node[keyword]))
+                pending.append((f"{pointer}/{keyword}", resource_uri, node[keyword]))
         for keyword in _SCHEMA_ARRAYS:
             for index, child in enumerate(node.get(keyword, [])):
-                pending.append((f"{pointer}/{keyword}/{index}", base_uri, child))
+                pending.append((f"{pointer}/{keyword}/{index}", resource_uri, child))
         for keyword in _SCHEMA_MAPS:
             for name, child in node.get(keyword, {}).items():
                 escaped = name.replace("~", "~0").replace("/", "~1")
-                pending.append((f"{pointer}/{keyword}/{escaped}", base_uri, child))
+                pending.append((f"{pointer}/{keyword}/{escaped}", resource_uri, child))
 
 
-def _check_local_schema_references(schema: Any) -> None:
-    """check references between resources in the installed state schema."""
-    locations = set()
-    resources = {}
+def _index_state_schema(schema: Any) -> _LoadedStateSchema:
+    locations = {location.pointer: location for location in _schema_locations(schema)}
+    resources = {
+        location.resource_uri: location for location in locations.values() if location.is_resource
+    }
     anchors = set()
     references = []
-    for pointer, base_uri, node, is_resource in _schema_locations(schema):
-        locations.add(pointer)
-        if is_resource:
-            resources[base_uri] = pointer
-        if not isinstance(node, dict):
+    for location in locations.values():
+        if not isinstance(location.value, dict):
             continue
         for keyword in ("$anchor", "$dynamicAnchor"):
-            if keyword in node:
-                anchors.add((base_uri, node[keyword]))
+            if keyword in location.value:
+                anchors.add((location.resource_uri, location.value[keyword]))
         for keyword in ("$ref", "$dynamicRef"):
-            if keyword in node:
-                references.append((base_uri, node[keyword], f"{pointer}/{keyword}"))
+            if keyword in location.value:
+                references.append(
+                    (
+                        location.resource_uri,
+                        location.value[keyword],
+                        f"{location.pointer}/{keyword}",
+                    )
+                )
 
     for base_uri, reference, pointer in references:
         uri, fragment = _schema_uri(base_uri, reference, pointer)
@@ -165,35 +192,48 @@ def _check_local_schema_references(schema: Any) -> None:
         if fragment and not fragment.startswith("/"):
             declared = (uri, fragment) in anchors
         else:
-            declared = resources[uri] + unquote(fragment) in locations
+            declared = resources[uri].pointer + unquote(fragment) in locations
         if not declared:
             raise StateValidationError(
                 f"{STATE_SCHEMA_PATH}: unresolved schema reference {reference!r}"
             )
 
+    documents = {uri: location.value for uri, location in resources.items()}
+    registry = None
+    if not _LEGACY_SCHEMA_RESOLVER:
+        registry = (
+            Registry()
+            .with_resources(
+                (uri, DRAFT202012.create_resource(document)) for uri, document in documents.items()
+            )
+            .crawl()
+        )
+    return _LoadedStateSchema(schema, locations, documents, registry)
+
 
 @functools.cache
-def _schema_at(pointer: str) -> Any:
+def _load_state_schema() -> _LoadedStateSchema:
     """defer the schema read so _main can report failures as exit 2."""
-    if not pointer:
-        try:
-            schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
-        except (OSError, RecursionError, ValueError) as exc:
-            raise StateValidationError(
-                f"failed to read state schema {STATE_SCHEMA_PATH}: {exc}"
-            ) from exc
-        try:
-            Draft202012Validator.check_schema(schema)
-        except schema_errors.SchemaError as exc:
-            pointer = "/" + "/".join(map(str, exc.absolute_path))
-            raise StateValidationError(f"{STATE_SCHEMA_PATH}: {pointer}: {exc.message}") from exc
-        except RecursionError as exc:
-            raise StateValidationError(
-                f"{STATE_SCHEMA_PATH}: exceeds schema recursion limit"
-            ) from exc
-        _check_local_schema_references(schema)
-        return schema
-    node = _schema_at("")
+    try:
+        schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
+    except (OSError, RecursionError, ValueError) as exc:
+        raise StateValidationError(
+            f"failed to read state schema {STATE_SCHEMA_PATH}: {exc}"
+        ) from exc
+    try:
+        Draft202012Validator.check_schema(schema)
+    except schema_errors.SchemaError as exc:
+        pointer = "/" + "/".join(map(str, exc.absolute_path))
+        raise StateValidationError(f"{STATE_SCHEMA_PATH}: {pointer}: {exc.message}") from exc
+    except RecursionError as exc:
+        raise StateValidationError(f"{STATE_SCHEMA_PATH}: exceeds schema recursion limit") from exc
+    except OverflowError as exc:
+        raise StateValidationError(f"{STATE_SCHEMA_PATH}: invalid state schema: {exc}") from exc
+    return _index_state_schema(schema)
+
+
+def _schema_at(pointer: str) -> Any:
+    node = _load_state_schema().document
     try:
         for key in pointer.split("/")[1:]:
             node = node[key]
@@ -395,21 +435,24 @@ def _validate_panel_selection(panel_selection: Any) -> None:
 
 
 def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
-    schema = _schema_at("")
+    schema = _load_state_schema()
     pointer = f"{_HISTORY_PROPERTIES}/{field}"
     if item:
         pointer += "/items"
+    location = schema.locations.get(pointer)
+    if location is None:
+        raise StateValidationError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}")
     if _LEGACY_SCHEMA_RESOLVER:
-        resources = {
-            uri: node for _, uri, node, is_resource in _schema_locations(schema) if is_resource
-        }
-        validator = Draft202012Validator(
-            schema, resolver=_InstalledSchemaResolver.from_schema(schema, store=resources)
+        # the legacy pointer resolver skips resource IDs on ancestors of the field.
+        resolver = _InstalledSchemaResolver(
+            base_uri=location.parent_uri,
+            referrer=schema.resources[location.parent_uri],
+            store=schema.resources,
         )
+        field_validator = Draft202012Validator(location.value, resolver=resolver)
     else:
-        validator = Draft202012Validator(schema, registry=Registry())
-    # resolving through the document retains the field's resource base URI.
-    field_validator = validator.evolve(schema={"$ref": f"#{pointer}"})
+        validator = Draft202012Validator(schema.document, registry=schema.registry)
+        field_validator = validator.evolve(schema={"$ref": f"#{pointer}"})
     try:
         error = schema_errors.best_match(field_validator.iter_errors(value))
     except SchemaReferenceError as exc:

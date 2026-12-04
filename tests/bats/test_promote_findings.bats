@@ -73,6 +73,28 @@ promote() {
   [[ "$output" == *'"suggestions"'* ]]
 }
 
+@test "promotion rejects blank source reviewers before counting agreement" {
+  local input='{
+    "findings": [{
+      "reviewer":"tests","severity":"suggestion","scope":"in_scope",
+      "file":"src/a.ts","line":10,"summary":"missing null check","detail":"d",
+      "source_reviewers":["tests", " "]
+    }],
+    "suggestion_promotion_threshold": 2,
+    "adversary_promotion": false,
+    "adversary_solo_promotion": false,
+    "demoted": []
+  }'
+  run promote "$input"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"findings[0]: source_reviewers contains a blank owner"* ]]
+  local split
+  split=$(jq '.panel_findings = .findings | del(.findings) | .adversary_findings = []' <<<"$input")
+  run promote "$split"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"panel_findings[0]: source_reviewers contains a blank owner"* ]]
+}
+
 @test "threshold=1 with one source still promotes (verifies >= not >)" {
   local input='{
     "findings": [{

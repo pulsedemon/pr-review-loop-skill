@@ -46,7 +46,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from finding_contract import annotate_evidence_failure  # noqa: E402
+from finding_contract import annotate_evidence_failure, source_reviewers_error  # noqa: E402
 from finding_matcher import LINE_WINDOW  # noqa: E402
 from finding_matcher import is_match as _is_match  # noqa: E402
 from pr_loop_state import StateValidationError, validate_history_field  # noqa: E402
@@ -105,6 +105,17 @@ def _plain_deferred(f: dict) -> str:
     line = f.get("line", "?")
     summary = f.get("summary", "")
     return f"`{file_}:{line}`: {summary}"
+
+
+def _checked_findings(data: dict, key: str) -> list:
+    _require(data, key, list)
+    findings = data[key]
+    for index, finding in enumerate(findings):
+        if isinstance(finding, dict) and (
+            error := source_reviewers_error(finding.get("source_reviewers", []))
+        ):
+            _die(f"{key}[{index}]: {error}")
+    return findings
 
 
 def _provenance(f: dict, promoted_by: str, reason: str) -> dict:
@@ -327,12 +338,11 @@ def main() -> int:
     objections = [d for demoted in earlier for d in demoted] + data["demoted"]
 
     if has_split:
-        _require(data, "panel_findings", list)
-        _require(data, "adversary_findings", list)
-        findings = _merge_adversary(data["panel_findings"], data["adversary_findings"])
+        findings = _merge_adversary(
+            _checked_findings(data, "panel_findings"), _checked_findings(data, "adversary_findings")
+        )
     else:
-        _require(data, "findings", list)
-        findings = data["findings"]
+        findings = _checked_findings(data, "findings")
 
     plan = partition(
         findings,
