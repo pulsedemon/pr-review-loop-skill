@@ -7,7 +7,7 @@ requires-python = ">=3.14"
 [dependency-groups]
 dev = [
     "pyyaml",
-    "jsonschema",
+    "jsonschema>=4.26.0",
     "cogapp",
     "ruff",
     "yamllint",

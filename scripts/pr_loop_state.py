@@ -21,18 +21,10 @@ from comment_context import _comment_projection, _disposition_roots, _reviewed_c
 from finding_contract import classification_error, owners, source_reviewers_error
 from jsonschema import Draft202012Validator
 from jsonschema import exceptions as schema_errors
+from referencing import Registry
+from referencing.exceptions import Unresolvable
+from referencing.jsonschema import DRAFT202012
 from select_panel import full_panel_selection
-
-# jsonschema before 4.18 exposes its own resolver without referencing.
-_LEGACY_SCHEMA_RESOLVER = "RefResolutionError" in vars(schema_errors)
-if _LEGACY_SCHEMA_RESOLVER:
-    from jsonschema import RefResolver
-    from jsonschema.exceptions import RefResolutionError as SchemaReferenceError
-    from jsonschema.validators import extend
-else:
-    from referencing import Registry
-    from referencing.exceptions import Unresolvable as SchemaReferenceError
-    from referencing.jsonschema import DRAFT202012
 
 STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
 
@@ -117,7 +109,6 @@ def _schema_uri(base_uri: str, value: str, pointer: str) -> tuple[str, str]:
 class _SchemaLocation:
     pointer: str
     value: Any
-    parent_uri: str
     resource_uri: str
     is_resource: bool
 
@@ -126,81 +117,19 @@ class _SchemaLocation:
 class _LoadedStateSchema:
     document: Any
     locations: dict[str, _SchemaLocation]
-    resources: dict[str, _SchemaLocation]
-    anchors: dict[tuple[str, str], _SchemaLocation]
-    registry: Registry | None
-
-    def reference_target(self, base_uri: str, reference: str, pointer: str) -> _SchemaLocation:
-        uri, fragment = _schema_uri(base_uri, reference, pointer)
-        resource = self.resources.get(uri)
-        if resource is None:
-            raise StateValidationError(
-                f"{STATE_SCHEMA_PATH}: schema reference {reference!r} "
-                "points outside the installed schema"
-            )
-        if fragment and not fragment.startswith("/"):
-            target = self.anchors.get((uri, fragment))
-        else:
-            target = self.locations.get(resource.pointer + unquote(fragment))
-        if target is None:
-            raise StateValidationError(
-                f"{STATE_SCHEMA_PATH}: unresolved schema reference {reference!r}"
-            )
-        return target
+    registry: Registry
 
 
-if _LEGACY_SCHEMA_RESOLVER:
-
-    class _InstalledSchemaResolver(RefResolver):
-        def __init__(self, schema: _LoadedStateSchema, base_uri: str):
-            super().__init__(base_uri=base_uri, referrer=schema.document)
-            self._installed_schema = schema
-
-        def resolve(self, ref):
-            target = self._installed_schema.reference_target(self.base_uri, ref, "$ref")
-            # jsonschema applies the target's own ID when it enters the subschema.
-            return target.parent_uri, target.value
-
-        def resolve_dynamic(self, ref: str) -> _SchemaLocation:
-            schema = self._installed_schema
-            target = schema.reference_target(self.base_uri, ref, "$dynamicRef")
-            _, name = urldefrag(ref)
-            if not isinstance(target.value, dict) or target.value.get("$dynamicAnchor") != name:
-                return target
-            for scope in reversed(self._scopes_stack):
-                scope_uri, _ = urldefrag(scope)
-                anchor = schema.anchors.get((scope_uri, name))
-                if anchor is not None and anchor.value.get("$dynamicAnchor") == name:
-                    target = anchor
-            return target
-
-    def _validate_legacy_dynamic_ref(validator, ref, instance, _schema):
-        # jsonschema 4.17 searches the initial URI in every enclosing resource.
-        resolver = validator.resolver
-        target = resolver.resolve_dynamic(ref)
-        resolver.push_scope(target.parent_uri)
-        try:
-            yield from validator.descend(instance, target.value)
-        finally:
-            resolver.pop_scope()
-
-    _LegacyHistoryValidator = extend(
-        Draft202012Validator, {"$dynamicRef": _validate_legacy_dynamic_ref}
-    )
-
-
-def _schema_locations(schema: Any) -> Iterator[_SchemaLocation]:
+def _schema_locations(schema: Any, retrieval_uri: str) -> Iterator[_SchemaLocation]:
     """walk schema-bearing keywords, leaving annotation data untouched."""
-    pending = [("", STATE_SCHEMA_PATH.as_uri(), schema)]
+    pending = [("", retrieval_uri, schema)]
     while pending:
         pointer, parent_uri, node = pending.pop()
         identifier = node.get("$id") if isinstance(node, dict) else None
         resource_uri = parent_uri
         if identifier is not None:
             resource_uri, _ = _schema_uri(parent_uri, identifier, f"{pointer}/$id")
-        yield _SchemaLocation(
-            pointer, node, parent_uri, resource_uri, not pointer or identifier is not None
-        )
+        yield _SchemaLocation(pointer, node, resource_uri, not pointer or identifier is not None)
         if not isinstance(node, dict):
             continue
         for keyword in _SCHEMA_VALUES:
@@ -216,9 +145,12 @@ def _schema_locations(schema: Any) -> Iterator[_SchemaLocation]:
 
 
 def _index_state_schema(schema: Any) -> _LoadedStateSchema:
-    locations = {location.pointer: location for location in _schema_locations(schema)}
+    retrieval_uri = STATE_SCHEMA_PATH.as_uri()
+    locations = {
+        location.pointer: location for location in _schema_locations(schema, retrieval_uri)
+    }
     resources = {}
-    anchors = {}
+    anchors = set()
     for location in locations.values():
         if location.is_resource:
             uri = location.resource_uri
@@ -233,33 +165,42 @@ def _index_state_schema(schema: Any) -> _LoadedStateSchema:
             continue
         for keyword in ("$anchor", "$dynamicAnchor"):
             if keyword in location.value:
-                anchors[location.resource_uri, location.value[keyword]] = location
-
-    root = locations[""]
-    registry = None
-    if not _LEGACY_SCHEMA_RESOLVER:
-        try:
-            registry = (
-                Registry()
-                .with_resource(root.parent_uri, DRAFT202012.create_resource(schema))
-                .crawl()
-            )
-        except AttributeError as exc:
-            raise StateValidationError(
-                f"{STATE_SCHEMA_PATH}: cannot index schema resources: {exc}"
-            ) from exc
-    loaded = _LoadedStateSchema(schema, locations, resources, anchors, registry)
+                anchors.add((location.resource_uri, location.value[keyword]))
 
     for location in locations.values():
-        if isinstance(location.value, dict):
-            for keyword in ("$ref", "$dynamicRef"):
-                if keyword in location.value:
-                    loaded.reference_target(
-                        location.resource_uri,
-                        location.value[keyword],
-                        f"{location.pointer}/{keyword}",
-                    )
-    return loaded
+        if not isinstance(location.value, dict):
+            continue
+        for keyword in ("$ref", "$dynamicRef"):
+            if keyword not in location.value:
+                continue
+            reference = location.value[keyword]
+            uri, fragment = _schema_uri(
+                location.resource_uri, reference, f"{location.pointer}/{keyword}"
+            )
+            resource = resources.get(uri)
+            if resource is None:
+                raise StateValidationError(
+                    f"{STATE_SCHEMA_PATH}: schema reference {reference!r} "
+                    "points outside the installed schema"
+                )
+            if fragment and not fragment.startswith("/"):
+                declared = (uri, fragment) in anchors
+            else:
+                declared = resource.pointer + unquote(fragment) in locations
+            if not declared:
+                raise StateValidationError(
+                    f"{STATE_SCHEMA_PATH}: unresolved schema reference {reference!r}"
+                )
+
+    try:
+        registry = (
+            Registry().with_resource(retrieval_uri, DRAFT202012.create_resource(schema)).crawl()
+        )
+    except AttributeError as exc:
+        raise StateValidationError(
+            f"{STATE_SCHEMA_PATH}: cannot index schema resources: {exc}"
+        ) from exc
+    return _LoadedStateSchema(schema, locations, registry)
 
 
 @functools.cache
@@ -494,20 +435,12 @@ def validate_history_field(field: str, value: Any, label: str, *, item: bool = F
     if location is None:
         raise StateValidationError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}")
     try:
-        if _LEGACY_SCHEMA_RESOLVER:
-            resolver = _InstalledSchemaResolver(schema, location.resource_uri)
-            field_schema = location.value
-            if location.is_resource:
-                # the field's ID is already the resolver base.
-                field_schema = {key: rule for key, rule in field_schema.items() if key != "$id"}
-            errors = _LegacyHistoryValidator(field_schema, resolver=resolver).iter_errors(value)
-        else:
-            validator = Draft202012Validator(schema.document, registry=schema.registry)
-            errors = validator.descend(
-                value, location.value, resolver=schema.registry.resolver(location.resource_uri)
-            )
+        validator = Draft202012Validator(schema.document, registry=schema.registry)
+        errors = validator.descend(
+            value, location.value, resolver=schema.registry.resolver(location.resource_uri)
+        )
         error = schema_errors.best_match(errors)
-    except SchemaReferenceError as exc:
+    except Unresolvable as exc:
         reference = getattr(exc, "ref", None) or str(exc)
         raise StateValidationError(
             f"{STATE_SCHEMA_PATH}: {pointer} has an unresolved schema reference {reference!r}"

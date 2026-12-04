@@ -1632,23 +1632,21 @@ def test_history_replay_indexes_named_targets_once(monkeypatch, isolated_schema_
         return original_index(document)
 
     monkeypatch.setattr(loop_state, "_index_state_schema", index)
-    if not loop_state._LEGACY_SCHEMA_RESOLVER:
-        original_crawl = loop_state.Registry.crawl
-        discovered_resources = []
+    original_crawl = loop_state.Registry.crawl
+    discovered_resources = []
 
-        def crawl(registry):
-            if registry._uncrawled:
-                discovered_resources.append(registry)
-            return original_crawl(registry)
+    def crawl(registry):
+        if registry._uncrawled:
+            discovered_resources.append(registry)
+        return original_crawl(registry)
 
-        monkeypatch.setattr(loop_state.Registry, "crawl", crawl)
+    monkeypatch.setattr(loop_state.Registry, "crawl", crawl)
     replayed = panel_history(state)
     assert [finding["summary"] for finding in replayed["fixed"]] == [
         record["summary"] for record in records
     ]
     assert len(indexed) == 1
-    if not loop_state._LEGACY_SCHEMA_RESOLVER:
-        assert len(discovered_resources) == 1
+    assert len(discovered_resources) == 1
 
 
 @pytest.mark.parametrize("reference", ["#contained", "#/$defs/a~0~1%20b"])
@@ -1892,7 +1890,6 @@ def test_schema_reports_duplicate_resource_ids(monkeypatch, capsys, isolated_sch
     assert "/$defs/second" in error
 
 
-@pytest.mark.skipif(loop_state._LEGACY_SCHEMA_RESOLVER, reason="requires referencing registry")
 def test_schema_crawl_failure_still_allows_setup_metric(
     monkeypatch, capsys, isolated_schema_path
 ) -> None:
