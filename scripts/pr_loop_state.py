@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 
-from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
+from comment_context import comment_projection, disposition_roots, reviewed_comments
 from finding_contract import classification_error, owners, source_reviewers_error
 from jsonschema import Draft202012Validator
 from jsonschema import exceptions as schema_errors
@@ -650,12 +650,12 @@ def append_history_entry(
             raise StateValidationError("reviewers_completed must contain unique panel names")
 
     if has_reviewed_comments:
-        current_comments = _comment_projection(entry["human_comments"])
+        current_comments = comment_projection(entry["human_comments"])
         if current_comments is None:
             raise StateValidationError("cannot record incomplete reviewed comments")
         handled = {receipt["id"] for receipt in ledger}
-        needed = _disposition_roots(
-            _reviewed_comments(state),
+        needed = disposition_roots(
+            reviewed_comments(state),
             current_comments,
             handled,
             code_changed=entry["head_sha_before"] != entry["head_sha_after"],

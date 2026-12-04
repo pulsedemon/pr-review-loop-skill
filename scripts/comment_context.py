@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """project fetched comments for comments-phase and completion decisions."""
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ def _content(rows: list[Any], *, review: bool = False) -> dict[str, tuple[str, .
     return projected
 
 
-def _comment_projection(snapshot: Any) -> dict[str, Any] | None:
+def comment_projection(snapshot: Any) -> dict[str, Any] | None:
     if not isinstance(snapshot, dict) or snapshot.get("fetch_error", object()) is not None:
         return None
     for field in ("issue_comments", "review_comments", "reviews", "review_threads"):
@@ -90,7 +89,7 @@ def _new_or_edited(before: dict[Any, Any], after: dict[Any, Any]) -> bool:
     return any(before.get(identity) != value for identity, value in after.items())
 
 
-def _discussion_changes(
+def discussion_changes(
     before: dict[str, Any] | None, after: dict[str, Any]
 ) -> tuple[set[str], bool]:
     if before is None:
@@ -116,16 +115,16 @@ def _discussion_changes(
     return changed_roots, bool(changed_roots) or general_changed
 
 
-def _reviewed_comments(state: dict[str, Any]) -> dict[str, Any] | None:
+def reviewed_comments(state: dict[str, Any]) -> dict[str, Any] | None:
     history = state.get("history")
     if not isinstance(history, list) or not history or not isinstance(history[-1], dict):
         return None
     if "human_comments" not in history[-1]:
         return None
-    return _comment_projection(history[-1]["human_comments"])
+    return comment_projection(history[-1]["human_comments"])
 
 
-def _disposition_roots(
+def disposition_roots(
     before: dict[str, Any] | None,
     after: dict[str, Any],
     handled: set[str],
@@ -133,7 +132,7 @@ def _disposition_roots(
     code_changed: bool = False,
 ) -> set[str]:
     required = {root_id for root_id, thread in after["threads"].items() if thread["required"]}
-    changed, _ = _discussion_changes(before, after)
+    changed, _ = discussion_changes(before, after)
     needed = required if before is None else (required - handled) | changed
     if code_changed:
         needed |= handled & set(after["threads"])

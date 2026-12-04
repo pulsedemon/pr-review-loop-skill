@@ -18,10 +18,10 @@ import sys
 from pathlib import Path
 
 from comment_context import (
-    _comment_projection,
-    _discussion_changes,
-    _disposition_roots,
-    _reviewed_comments,
+    comment_projection,
+    discussion_changes,
+    disposition_roots,
+    reviewed_comments,
 )
 from finding_contract import is_open_blocker, promoted_keys, well_formed
 from finding_matcher import is_match_or_summary
@@ -214,10 +214,10 @@ def _completion(data: dict, state: dict) -> dict:
     reviewed_head = state["history"][-1]["head_sha_before"]
     if data["current_head"] != reviewed_head or data["remote_head"] != reviewed_head:
         return {"terminal_status": "EXTERNAL_PUSH", "reason": "head changed after review"}
-    current = _comment_projection(data.get("comments"))
+    current = comment_projection(data.get("comments"))
     if current is None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "incomplete comment content"}
-    previous = _reviewed_comments(state)
+    previous = reviewed_comments(state)
     if previous is None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "missing reviewed comments"}
     ledger = state.get("comment_ledger", [])
@@ -231,7 +231,7 @@ def _completion(data: dict, state: dict) -> dict:
             "terminal_status": "REVIEW_INCOMPLETE",
             "reason": "required replies remain unhandled",
         }
-    changed_roots, feedback_changed = _discussion_changes(previous, current)
+    changed_roots, feedback_changed = discussion_changes(previous, current)
     current_required = {
         root_id for root_id, thread in current["threads"].items() if thread["required"]
     }
@@ -260,7 +260,7 @@ def _completion(data: dict, state: dict) -> dict:
 
 
 def _comment_iteration(data: dict, state: dict) -> dict:
-    current = _comment_projection(data.get("comments"))
+    current = comment_projection(data.get("comments"))
     if current is None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "incomplete comment content"}
     ledger = state.get("comment_ledger", [])
@@ -268,15 +268,15 @@ def _comment_iteration(data: dict, state: dict) -> dict:
     code_changed = data.get("code_changed", False)
     if type(code_changed) is not bool:
         raise StateValidationError("code_changed must be a boolean")
-    previous = _reviewed_comments(state)
+    previous = reviewed_comments(state)
     handled = {entry["id"] for entry in ledger}
-    roots = _disposition_roots(
+    roots = disposition_roots(
         previous,
         current,
         handled,
         code_changed=code_changed,
     )
-    _, feedback_changed = _discussion_changes(previous, current)
+    _, feedback_changed = discussion_changes(previous, current)
     return {
         "terminal_status": None,
         "reason": "discussion context inspected",
