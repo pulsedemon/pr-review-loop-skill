@@ -93,6 +93,18 @@ promote() {
   run promote "$split"
   [[ "$status" -eq 2 ]]
   [[ "$output" == *"panel_findings[0]: source_reviewers contains a blank owner"* ]]
+  split=$(jq '.adversary_findings = .panel_findings | .panel_findings = []' <<<"$split")
+  run promote "$split"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"adversary_findings[0]: source_reviewers contains a blank owner"* ]]
+
+  run promote "$(jq '.findings[0].source_reviewers[1] = "unknown"' <<<"$input")"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"findings[0]: unknown source reviewer 'unknown'"* ]]
+
+  run promote "$(jq '.findings[0] = null' <<<"$input")"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"findings[0]: expected an object"* ]]
 }
 
 @test "threshold=1 with one source still promotes (verifies >= not >)" {

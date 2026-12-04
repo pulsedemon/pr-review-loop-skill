@@ -23,6 +23,7 @@ def _trailer_only(text: str) -> bool:
 def last_object(text: str) -> dict | None:
     decoder = json.JSONDecoder()
     found = None
+    decode_error = None
     offset = 0
     fences = 0
     for line in text.splitlines(keepends=True):
@@ -31,12 +32,16 @@ def last_object(text: str) -> dict | None:
         elif line.startswith("{") and fences % 2 == 0:
             try:
                 value, end = decoder.raw_decode(text, offset)
-            except ValueError:
+            except json.JSONDecodeError:
                 pass
+            except ValueError as exc:
+                decode_error = exc
             else:
                 if isinstance(value, dict) and _trailer_only(text[end:]):
                     found = value
         offset += len(line)
+    if found is None and decode_error is not None:
+        raise decode_error
     return found
 
 
@@ -44,7 +49,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="print a familiar report's response object")
     parser.add_argument("report", type=Path)
     args = parser.parse_args()
-    value = last_object(args.report.read_text())
+    report = args.report.read_text()
+    try:
+        value = last_object(report)
+    except ValueError as exc:
+        print(f"familiar_response: cannot decode response in {args.report}: {exc}", file=sys.stderr)
+        return 1
     if value is None:
         print(f"familiar_response: no response object in {args.report}", file=sys.stderr)
         return 1

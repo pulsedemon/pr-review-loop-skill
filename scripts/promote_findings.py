@@ -49,7 +49,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from finding_contract import annotate_evidence_failure, source_reviewers_error  # noqa: E402
 from finding_matcher import LINE_WINDOW  # noqa: E402
 from finding_matcher import is_match as _is_match  # noqa: E402
-from pr_loop_state import StateValidationError, validate_history_field  # noqa: E402
+from pr_loop_state import APPROVER_LIST, StateValidationError, validate_history_field  # noqa: E402
 
 # Cap on file size for _verify_evidence reads. finding_evidence.file is sourced
 # from LLM-produced JSON; without a cap, a multi-GB lockfile or generated asset
@@ -111,10 +111,14 @@ def _checked_findings(data: dict, key: str) -> list:
     _require(data, key, list)
     findings = data[key]
     for index, finding in enumerate(findings):
-        if isinstance(finding, dict) and (
-            error := source_reviewers_error(finding.get("source_reviewers", []))
-        ):
+        if not isinstance(finding, dict):
+            _die(f"{key}[{index}]: expected an object")
+        sources = finding.get("source_reviewers", [])
+        if error := source_reviewers_error(sources):
             _die(f"{key}[{index}]: {error}")
+        for source in sources:
+            if source != "adversary" and source not in APPROVER_LIST:
+                _die(f"{key}[{index}]: unknown source reviewer {source!r}")
     return findings
 
 

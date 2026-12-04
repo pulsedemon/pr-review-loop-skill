@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import finding_contract
+import pr_loop_state as loop_state
 import pytest
 from jsonschema import Draft202012Validator
 from personas_manifest import load_manifest  # type: ignore[import-not-found]
@@ -1435,7 +1436,7 @@ def test_schema_load_reports_integer_decode_limit(
     assert "641 digits" in error
 
 
-@pytest.mark.parametrize("field", ["verdict", "user_decision"])
+@pytest.mark.parametrize("field", ["verdict", "user_decision", "status"])
 def test_scope_persist_checks_the_schema_enums(
     field, tmp_path, capsys, isolated_schema_path
 ) -> None:
@@ -1446,7 +1447,16 @@ def test_scope_persist_checks_the_schema_enums(
         "verdict": "under_threshold",
         "user_decision": "not_prompted",
     }
-    schema["properties"]["pr_scope"]["properties"][field]["enum"].remove(record[field])
+    outcome = {"action": "continue", "pr_scope": record}
+    if field == "status":
+        status = "scope_split_recommended"
+        outcome.update(action="terminal", status=status)
+        record.update(new_loc_total=1001, verdict="request_split", user_decision="abort")
+        schema["properties"]["status"]["enum"].remove(status)
+        diagnostic = "status must be one of"
+    else:
+        schema["properties"]["pr_scope"]["properties"][field]["enum"].remove(record[field])
+        diagnostic = f"pr_scope.{field} must be one of"
     isolated_schema_path.write_text(json.dumps(schema))
     path = tmp_path / "state.json"
     sidecar = tmp_path / "pr-scope.json"
@@ -1459,17 +1469,19 @@ def test_scope_persist_checks_the_schema_enums(
         "--pr-scope-path",
         str(sidecar),
         "--outcome-json",
-        json.dumps({"action": "continue", "pr_scope": record}),
+        json.dumps(outcome),
     ]
 
     assert scope_main(args) == 2
-    assert f"pr_scope.{field} must be one of" in capsys.readouterr().err
+    assert diagnostic in capsys.readouterr().err
     assert path.read_text() == original
     assert not sidecar.exists()
 
 
 @pytest.mark.parametrize(
-    "enum", [_MISSING, "skipped", ["skipped", 1]], ids=["missing", "string", "mixed"]
+    "enum",
+    [_MISSING, "skipped", ["skipped", 1], ["success", "failure", "timeout"]],
+    ids=["missing", "string", "mixed", "without-skipped"],
 )
 def test_append_reports_invalid_ci_enum(enum, tmp_path, capsys, isolated_schema_path) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
@@ -1491,8 +1503,11 @@ def test_append_reports_invalid_ci_enum(enum, tmp_path, capsys, isolated_schema_
         == 2
     )
     error = capsys.readouterr().err
-    assert str(isolated_schema_path) in error
-    assert "/ci_status/enum" in error
+    if enum == ["success", "failure", "timeout"]:
+        assert "ci_status must be one of: failure, success, timeout" in error
+    else:
+        assert str(isolated_schema_path) in error
+        assert "/ci_status/enum" in error
     assert path.read_text() == original
 
 
@@ -1574,14 +1589,62 @@ def test_validate_addressed_reports_invalid_provenance(
     assert expected in error
 
 
-def test_validate_addressed_resolves_named_provenance(monkeypatch, isolated_schema_path) -> None:
+@pytest.mark.parametrize("root_id", [None, "schemas/state.json"])
+def test_validate_addressed_resolves_named_provenance(
+    root_id, monkeypatch, isolated_schema_path
+) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    if root_id:
+        schema["$id"] = root_id
     schema["$defs"]["promotion_provenance"]["$anchor"] = "promotion"
     _provenance_reference(schema, "addressed")["$ref"] = "#promotion"
     isolated_schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr("sys.stdin", io.StringIO('["a valid legacy note"]'))
 
     assert _main(["validate-addressed"]) == 0
+
+
+def test_history_replay_indexes_named_targets_once(monkeypatch, isolated_schema_path) -> None:
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    schema["$defs"]["promotion_provenance"]["$anchor"] = "promotion"
+    _provenance_reference(schema, "addressed")["$ref"] = "#promotion"
+    isolated_schema_path.write_text(json.dumps(schema))
+    record = {
+        **_FAILED_EVIDENCE,
+        "promotion_reason": "adversary_endorsed",
+        "source_reviewers": ["adversary", "tests"],
+    }
+    records = [{**record, "line": line, "summary": f"finding {line}"} for line in (3, 8, 20)]
+    state = {
+        "status": "running",
+        "iteration": 1,
+        "history": [{"iteration": 1, **make_history_entry(addressed=records)}],
+    }
+    indexed = []
+    original_index = loop_state._index_state_schema
+
+    def index(document):
+        indexed.append(document)
+        return original_index(document)
+
+    monkeypatch.setattr(loop_state, "_index_state_schema", index)
+    if not loop_state._LEGACY_SCHEMA_RESOLVER:
+        original_crawl = loop_state.Registry.crawl
+        discovered_resources = []
+
+        def crawl(registry):
+            if registry._uncrawled:
+                discovered_resources.append(registry)
+            return original_crawl(registry)
+
+        monkeypatch.setattr(loop_state.Registry, "crawl", crawl)
+    replayed = panel_history(state)
+    assert [finding["summary"] for finding in replayed["fixed"]] == [
+        record["summary"] for record in records
+    ]
+    assert len(indexed) == 1
+    if not loop_state._LEGACY_SCHEMA_RESOLVER:
+        assert len(discovered_resources) == 1
 
 
 @pytest.mark.parametrize("reference", ["#contained", "#/$defs/a~0~1%20b"])
@@ -1666,20 +1729,37 @@ def test_schema_rejects_references_outside_its_resources(
 
 
 @pytest.mark.parametrize("field", ["addressed", "deferred"])
-@pytest.mark.parametrize("resource_on_entry", [False, True])
+@pytest.mark.parametrize("resource_at", ["field", "history", "pointer", "dynamic"])
 def test_history_writes_and_reads_in_the_field_resource(
-    field, resource_on_entry, isolated_schema_path
+    field, resource_at, isolated_schema_path
 ) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
     history = schema["properties"]["history"]["items"]
-    resource = history if resource_on_entry else history["properties"][field]
+    resource = history if resource_at == "history" else history["properties"][field]
     provenance = copy.deepcopy(schema["$defs"]["promotion_provenance"])
     provenance["required"].append("details")
     provenance["properties"]["details"] = {"type": "string"}
-    resource["$id"] = "urn:pr-loop:field"
-    resource["$defs"] = {"promotion_provenance": provenance}
-    if resource_on_entry:
-        resource["$defs"]["phase_model"] = schema["$defs"]["phase_model"]
+    if resource_at == "pointer":
+        branch = _provenance_reference(schema, field)
+        branch["$ref"] = "#/$defs/scoped/$defs/target"
+        schema["$defs"]["field_detail"] = {"type": "null"}
+        provenance["properties"]["details"] = {"$ref": "#/$defs/field_detail"}
+        schema["$defs"]["scoped"] = {
+            "$id": "urn:pr-loop:field",
+            "$defs": {"target": provenance, "field_detail": {"type": "string"}},
+        }
+    else:
+        resource["$id"] = "urn:pr-loop:field"
+        resource["$defs"] = {"promotion_provenance": provenance}
+        if resource_at == "history":
+            resource["$defs"]["phase_model"] = schema["$defs"]["phase_model"]
+        if resource_at == "dynamic":
+            schema["$id"] = "https://schema.example.test/state.json"
+            schema["$defs"]["promotion_provenance"]["$dynamicAnchor"] = "promotion"
+            provenance["$dynamicAnchor"] = "promotion"
+            branch = _provenance_reference(schema, field)
+            del branch["$ref"]
+            branch["$dynamicRef"] = "#promotion"
     isolated_schema_path.write_text(json.dumps(schema))
     state = {"status": "running", "iteration": 0, "history": []}
     root_only = dict(_FAILED_EVIDENCE)
@@ -1700,6 +1780,79 @@ def test_history_writes_and_reads_in_the_field_resource(
         assert replayed["deferred"] == [{"iteration": 1, "entry": record}]
     with pytest.raises(StateValidationError, match=re.escape(f"{field}[0]")):
         append_history_entry(state=state, entry=make_history_entry(**{field: [root_only]}))
+    updated["history"][0][field] = [root_only]
+    with pytest.raises(StateValidationError, match=re.escape(f"{field}[0]")):
+        panel_history(updated)
+
+
+@pytest.mark.parametrize("field", ["addressed", "deferred"])
+def test_history_uses_the_declared_relative_resource(field, isolated_schema_path) -> None:
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    schema["$id"] = "https://schema.example.test/state.json"
+    first = copy.deepcopy(schema["$defs"]["promotion_provenance"])
+    second = copy.deepcopy(first)
+    first["$id"] = "nested/promotion.json"
+    second["$id"] = "nested/nested/promotion.json"
+    second["required"].append("promotion_reason")
+    schema["$defs"].update(first=first, second=second)
+    _provenance_reference(schema, field)["$ref"] = second["$id"]
+    isolated_schema_path.write_text(json.dumps(schema))
+    state = {"status": "running", "iteration": 0, "history": []}
+    record = {**_FAILED_EVIDENCE, "promotion_reason": "adversary_endorsed"}
+    updated = append_history_entry(state=state, entry=make_history_entry(**{field: [record]}))
+    assert updated["history"][0][field] == [record]
+    del record["promotion_reason"]
+    with pytest.raises(StateValidationError, match=re.escape(f"{field}[0]")):
+        append_history_entry(state=state, entry=make_history_entry(**{field: [record]}))
+
+
+def test_schema_reports_duplicate_resource_ids(monkeypatch, capsys, isolated_schema_path) -> None:
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    schema["$id"] = "https://schema.example.test/state.json"
+    uri = "https://schema.example.test/duplicate.json"
+    schema["$defs"]["first"] = {"$id": "duplicate.json", "type": "object"}
+    schema["$defs"]["second"] = {"$id": uri, "type": "string"}
+    isolated_schema_path.write_text(json.dumps(schema))
+    monkeypatch.setattr("sys.stdin", io.StringIO("[]"))
+
+    assert _main(["validate-addressed"]) == 2
+    error = capsys.readouterr().err
+    assert f"duplicate schema resource {uri!r}" in error
+    assert "/$defs/first" in error
+    assert "/$defs/second" in error
+
+
+@pytest.mark.skipif(loop_state._LEGACY_SCHEMA_RESOLVER, reason="requires referencing registry")
+def test_schema_crawl_failure_still_allows_setup_metric(
+    monkeypatch, capsys, isolated_schema_path
+) -> None:
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    schema["$defs"]["mixed"] = {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "dependencies": {"a": {"type": "object"}, "b": ["c"]},
+    }
+    isolated_schema_path.write_text(json.dumps(schema))
+    monkeypatch.setattr("sys.stdin", io.StringIO("[]"))
+    assert _main(["validate-addressed"]) == 2
+    assert f"{isolated_schema_path}: cannot index schema resources" in capsys.readouterr().err
+
+    path = isolated_schema_path.with_name("state.json")
+    path.write_text('{"owner":"o","repo":"r","pr_number":9,"iteration":0,"history":[]}')
+    assert (
+        _main(
+            [
+                "terminal-metric",
+                "--state",
+                str(path),
+                "--terminal-status",
+                "SETUP_ERROR",
+                "--timestamp",
+                "2026-08-19T00:00:00Z",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["terminal_status"] == "SETUP_ERROR"
 
 
 @pytest.mark.parametrize(
@@ -1732,7 +1885,8 @@ def test_append_rejects_unresolved_deferred_reference(
 
 
 @pytest.mark.parametrize(
-    "removed", ["mode", "ran", "ran.required_and_property", "ran.property_only", "mode.enum"]
+    "removed",
+    ["mode", "ran", "ran.required_and_property", "ran.property_only", "mode.enum", "full"],
 )
 def test_append_reports_invalid_panel_schema(
     removed, tmp_path, capsys, isolated_schema_path
@@ -1744,6 +1898,8 @@ def test_append_reports_invalid_panel_schema(
     assert isinstance(selection, dict)
     if removed == "mode.enum":
         del selection_schema["properties"]["mode"]["enum"]
+    elif removed == "full":
+        selection_schema["properties"]["mode"]["enum"].remove("full")
     elif removed == "ran.property_only":
         del selection_schema["properties"]["ran"]
     else:
@@ -1760,8 +1916,11 @@ def test_append_reports_invalid_panel_schema(
     args = ["append-history", "--state", str(path), "--input-json", json.dumps({"entry": entry})]
     assert _main(args) == 2
     error = capsys.readouterr().err
-    assert str(isolated_schema_path) in error
-    assert "panel_selection" in error
+    if removed == "full":
+        assert "panel_selection.mode must be one of: delta_gated" in error
+    else:
+        assert str(isolated_schema_path) in error
+        assert "panel_selection" in error
     assert path.read_text() == original
 
 
