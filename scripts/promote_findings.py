@@ -3,7 +3,7 @@
 
 Owns all three promotion paths the skill uses:
 
-  - multi_source                   (existing rule, moved out of the §4c synthesis prompt)
+  - multi_source                   (agreement reaches suggestion_promotion_threshold)
   - adversary_endorsed             (adversary co-signs a panel suggestion; SKILL.md §4d.0.5)
   - evidence_gated_solo_adversary  (solo adversary finding with verified evidence; §4d.0.5)
 
@@ -42,14 +42,10 @@ import os
 import sys
 from pathlib import Path
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
-
-from finding_contract import annotate_evidence_failure  # noqa: E402
-from finding_matcher import LINE_WINDOW  # noqa: E402
-from finding_matcher import is_match as _is_match  # noqa: E402
-from pr_loop_state import (  # noqa: E402
+from finding_contract import annotate_evidence_failure
+from finding_matcher import LINE_WINDOW
+from finding_matcher import is_match as _is_match
+from pr_loop_state import (
     StateValidationError,
     promotion_source_reviewers_error,
     validate_history_field,

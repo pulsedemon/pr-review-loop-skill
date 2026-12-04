@@ -14,8 +14,7 @@
 #                                  §4i appended it, `state.iteration` on the
 #                                  §4d.1 SUCCESS path which appended an entry
 #                                  (carrying `findings: []` in older state),
-#                                  and `0` before any iteration ran. The number is what tells the
-#                                  first two apart; see _rounds.
+#                                  and `0` before any iteration ran.
 #   suggestions: [finding],        this iteration's synthesized partitions,
 #   nits: [finding],               passed through from promote_findings.py.
 #                                  An owner is read from `source_reviewers`
@@ -26,9 +25,9 @@
 #                                  here. A suggestion promoted to blocker is
 #                                  listed under Outstanding blockers and must
 #                                  not also render as an open suggestion.
-#   findings: [finding]|null,     raw current findings, including out_of_scope
-#   deferred: [str|record]|null,  this iteration's deferrals; records settle
-#                                  failed-evidence suggestions by their source key
+#   findings: [finding]|null,      raw current findings, including out_of_scope
+#   deferred: [str|record]|null,   current deferrals settle failed-evidence
+#                                  suggestions by their source key
 #   panel_ran: [str]|null,         personas §4a.1 selected this iteration
 #   reviewer_errors: [obj]|null,   of those, the ones whose output failed
 #   shallow_review: [str]|null,    validation or came back shallow: selected,
@@ -65,19 +64,15 @@ import json
 import sys
 from pathlib import Path
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
-
-from finding_contract import (  # noqa: E402
+from finding_contract import (
     base_summary,
     located_fields_ok,
     owners,
     well_formed,
     well_formed_promotion,
 )
-from finding_matcher import is_match_or_summary, token_overlap  # noqa: E402
-from pr_loop_state import StateValidationError, load_state  # noqa: E402
+from finding_matcher import is_match_or_summary, token_overlap
+from pr_loop_state import StateValidationError, load_state
 
 OPEN_SEVERITIES = ("suggestion", "nit")
 ADVERSARY = "adversary"

@@ -17,28 +17,23 @@ import json
 import sys
 from pathlib import Path
 
-from jsonschema.exceptions import SchemaError
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
-
-from comment_context import (  # noqa: E402
+from comment_context import (
     _comment_projection,
     _discussion_changes,
     _disposition_roots,
     _reviewed_comments,
 )
-from finding_contract import is_open_blocker, promoted_keys, well_formed  # noqa: E402
-from finding_matcher import is_match_or_summary  # noqa: E402
-from flag_shallow_reviews import is_shallow  # noqa: E402
-from pr_loop_state import (  # noqa: E402
+from finding_contract import is_open_blocker, promoted_keys, well_formed
+from finding_matcher import is_match_or_summary
+from flag_shallow_reviews import is_shallow
+from jsonschema.exceptions import SchemaError
+from pr_loop_state import (
     APPROVER_LIST,
     StateValidationError,
     load_state,
     validate_comment_ledger,
 )
-from validate_reviewer_output import load_validator  # noqa: E402
+from validate_reviewer_output import load_validator
 
 LOOKBACK = 2
 
