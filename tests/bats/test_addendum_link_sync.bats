@@ -259,7 +259,9 @@ _resolve_link() {
     'record does not outrank `fixed`' \
     'would undo an earlier fix' \
     'Re-raise open in-scope suggestions and nits' \
-    'If your procedure includes Move B, run it'; do
+    'If your procedure includes Move B, run it' \
+    'A settled record matching a second instance takes precedence over' \
+    'judge the remaining defect against the later fix'; do
     grep -qF "$phrase" "$canonical" || {
       echo "loop-history addendum no longer says '$phrase'"
       return 1

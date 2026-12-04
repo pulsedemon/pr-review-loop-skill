@@ -132,7 +132,7 @@ def test_fixed_includes_promoted_suggestions_even_when_also_demoted() -> None:
         source_reviewers=["yagni", "adversary"],
         detail="rows already hold the ids",
     )
-    neighbour = _finding("nit", "h.py", 5, "rename the set", detail="unrelated")
+    neighbour = _finding("nit", "h.py", 5, "duplicate id set", detail="separate nit")
     deferred_twin = _finding(
         "suggestion", "h.py", 5, "duplicate id set", scope="out_of_scope", detail="other scope"
     )
@@ -278,6 +278,13 @@ def _stored(**entry) -> dict:
         ),
         ({"history": None}, "'history' must be a list"),
         ({}, "'history' must be a list"),
+        ({"history": [None]}, "'history' entries must be objects"),
+        (_stored(head_sha_after="b"), "head_sha_before must be a non-empty string"),
+        (_stored(head_sha_before="a"), "head_sha_after must be a non-empty string"),
+        (
+            {"history": [_entry(1, findings=[{"severity": "blocker", "scope": "in_scope"}])]},
+            "fixed finding requires a string summary",
+        ),
         (_stored(findings=None), "history[1].findings must be a list"),
         (_stored(findings=[None]), "history[1].findings entries must be objects"),
         (_stored(addressed=[None]), "history[1].addressed[0]"),

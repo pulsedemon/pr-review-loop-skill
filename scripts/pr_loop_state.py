@@ -401,6 +401,13 @@ def apply_pr_scope_update(
     return updated
 
 
+def _validate_heads(entry: dict[str, Any]) -> None:
+    for field in ("head_sha_before", "head_sha_after"):
+        value = entry.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise StateValidationError(f"{field} must be a non-empty string")
+
+
 def append_history_entry(
     *,
     state: dict[str, Any],
@@ -428,9 +435,7 @@ def append_history_entry(
         if field not in entry:
             raise StateValidationError(f"history entry missing required field '{field}'")
     _validate_optional_status(status)
-    for field in ("head_sha_before", "head_sha_after"):
-        if not isinstance(entry[field], str) or not entry[field].strip():
-            raise StateValidationError(f"{field} must be a non-empty string")
+    _validate_heads(entry)
     if not isinstance(entry["findings"], list):
         raise StateValidationError("findings must be a list")
     _validate_ci_status(entry["ci_status"])
@@ -574,8 +579,10 @@ def _objects(value: Any, label: str) -> list[dict[str, Any]]:
 
 
 def _fixed_item(record: dict[str, Any], iteration: Any, commit: Any) -> dict[str, Any]:
-    item: dict[str, Any] = {"iteration": iteration, "commit": commit}
-    for key in ("file", "line", "summary", "detail", "suggested_fix"):
+    if not isinstance(record.get("summary"), str):
+        raise StateValidationError(f"history[{iteration}] fixed finding requires a string summary")
+    item: dict[str, Any] = {"iteration": iteration, "commit": commit, "summary": record["summary"]}
+    for key in ("file", "line", "detail", "suggested_fix"):
         if key in record:
             item[key] = record[key]
     reviewers = owners(record)
@@ -609,8 +616,9 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
             for d in _list(entry.get("deferred", []), f"history[{iteration}].deferred")
         )
 
-        commit = entry.get("head_sha_after")
-        if commit == entry.get("head_sha_before") or entry.get("tests_regressed") is True:
+        _validate_heads(entry)
+        commit = entry["head_sha_after"]
+        if commit == entry["head_sha_before"] or entry.get("tests_regressed") is True:
             continue
         for f in findings:
             if f.get("severity") == "blocker" and f.get("scope") == "in_scope":
@@ -1026,9 +1034,16 @@ def _main(argv: list[str] | None = None) -> int:
     panel_history_parser = subparsers.add_parser("panel-history")
     panel_history_parser.add_argument("--state", required=True)
 
+    subparsers.add_parser("validate-addressed")
+
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "validate-addressed":
+            validate_history_field(
+                "addressed", _load_append_json_arg("-", "addressed"), "addressed"
+            )
+            return 0
         if args.command == "init-state":
             meta = _load_json_arg(args.meta_json, "meta")
             if not isinstance(meta, dict):

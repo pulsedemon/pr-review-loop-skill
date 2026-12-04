@@ -71,7 +71,7 @@ jq --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjs
   | jq --argjson addressed "$panel_addressed" '.addressed += ($addressed | map(strings))'
 ```
 
-The final filter retains the notes from the panel’s `addressed` list. The promotion script recomputes its structured records.
+Pass the §4c `addressed` array as `panel_addressed`, including `[]` when empty. The final filter retains its notes alongside the recomputed promotions. On a nonzero pipeline exit, surface stderr and exit `SETUP_ERROR` before using the result.
 
 The script:
 

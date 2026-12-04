@@ -27,8 +27,9 @@ missed. In the finding's `detail`, name the new evidence and cite the record's `
 - Re-raise a finding that matches a `not_a_problem` record or a decline only as a challenge.
 - Re-raise a finding that matches a `fixed` record when the defect is still present at the current
   head. Cite the record and show where the defect remains. If the same finding also matches a
-  `not_a_problem` record or a decline note, the decline wins: that iteration did not fix it. A
-  `synthesis_demoted` record does not outrank `fixed`, since a downgrade can be promoted and fixed.
+  `not_a_problem` record or a decline note, the decline wins over an inferred fix. If a later
+  commit demonstrably fixes that finding, judge the remaining defect against the later fix.
+  A `synthesis_demoted` record does not outrank `fixed`, since a downgrade can be promoted and fixed.
 - If your proposed fix would undo an earlier fix, challenge that `fixed` record and explain in
   `detail` why the earlier fix no longer holds.
 - A `synthesis_demoted` finding that still applies may be carried forward below `blocker`. Raising

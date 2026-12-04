@@ -1309,6 +1309,22 @@ def test_append_rejects_an_invalid_addressed_record() -> None:
         )
 
 
+def test_precommit_check_accepts_notes_and_rejects_failed_promotions(monkeypatch, capsys) -> None:
+    record = {
+        "file": "a.py",
+        "line": 1,
+        "summary": "unverified",
+        "promoted_by": "adversary",
+        "promoted_from": "suggestion",
+        "source_reviewers": ["adversary"],
+        "promotion_reason": "evidence_verification_failed",
+    }
+    for records, code in [(["declined: stale: removed"], 0), ([record], 2)]:
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(records)))
+        assert _main(["validate-addressed"]) == code
+    assert "addressed[0]" in capsys.readouterr().err
+
+
 def test_append_reports_a_missing_history_schema(tmp_path, monkeypatch) -> None:
     missing = tmp_path / "state.schema.json"
     monkeypatch.setattr("pr_loop_state.STATE_SCHEMA_PATH", missing)
