@@ -252,7 +252,10 @@ _resolve_link() {
   # or Move B rules lets settled history hide a defect still at head.
   for phrase in \
     'A challenge requires new evidence' \
+    'record or a decline only as a challenge' \
+    'may be carried forward below `blocker`' \
     'still present at the current' \
+    'the decline wins' \
     'would undo an earlier fix' \
     'Re-raise open in-scope suggestions and nits' \
     'If your procedure includes Move B, run it'; do

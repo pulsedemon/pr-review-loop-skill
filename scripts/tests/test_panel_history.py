@@ -200,8 +200,9 @@ def test_required_fix_takes_rationale_only_from_a_unique_matching_finding() -> N
     ]
 
 
-def test_plain_addressed_strings_and_deferred_entries_pass_through_verbatim() -> None:
+def test_an_iteration_without_a_commit_still_passes_its_decisions_through() -> None:
     failed_evidence = {"summary": "unverified", "promotion_reason": "evidence_verification_failed"}
+    demotion = _demotion("a.py", 3, "unchecked input", "security", "not_a_problem")
     state = {
         "history": [
             _entry(
@@ -209,6 +210,7 @@ def test_plain_addressed_strings_and_deferred_entries_pass_through_verbatim() ->
                 committed=False,
                 addressed=["declined: no reentry, jsdoc added"],
                 deferred=["`z.py:3`: second instance", failed_evidence],
+                demoted=[demotion],
             )
         ]
     }
@@ -220,6 +222,7 @@ def test_plain_addressed_strings_and_deferred_entries_pass_through_verbatim() ->
         {"iteration": 2, "entry": "`z.py:3`: second instance"},
         {"iteration": 2, "entry": failed_evidence},
     ]
+    assert history["demoted"] == [{"iteration": 2, **demotion}]
 
 
 def test_empty_history_yields_empty_lists() -> None:
