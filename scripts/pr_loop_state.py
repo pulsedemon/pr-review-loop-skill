@@ -39,7 +39,6 @@ APPROVER_LIST = [
     "blind_spots",
 ]
 DEFAULT_ADVERSARY_PANEL_VISIBILITY = "full"
-_STATE_SCHEMA = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
 _STATUS_ENUM = "/properties/status/enum"
 REQUIRED_META_KEYS = (
     "url",
@@ -62,7 +61,7 @@ def _schema_at(pointer: str) -> Any:
     not at import: an unreadable schema must reach _main's handler as exit 2.
     """
     try:
-        node = json.loads(_STATE_SCHEMA.read_text(encoding="utf-8"))
+        node = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise StateValidationError(f"failed to read state schema ({exc})") from exc
     for key in pointer.split("/")[1:]:
@@ -252,16 +251,18 @@ def _validate_panel_selection(panel_selection: Any) -> None:
 
 
 def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
+    schema = _schema_at("")
     try:
-        schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
         field_schema = schema["properties"]["history"]["items"]["properties"][field]
         if item:
             field_schema = field_schema["items"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (KeyError, TypeError) as exc:
         raise StateValidationError(
             f"cannot load {field} schema from {STATE_SCHEMA_PATH}: {exc}"
         ) from exc
-    error = best_match(Draft202012Validator(field_schema).iter_errors(value))
+    # validate against the root so the field's $ref into $defs resolves
+    validator = Draft202012Validator(schema).evolve(schema=field_schema)
+    error = best_match(validator.iter_errors(value))
     if error is not None:
         path = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path)
         raise StateValidationError(f"{label}{path}: {error.message}")

@@ -18,6 +18,7 @@ from pr_loop_state import (  # type: ignore[import-not-found]
     APPROVER_LIST,
     StateValidationError,
     _main,
+    _schema_at,
     append_history_entry,
     apply_pr_scope_update,
     build_initial_state,
@@ -1329,6 +1330,7 @@ def test_precommit_check_accepts_notes_and_rejects_failed_promotions(monkeypatch
 def test_append_reports_a_missing_history_schema(tmp_path, monkeypatch) -> None:
     missing = tmp_path / "state.schema.json"
     monkeypatch.setattr("pr_loop_state.STATE_SCHEMA_PATH", missing)
+    _schema_at.cache_clear()
     with pytest.raises(StateValidationError, match=re.escape(str(missing))):
         append_history_entry(
             state={"status": "running", "iteration": 0, "history": []},
