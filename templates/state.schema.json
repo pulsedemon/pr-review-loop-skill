@@ -266,7 +266,7 @@
                     "promoted_by": { "type": "string", "enum": ["multi-persona", "adversary"] },
                     "promotion_reason": {
                       "type": "string",
-                      "enum": ["multi_source", "adversary_endorsed", "evidence_gated_solo_adversary", "evidence_verification_failed"],
+                      "enum": ["multi_source", "adversary_endorsed", "evidence_gated_solo_adversary"],
                       "description": "Optional on read for backward compat with PR #5 state files. promote_findings.py always populates on writes. See SKILL.md §4d.0.5."
                     },
                     "source_reviewers": {
@@ -355,7 +355,7 @@
           },
           "demoted": {
             "type": "array",
-            "description": "Findings synthesis dropped or demoted this iteration. Read by scripts/promote_findings.py to detect panelist objection in the §4d.0.5 solo-adversary gate. Backward compat: absence is treated as []. See SKILL.md §4c and §4d.0.5.",
+            "description": "Findings synthesis dropped or demoted this iteration. Read by scripts/promote_findings.py to detect panelist objection in the §4d.0.5 solo-adversary gate, and by scripts/pr_loop_state.py panel-history for later panel prompts. Backward compat: absence is treated as []. See SKILL.md §4c and §4d.0.5.",
             "items": {
               "type": "object",
               "additionalProperties": false,

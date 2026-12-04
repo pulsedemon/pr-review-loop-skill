@@ -66,7 +66,7 @@ dependent surfaces and caveats. Edits not listed here are routed by the
   manifest, `tests/bats/test_addendum_link_sync.bats` pins the per-persona links
 - *Caveat:* the adversary is not in `panel:`, so a panel-driven loop misses it.
   Decide per addendum whether it applies (working-tree and output rules do, human-comments
-  deliberately do not) and assert that choice in its own test.
+  and loop-history deliberately do not) and assert that choice in its own test.
 - *Caveat:* `reviewers/*.md` is in the `--validate-coverage` corpus, so addendum
   prose must not carry unwrapped numbered persona-count phrases.
 - **See:** [`docs/editing-personas.md`](editing-personas.md)
@@ -172,8 +172,8 @@ dependent surfaces and caveats. Edits not listed here are routed by the
   plus `bash tests/run.sh` (which also runs `state_init.sh`'s
   runtime cross-check of `ADVERSARY_CAP` against both schema maxima, and
   the prose-home drift guard).
-- *Caveat:* nothing validates `state.json` against the schema; the host
-  enforces the cap at the §4d gate in `SKILL.md`. Where the literal may
+- *Caveat:* at runtime no validator checks the counter values in `state.json`
+  against the schema `maximum`; the host enforces the cap at the §4d gate in `SKILL.md`. Where the literal may
   appear is listed in [`docs/adversary.md`](adversary.md#cap-source-of-truth).
 - **See:** [`docs/adversary.md`](adversary.md), [`docs/generators.md`](generators.md)
 

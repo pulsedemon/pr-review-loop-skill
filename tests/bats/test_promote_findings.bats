@@ -461,6 +461,145 @@ PY
   [[ "$output" == *'"suggestions"'* ]]
 }
 
+@test "solo-adversary gate counts current and stored objections in one run, a stored line as 40.0" {
+  # raw JSON skips jq, which can rewrite 40.0 as 40 before Python reads it
+  make_tmp_repo
+  mkdir -p src
+  for i in $(seq 1 50); do echo "// line $i foo"; done > src/a.ts
+  local input='{
+    "findings": [{
+      "reviewer":"adversary","severity":"suggestion","scope":"in_scope",
+      "file":"src/a.ts","line":42,"summary":"adversary caught X","detail":"d",
+      "source_reviewers":["adversary"],
+      "finding_evidence":{"file":"src/a.ts","line":42,"symbol":"foo"}
+    }, {
+      "reviewer":"adversary","severity":"suggestion","scope":"in_scope",
+      "file":"src/a.ts","line":10,"summary":"adversary caught Y","detail":"d",
+      "source_reviewers":["adversary"],
+      "finding_evidence":{"file":"src/a.ts","line":10,"symbol":"foo"}
+    }],
+    "suggestion_promotion_threshold": 0,
+    "adversary_promotion": false,
+    "adversary_solo_promotion": true,
+    "demoted": [{
+      "file":"src/a.ts","line":12,"summary":"not a problem",
+      "reviewer":"tests","reason":"not_a_problem"
+    }],
+    "earlier_demoted": [[{
+      "file":"src/a.ts","line":40.0,"summary":"too broad",
+      "reviewer":"correctness","reason":"synthesis_demoted"
+    }], []]
+  }'
+  run promote "$input"
+  [[ "$status" -eq 0 ]]
+  [[ "$(jq '.blockers | length' <<<"$output")" -eq 0 ]]
+  [[ "$(jq '.suggestions | length' <<<"$output")" -eq 2 ]]
+}
+
+@test "an earlier_demoted object instead of a list of lists stops synthesis" {
+  bats_require_minimum_version 1.5.0
+  local input='{
+    "findings": [],
+    "suggestion_promotion_threshold": 0,
+    "adversary_promotion": false,
+    "adversary_solo_promotion": true,
+    "demoted": [],
+    "earlier_demoted": {}
+  }'
+  run --separate-stderr promote "$input"
+  [[ "$status" -eq 2 ]]
+  [[ -z "$output" ]]
+}
+
+@test "§4d.0.5's documented input carries an earlier iteration's objection into the solo gate" {
+  # A later panel withholds a settled finding instead of re-raising it, so the
+  # objection exists only in history. Runs the filter docs/adversary.md gives.
+  make_tmp_repo
+  mkdir -p src
+  for i in $(seq 1 50); do echo "// line $i foo"; done > src/a.ts
+  local filter adv objection state state_without
+  filter=$(grep -oE "'\{panel_findings:[^']*'" "${REPO_ROOT}/docs/adversary.md" | tr -d "'")
+  [[ -n "$filter" ]]
+  adv='[{"reviewer":"adversary","severity":"suggestion","scope":"in_scope",
+    "file":"src/a.ts","line":42,"summary":"adversary caught X","detail":"d",
+    "source_reviewers":["adversary"],
+    "finding_evidence":{"file":"src/a.ts","line":42,"symbol":"foo"}}]'
+  objection='{"file":"src/a.ts","line":40,"summary":"too broad","reviewer":"correctness",
+    "reason":"synthesis_demoted"}'
+  state_without='{"suggestion_promotion_threshold":0,"adversary_promotion":false,
+    "adversary_solo_promotion":true,"history":[{"demoted":[]},{"iteration":2}]}'
+
+  # the objection counts from the first stored list and from a later one
+  for state in \
+    "$(jq --argjson o "$objection" '.history = [{demoted:[$o]}, {demoted:[]}]' <<<"$state_without")" \
+    "$(jq --argjson o "$objection" '.history = [{demoted:[]}, {demoted:[$o]}]' <<<"$state_without")"; do
+    run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+      _ "$adv" "$filter" "$state" "${SCRIPTS}/promote_findings.py"
+    [[ "$status" -eq 0 ]]
+    [[ "$(jq '.blockers | length' <<<"$output")" -eq 0 ]]
+    [[ "$(jq '.suggestions | length' <<<"$output")" -eq 1 ]]
+  done
+
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+    _ "$adv" "$filter" "$state_without" "${SCRIPTS}/promote_findings.py"
+  [[ "$status" -eq 0 ]]
+  [[ "$(jq '.blockers | length' <<<"$output")" -eq 1 ]]
+
+  # this iteration's objection still counts when history holds none
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "$5" "$2" <<<"$3" | python3 "$4"' \
+    _ "$adv" "$filter" "$state_without" "${SCRIPTS}/promote_findings.py" \
+    '[{"file":"src/a.ts","line":44,"summary":"not a problem","reviewer":"tests","reason":"not_a_problem"}]'
+  [[ "$status" -eq 0 ]]
+  [[ "$(jq '.blockers | length' <<<"$output")" -eq 0 ]]
+
+  # a null current list, or a stored null history list, stops synthesis instead of reading as none
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem null "$2" <<<"$3" | python3 "$4"' \
+    _ "$adv" "$filter" "$state_without" "${SCRIPTS}/promote_findings.py"
+  [[ "$status" -eq 2 ]]
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+    _ "$adv" "$filter" '{"suggestion_promotion_threshold":0,"adversary_promotion":false,
+    "adversary_solo_promotion":true,"history":[{"demoted":null}]}' "${SCRIPTS}/promote_findings.py"
+  [[ "$status" -eq 2 ]]
+
+  # a malformed record inside a later stored list stops synthesis and names its place
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+    _ "$adv" "$filter" "$(jq --argjson o "$objection" '.history = [{demoted:[]}, {demoted:[$o | .line = "40"]}]' <<<"$state_without")" \
+    "${SCRIPTS}/promote_findings.py"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"earlier_demoted[1][0].line"* ]]
+
+  # a null or object history stops synthesis too, instead of reading as no earlier objections
+  for history in null '{}' '[null]'; do
+    run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+      _ "$adv" "$filter" "$(jq --argjson h "$history" '.history = $h' <<<"$state_without")" \
+      "${SCRIPTS}/promote_findings.py"
+    [[ "$status" -eq 2 ]]
+  done
+}
+
+@test "adversary re-synthesis retains panel notes alongside recomputed promotions" {
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  echo '{"history":[],"adversary_promotion":true,"adversary_solo_promotion":false,"suggestion_promotion_threshold":0}' > .git/pr-loop/state.json
+  local command
+  command=$(awk '/^## §4d.0.5 / { section=1 } section && /^```bash$/ { code=1; next } code && /^```$/ { exit } code' "${REPO_ROOT}/docs/adversary.md")
+  export SKILL_ROOT="$REPO_ROOT" demoted='[]'
+  export panel_addressed='["declined: no location: verified",{"summary":"old promotion"}]'
+  export panel_findings='[{"file":"a.py","line":7,"severity":"suggestion","scope":"in_scope","summary":"wrong result","detail":"returns zero","source_reviewers":["tests"]}]'
+  export adversary_findings
+  adversary_findings=$(jq '.[0].source_reviewers = ["adversary"]' <<<"$panel_findings")
+  run bash -c "$command"
+  [[ "$status" -eq 0 ]]
+  jq -e '.addressed | length == 2
+    and any(. == "declined: no location: verified")
+    and any(.[] | objects; .summary == "wrong result" and .promotion_reason == "adversary_endorsed")' <<<"$output"
+
+  panel_addressed=$(jq -n --argjson notes "$panel_addressed" '{addressed:$notes}')
+  run bash -c "$command"
+  [[ "$status" -ne 0 ]]
+  [[ "$output" == *"panel_addressed must be an array"* ]]
+}
+
 @test "solo-adversary gate passes when objection is in a different file" {
   make_tmp_repo
   mkdir -p src
@@ -823,7 +962,7 @@ for c in cases:
   [[ "$output" == *'"suggestions"'* ]]
 }
 
-@test "demoted[] with non-int line is treated as no objection (no traceback)" {
+@test "demoted[] with non-int line stops synthesis instead of reading as no objection" {
   make_tmp_repo
   mkdir -p src
   for i in $(seq 1 50); do echo "// line $i foo"; done > src/a.ts
@@ -843,12 +982,12 @@ for c in cases:
     }]
   }'
   run promote "$input"
-  [[ "$status" -eq 0 ]]
+  [[ "$status" -eq 2 ]]
   [[ "$output" != *"Traceback"* ]]
-  [[ "$output" == *'evidence_gated_solo_adversary'* ]]
+  [[ "$output" == *"demoted[0].line: '40' is not of type 'integer'"* ]]
 }
 
-@test "demoted[] with null line is treated as no objection (no traceback)" {
+@test "demoted[] with null line stops synthesis instead of reading as no objection" {
   make_tmp_repo
   mkdir -p src
   for i in $(seq 1 50); do echo "// line $i foo"; done > src/a.ts
@@ -868,9 +1007,9 @@ for c in cases:
     }]
   }'
   run promote "$input"
-  [[ "$status" -eq 0 ]]
+  [[ "$status" -eq 2 ]]
   [[ "$output" != *"Traceback"* ]]
-  [[ "$output" == *'evidence_gated_solo_adversary'* ]]
+  [[ "$output" == *"demoted[0].line: None is not of type 'integer'"* ]]
 }
 
 @test "finding_evidence with non-int line routes to deferred with controlled reason" {

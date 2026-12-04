@@ -14,10 +14,15 @@ from pathlib import Path
 from typing import Any
 
 from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
+from finding_contract import owners
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import best_match
+
+STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
 
 # Source of truth: reviewers/personas.yaml `panel:`. This duplicate is kept here
-# so state operations stay free of a runtime pyyaml dependency (preconditions
-# require only gh/git/jq). Drift is guarded by test_approver_list_matches_manifest
+# so state operations stay free of a runtime pyyaml dependency, which the
+# preconditions do not require. Drift is guarded by test_approver_list_matches_manifest
 # in scripts/tests/test_pr_loop_state.py: update both together.
 APPROVER_LIST = [
     "correctness",
@@ -252,6 +257,22 @@ def _validate_panel_selection(panel_selection: Any) -> None:
             raise StateValidationError(f"panel_selection.{field} must be a list of strings")
 
 
+def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
+    try:
+        schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
+        field_schema = schema["properties"]["history"]["items"]["properties"][field]
+        if item:
+            field_schema = field_schema["items"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StateValidationError(
+            f"cannot load {field} schema from {STATE_SCHEMA_PATH}: {exc}"
+        ) from exc
+    error = best_match(Draft202012Validator(field_schema).iter_errors(value))
+    if error is not None:
+        path = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path)
+        raise StateValidationError(f"{label}{path}: {error.message}")
+
+
 def _validate_non_negative_int(value: Any, label: str) -> None:
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         raise StateValidationError(f"{label} must be a non-negative integer")
@@ -382,6 +403,13 @@ def apply_pr_scope_update(
     return updated
 
 
+def _validate_heads(entry: dict[str, Any]) -> None:
+    for field in ("head_sha_before", "head_sha_after"):
+        value = entry.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise StateValidationError(f"{field} must be a non-empty string")
+
+
 def append_history_entry(
     *,
     state: dict[str, Any],
@@ -409,14 +437,15 @@ def append_history_entry(
         if field not in entry:
             raise StateValidationError(f"history entry missing required field '{field}'")
     _validate_optional_status(status)
-    for field in ("head_sha_before", "head_sha_after"):
-        if not isinstance(entry[field], str) or not entry[field].strip():
-            raise StateValidationError(f"{field} must be a non-empty string")
+    _validate_heads(entry)
     if not isinstance(entry["findings"], list):
         raise StateValidationError("findings must be a list")
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
     _validate_panel_selection(entry["panel_selection"])
+    for field in ("demoted", "addressed"):
+        if field in entry:
+            validate_history_field(field, entry[field], field)
     if "reviewers_completed" in entry:
         reviewers_completed = entry["reviewers_completed"]
         if (
@@ -536,6 +565,89 @@ def resume_decision(
         "reason": "local and remote heads match the recorded resume head",
         "next_iteration": completed + 1,
     }
+
+
+def _list(value: Any, label: str) -> list[Any]:
+    """Reject null: read as empty, it would hide the panel's earlier decisions."""
+    if not isinstance(value, list):
+        raise StateValidationError(f"{label} must be a list")
+    return value
+
+
+def _objects(value: Any, label: str) -> list[dict[str, Any]]:
+    if not all(isinstance(item, dict) for item in _list(value, label)):
+        raise StateValidationError(f"{label} entries must be objects")
+    return value
+
+
+def _fixed_item(record: dict[str, Any], iteration: Any, commit: Any) -> dict[str, Any]:
+    if not isinstance(record.get("summary"), str):
+        raise StateValidationError(f"history[{iteration}] fixed finding requires a string summary")
+    item: dict[str, Any] = {"iteration": iteration, "commit": commit, "summary": record["summary"]}
+    for key in ("file", "line", "detail", "suggested_fix"):
+        if key in record:
+            item[key] = record[key]
+    reviewers = owners(record)
+    if reviewers:
+        item["reviewers"] = sorted(reviewers)
+    return item
+
+
+def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
+    """What earlier iterations decided about findings, for the §4b panel prompt's `loop_history`.
+
+    `fixed` reads promotion and `fixed_from` records too, because a promoted suggestion
+    keeps `severity: "suggestion"` in `findings` while §4e fixes it as a blocker.
+    """
+    out: dict[str, list[Any]] = {"demoted": [], "fixed": [], "notes": [], "deferred": []}
+    for entry in _objects(state.get("history"), "state.json field 'history'"):
+        iteration = entry.get("iteration")
+        validate_history_field("iteration", iteration, "history entry iteration")
+        findings = _objects(entry.get("findings"), f"history[{iteration}].findings")
+        if "demoted" in entry:
+            validate_history_field("demoted", entry["demoted"], f"history[{iteration}].demoted")
+            out["demoted"].extend({"iteration": iteration, **record} for record in entry["demoted"])
+
+        addressed = _list(entry.get("addressed", []), f"history[{iteration}].addressed")
+        fixed_records = []
+        for index, value in enumerate(addressed):
+            label = f"history[{iteration}].addressed[{index}]"
+            if isinstance(value, str):
+                out["notes"].append({"iteration": iteration, "note": value})
+            elif (
+                isinstance(value, dict)
+                and value.get("promotion_reason") == "evidence_verification_failed"
+            ):
+                # the previous schema allowed failed evidence in addressed.
+                validate_history_field("deferred", value, label, item=True)
+                out["deferred"].append({"iteration": iteration, "entry": value})
+            else:
+                validate_history_field("addressed", value, label, item=True)
+                fixed_records.append(value)
+        out["deferred"].extend(
+            {"iteration": iteration, "entry": d}
+            for d in _list(entry.get("deferred", []), f"history[{iteration}].deferred")
+        )
+
+        _validate_heads(entry)
+        commit = entry["head_sha_after"]
+        if commit == entry["head_sha_before"] or entry.get("tests_regressed") is True:
+            continue
+        for f in findings:
+            if f.get("severity") == "blocker" and f.get("scope") == "in_scope":
+                out["fixed"].append(_fixed_item(f, iteration, commit))
+        for record in fixed_records:
+            # promotions come only from in-scope findings; a required fix can be either scope
+            matches = [
+                f
+                for f in findings
+                if ("fixed_from" in record or f.get("scope") == "in_scope")
+                and f.get("severity") == record.get("promoted_from", record.get("fixed_from"))
+                and all(f.get(k) == record.get(k) for k in ("file", "line", "summary"))
+            ]
+            source = matches[0] if len(matches) == 1 else record
+            out["fixed"].append(_fixed_item(source, iteration, commit))
+    return out
 
 
 def _jq_default(value: Any, default: Any) -> Any:
@@ -932,9 +1044,19 @@ def _main(argv: list[str] | None = None) -> int:
     completion_parser = subparsers.add_parser("completion-marker")
     completion_parser.add_argument("--state", required=True)
 
+    panel_history_parser = subparsers.add_parser("panel-history")
+    panel_history_parser.add_argument("--state", required=True)
+
+    subparsers.add_parser("validate-addressed")
+
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "validate-addressed":
+            validate_history_field(
+                "addressed", _load_append_json_arg("-", "addressed"), "addressed"
+            )
+            return 0
         if args.command == "init-state":
             meta = _load_json_arg(args.meta_json, "meta")
             if not isinstance(meta, dict):
@@ -953,6 +1075,8 @@ def _main(argv: list[str] | None = None) -> int:
         state = load_state(args.state)
         if args.command == "completion-marker":
             return print_json(has_completion_marker(state))
+        if args.command == "panel-history":
+            return print_json(panel_history(state))
         if args.command == "resume-decision":
             return print_json(
                 resume_decision(

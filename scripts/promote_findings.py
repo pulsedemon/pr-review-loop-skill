@@ -19,7 +19,14 @@ Other required top-level fields (both modes):
   suggestion_promotion_threshold: int (>=0); 0 disables multi_source promotion
   adversary_promotion:            bool; false disables suggestion endorsement promotion
   adversary_solo_promotion:       bool; false disables the solo-adversary path
-  demoted:                        list of this iteration's demoted entries
+  demoted:                        this iteration's demoted entries
+
+Optional:
+
+  earlier_demoted:                each earlier history entry's `demoted` list, as stored; the
+                                  objection check counts them with `demoted`
+
+A malformed demoted list or entry exits 2.
 
 Emits a single JSON object on stdout with:
 
@@ -42,6 +49,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from finding_contract import annotate_evidence_failure  # noqa: E402
 from finding_matcher import LINE_WINDOW  # noqa: E402
 from finding_matcher import is_match as _is_match  # noqa: E402
+from pr_loop_state import StateValidationError, validate_history_field  # noqa: E402
 
 # Cap on file size for _verify_evidence reads. finding_evidence.file is sourced
 # from LLM-produced JSON; without a cap, a multi-GB lockfile or generated asset
@@ -113,8 +121,8 @@ def _provenance(f: dict, promoted_by: str, reason: str) -> dict:
 
 def _coerce_line(value):
     # bool is a subclass of int; reject it to match the existing `_require(..., int)`
-    # convention. demoted[] and finding_evidence come from LLM JSON, so anything
-    # else (str, None, float) yields None and the caller handles it.
+    # convention. finding_evidence comes from LLM JSON, so anything else (str, None,
+    # float) yields None and the caller handles it.
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
@@ -131,10 +139,7 @@ def _objected(finding_evidence: dict, demoted: list) -> bool:
     for d in demoted:
         if d.get("file") != target_file:
             continue
-        d_line = _coerce_line(d.get("line"))
-        if d_line is None:
-            continue
-        if abs(d_line - target_line) <= LINE_WINDOW:
+        if abs(d["line"] - target_line) <= LINE_WINDOW:
             return True
     return False
 
@@ -310,6 +315,16 @@ def main() -> int:
     _require(data, "adversary_promotion", bool)
     _require(data, "adversary_solo_promotion", bool)
     _require(data, "demoted", list)
+    earlier = data.get("earlier_demoted", [])
+    if not isinstance(earlier, list):
+        _die("'earlier_demoted' must be list")
+    try:
+        validate_history_field("demoted", data["demoted"], "demoted")
+        for i, demoted in enumerate(earlier):
+            validate_history_field("demoted", demoted, f"earlier_demoted[{i}]")
+    except StateValidationError as e:
+        _die(str(e))
+    objections = [d for demoted in earlier for d in demoted] + data["demoted"]
 
     if has_split:
         _require(data, "panel_findings", list)
@@ -324,7 +339,7 @@ def main() -> int:
         data["suggestion_promotion_threshold"],
         data["adversary_promotion"],
         data["adversary_solo_promotion"],
-        data["demoted"],
+        objections,
     )
     json.dump(plan, sys.stdout)
     sys.stdout.write("\n")
