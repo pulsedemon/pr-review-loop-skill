@@ -569,12 +569,30 @@ PY
   [[ "$output" == *"earlier_demoted[1][0].line"* ]]
 
   # a null or object history stops synthesis too, instead of reading as no earlier objections
-  for history in null '{}'; do
+  for history in null '{}' '[null]'; do
     run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
       _ "$adv" "$filter" "$(jq --argjson h "$history" '.history = $h' <<<"$state_without")" \
       "${SCRIPTS}/promote_findings.py"
     [[ "$status" -eq 2 ]]
   done
+}
+
+@test "adversary re-synthesis retains panel notes alongside recomputed promotions" {
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  echo '{"history":[],"adversary_promotion":true,"adversary_solo_promotion":false,"suggestion_promotion_threshold":0}' > .git/pr-loop/state.json
+  local command
+  command=$(awk '/^## §4d.0.5 / { section=1 } section && /^```bash$/ { code=1; next } code && /^```$/ { exit } code' "${REPO_ROOT}/docs/adversary.md")
+  export SKILL_ROOT="$REPO_ROOT" demoted='[]'
+  export panel_addressed='["declined: no location: verified",{"summary":"old promotion"}]'
+  export panel_findings='[{"file":"a.py","line":7,"severity":"suggestion","scope":"in_scope","summary":"wrong result","detail":"returns zero","source_reviewers":["tests"]}]'
+  export adversary_findings
+  adversary_findings=$(jq '.[0].source_reviewers = ["adversary"]' <<<"$panel_findings")
+  run bash -c "$command"
+  [[ "$status" -eq 0 ]]
+  jq -e '.addressed | length == 2
+    and any(. == "declined: no location: verified")
+    and any(.[] | objects; .summary == "wrong result" and .promotion_reason == "adversary_endorsed")' <<<"$output"
 }
 
 @test "solo-adversary gate passes when objection is in a different file" {

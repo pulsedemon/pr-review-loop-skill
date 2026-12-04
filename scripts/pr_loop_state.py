@@ -257,16 +257,15 @@ def _validate_panel_selection(panel_selection: Any) -> None:
             raise StateValidationError(f"panel_selection.{field} must be a list of strings")
 
 
-def validate_demoted(demoted: Any, label: str = "demoted") -> None:
-    """Check demoted[] against its subschema in templates/state.schema.json.
-
-    promote_findings.py runs it before objection matching and panel-history before dispatch,
-    so a bad location cannot silently miss the ±5-line window and bad metadata never reaches
-    a panel prompt.
-    """
-    schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
-    demoted_schema = schema["properties"]["history"]["items"]["properties"]["demoted"]
-    error = best_match(Draft202012Validator(demoted_schema).iter_errors(demoted))
+def validate_history_field(field: str, value: Any, label: str) -> None:
+    try:
+        schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
+        field_schema = schema["properties"]["history"]["items"]["properties"][field]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StateValidationError(
+            f"cannot load {field} schema from {STATE_SCHEMA_PATH}: {exc}"
+        ) from exc
+    error = best_match(Draft202012Validator(field_schema).iter_errors(value))
     if error is not None:
         path = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path)
         raise StateValidationError(f"{label}{path}: {error.message}")
@@ -437,8 +436,9 @@ def append_history_entry(
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
     _validate_panel_selection(entry["panel_selection"])
-    if "demoted" in entry:
-        validate_demoted(entry["demoted"])
+    for field in ("demoted", "addressed"):
+        if field in entry:
+            validate_history_field(field, entry[field], field)
     if "reviewers_completed" in entry:
         reviewers_completed = entry["reviewers_completed"]
         if (
@@ -595,10 +595,12 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
         iteration = entry.get("iteration")
         findings = _objects(entry.get("findings"), f"history[{iteration}].findings")
         if "demoted" in entry:
-            validate_demoted(entry["demoted"], f"history[{iteration}].demoted")
+            validate_history_field("demoted", entry["demoted"], f"history[{iteration}].demoted")
             out["demoted"].extend({"iteration": iteration, **record} for record in entry["demoted"])
 
         addressed = _list(entry.get("addressed", []), f"history[{iteration}].addressed")
+        if addressed:
+            validate_history_field("addressed", addressed, f"history[{iteration}].addressed")
         out["notes"].extend(
             {"iteration": iteration, "note": a} for a in addressed if isinstance(a, str)
         )

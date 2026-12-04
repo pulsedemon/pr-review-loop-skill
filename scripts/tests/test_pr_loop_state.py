@@ -1301,6 +1301,24 @@ def test_append_history_entry_keeps_schema_valid_demotions(change: dict[str, obj
     assert updated["history"][-1]["demoted"] == [demotion]
 
 
+def test_append_rejects_an_invalid_addressed_record() -> None:
+    with pytest.raises(StateValidationError, match=r"addressed\[0\]"):
+        append_history_entry(
+            state={"status": "running", "iteration": 0, "history": []},
+            entry=make_history_entry(addressed=[None]),
+        )
+
+
+def test_append_reports_a_missing_history_schema(tmp_path, monkeypatch) -> None:
+    missing = tmp_path / "state.schema.json"
+    monkeypatch.setattr("pr_loop_state.STATE_SCHEMA_PATH", missing)
+    with pytest.raises(StateValidationError, match=re.escape(str(missing))):
+        append_history_entry(
+            state={"status": "running", "iteration": 0, "history": []},
+            entry=make_history_entry(demoted=[_DEMOTION]),
+        )
+
+
 def test_main_append_history_returns_updated_state_json(tmp_path, capsys) -> None:
     state_path = tmp_path / "state.json"
     state_path.write_text('{"status":"running","history":[],"iteration":0}\n', encoding="utf-8")

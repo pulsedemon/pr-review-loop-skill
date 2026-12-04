@@ -26,7 +26,7 @@ Optional:
   earlier_demoted:                each earlier history entry's `demoted` list, as stored; the
                                   objection check counts them with `demoted`
 
-A malformed demoted list or entry exits 2 (pr_loop_state.validate_demoted).
+A malformed demoted list or entry exits 2.
 
 Emits a single JSON object on stdout with:
 
@@ -49,7 +49,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from finding_contract import annotate_evidence_failure  # noqa: E402
 from finding_matcher import LINE_WINDOW  # noqa: E402
 from finding_matcher import is_match as _is_match  # noqa: E402
-from pr_loop_state import StateValidationError, validate_demoted  # noqa: E402
+from pr_loop_state import StateValidationError, validate_history_field  # noqa: E402
 
 # Cap on file size for _verify_evidence reads. finding_evidence.file is sourced
 # from LLM-produced JSON; without a cap, a multi-GB lockfile or generated asset
@@ -319,9 +319,9 @@ def main() -> int:
     if not isinstance(earlier, list):
         _die("'earlier_demoted' must be list")
     try:
-        validate_demoted(data["demoted"])
+        validate_history_field("demoted", data["demoted"], "demoted")
         for i, demoted in enumerate(earlier):
-            validate_demoted(demoted, f"earlier_demoted[{i}]")
+            validate_history_field("demoted", demoted, f"earlier_demoted[{i}]")
     except StateValidationError as e:
         _die(str(e))
     objections = [d for demoted in earlier for d in demoted] + data["demoted"]

@@ -280,6 +280,7 @@ def _stored(**entry) -> dict:
         ({}, "'history' must be a list"),
         (_stored(findings=None), "history[1].findings must be a list"),
         (_stored(findings=[None]), "history[1].findings entries must be objects"),
+        (_stored(addressed=[None]), "history[1].addressed[0]"),
         (_stored(addressed=None), "history[1].addressed must be a list"),
         (_stored(deferred=None), "history[1].deferred must be a list"),
     ],

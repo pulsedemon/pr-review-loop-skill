@@ -72,10 +72,10 @@ load test_helper
   grep -qF 'last_ci_status.json' "${REPO_ROOT}/docs/step5-summary.md"
 }
 
-@test "the no-commit approval path keeps its decline notes" {
+@test "the no-commit approval rule requires recording decline notes" {
   # later panels read decline notes through loop_history; an approval entry that
   # drops them lets a declined finding come back if feedback reopens the panel.
-  grep -qF 'plus any `addressed` decline notes; omit `addressed` only when it is empty' "${REPO_ROOT}/SKILL.md"
+  grep -F -- '- On the §4d.1 SUCCESS path' "${REPO_ROOT}/SKILL.md" | grep -qF 'plus any `addressed` decline notes; omit `addressed` only when it is empty'
 }
 
 @test "iteration summary lines read each iteration's merged result from history" {

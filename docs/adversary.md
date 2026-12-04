@@ -63,11 +63,15 @@ write `shallow_approval_adversary_runs`, `shallow_blocker`, or
 Only runs when §4d.0 returned findings. Invoke `scripts/promote_findings.py` once, passing the panel and adversary finding lists separately so the script handles both the matcher merge and the three promotion paths:
 
 ```bash
+set -o pipefail
 jq --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjson dem "$demoted" \
-  '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, earlier_demoted:[.history | if type == "array" then .[] else error("history must be an array") end | select(has("demoted")) | .demoted]}' \
+  '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, earlier_demoted:[.history | if type == "array" then .[] else error("history must be an array") end | if type == "object" then select(has("demoted")) else error("history entry must be an object") end | .demoted]}' \
   "$(git rev-parse --git-dir)/pr-loop/state.json" \
-  | python3 "$SKILL_ROOT/scripts/promote_findings.py"
+  | python3 "$SKILL_ROOT/scripts/promote_findings.py" \
+  | jq --argjson addressed "$panel_addressed" '.addressed += ($addressed | map(strings))'
 ```
+
+The final filter retains the notes from the panel’s `addressed` list. The promotion script recomputes its structured records.
 
 The script:
 
