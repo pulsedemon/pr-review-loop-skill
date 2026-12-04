@@ -43,7 +43,7 @@ def _regen_schema(text: str, cap: int) -> str:
     # instead of letting the surgical regex silently miss.
     try:
         data = json.loads(text)
-    except json.JSONDecodeError as e:
+    except ValueError as e:
         generator_io.fail(
             f"regen_adversary_caps: templates/state.schema.json is not valid JSON: {e}"
         )

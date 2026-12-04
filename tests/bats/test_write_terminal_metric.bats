@@ -57,6 +57,18 @@ EOF
   [[ "$(jq -r .iteration .git/pr-loop/state.json)" == "1" ]]
 }
 
+@test "write_terminal_metric completes setup errors without the state schema" {
+  copy_skill_tree
+  mv "${BATS_TEST_TMPDIR}/skill/templates/state.schema.json" "${BATS_TEST_TMPDIR}/disabled-schema.json"
+  cat > .git/pr-loop/state.json <<'EOF'
+{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"status":"running","history":[]}
+EOF
+  TERMINAL_STATUS=SETUP_ERROR run bash "${BATS_TEST_TMPDIR}/skill/scripts/write_terminal_metric.sh"
+  [[ "$status" -eq 0 ]]
+  jq -e '.status == "setup_error" and (.completed_at | type == "string")' .git/pr-loop/state.json
+  jq -e '.terminal_status == "SETUP_ERROR"' .git/pr-loop/metrics.jsonl
+}
+
 @test "write_terminal_metric rejects a misspelled status before marking state" {
   cat > .git/pr-loop/state.json <<'EOF'
 {"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":1,"status":"running","history":[]}

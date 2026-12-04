@@ -44,6 +44,15 @@ _META = {
 }
 
 
+@pytest.fixture
+def isolated_schema_path(tmp_path, monkeypatch):
+    path = tmp_path / "state.schema.json"
+    monkeypatch.setattr("pr_loop_state.STATE_SCHEMA_PATH", path)
+    _schema_at.cache_clear()
+    yield path
+    _schema_at.cache_clear()
+
+
 @pytest.mark.parametrize("completed", [0, 1])
 def test_resume_decision_starts_after_completed_iterations(completed: int) -> None:
     state = {
@@ -130,9 +139,17 @@ def test_resume_decision_rejects_inconsistent_state(updates: dict) -> None:
         resume_decision(state=state, current_head="initial", remote_head="initial")
 
 
-def test_main_resume_decision_reads_without_writing(tmp_path, capsys) -> None:
+def test_main_resume_decision_reads_without_writing(tmp_path, capsys, isolated_schema_path) -> None:
     path = tmp_path / "state.json"
-    original = '{"iteration": 0, "max_iterations": 2, "initial_head_sha": "head", "history": []}\n'
+    original = json.dumps(
+        {
+            "iteration": 1,
+            "max_iterations": 2,
+            "history": [
+                make_history_entry(iteration=1, ci_status="pending", head_sha_after="head")
+            ],
+        }
+    )
     path.write_text(original)
 
     assert (
@@ -149,7 +166,7 @@ def test_main_resume_decision_reads_without_writing(tmp_path, capsys) -> None:
         )
         == 0
     )
-    assert json.loads(capsys.readouterr().out)["next_iteration"] == 1
+    assert json.loads(capsys.readouterr().out)["next_iteration"] == 2
     assert path.read_text() == original
 
 
@@ -1362,15 +1379,70 @@ def test_precommit_check_accepts_notes_and_rejects_failed_promotions(monkeypatch
     assert "addressed[0]" in capsys.readouterr().err
 
 
-def test_append_reports_a_missing_history_schema(tmp_path, monkeypatch) -> None:
-    missing = tmp_path / "state.schema.json"
-    monkeypatch.setattr("pr_loop_state.STATE_SCHEMA_PATH", missing)
-    _schema_at.cache_clear()
-    with pytest.raises(StateValidationError, match=re.escape(str(missing))):
-        append_history_entry(
-            state={"status": "running", "iteration": 0, "history": []},
-            entry=make_history_entry(demoted=[_DEMOTION]),
+def test_main_completion_marker_reads_without_schema(
+    tmp_path, capsys, isolated_schema_path
+) -> None:
+    path = tmp_path / "state.json"
+    path.write_text('{"status":"success","completed_at":"2026-08-19T00:00:00Z"}')
+
+    assert _main(["completion-marker", "--state", str(path)]) == 0
+    assert json.loads(capsys.readouterr().out) is True
+
+
+@pytest.mark.parametrize("command", ["append-history", "terminal-metric"])
+def test_main_reports_missing_schema(command, tmp_path, capsys, isolated_schema_path) -> None:
+    path = tmp_path / "state.json"
+    original = '{"status":"running","iteration":0,"history":[]}'
+    path.write_text(original)
+    args = (
+        ["--input-json", json.dumps({"entry": make_history_entry()})]
+        if command == "append-history"
+        else ["--terminal-status", "SUCCESS", "--timestamp", "2026-08-19T00:00:00Z"]
+    )
+
+    assert _main([command, "--state", str(path), *args]) == 2
+    assert str(isolated_schema_path) in capsys.readouterr().err
+    assert path.read_text() == original
+
+
+@pytest.mark.parametrize("enum", [_MISSING, "skipped"], ids=["missing", "string"])
+def test_append_reports_invalid_ci_enum(enum, tmp_path, capsys, isolated_schema_path) -> None:
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    ci_status = schema["properties"]["history"]["items"]["properties"]["ci_status"]
+    if enum is _MISSING:
+        del ci_status["enum"]
+    else:
+        ci_status["enum"] = enum
+    isolated_schema_path.write_text(json.dumps(schema))
+    path = tmp_path / "state.json"
+    original = '{"status":"running","iteration":0,"history":[]}'
+    path.write_text(original)
+
+    entry = make_history_entry(ci_status="skip" if enum == "skipped" else "skipped")
+    assert (
+        _main(
+            ["append-history", "--state", str(path), "--input-json", json.dumps({"entry": entry})]
         )
+        == 2
+    )
+    error = capsys.readouterr().err
+    assert str(isolated_schema_path) in error
+    assert "/ci_status/enum" in error
+    assert path.read_text() == original
+
+
+def test_validate_addressed_reports_unresolved_provenance(
+    monkeypatch, capsys, isolated_schema_path
+) -> None:
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    del schema["$defs"]["promotion_provenance"]
+    isolated_schema_path.write_text(json.dumps(schema))
+    monkeypatch.setattr("sys.stdin", io.StringIO('["a valid legacy note"]'))
+
+    assert _main(["validate-addressed"]) == 2
+    error = capsys.readouterr().err
+    assert str(isolated_schema_path) in error
+    assert "/$defs/promotion_provenance" in error
 
 
 def test_main_append_history_returns_updated_state_json(tmp_path, capsys) -> None:
@@ -1794,7 +1866,6 @@ def test_schema_admits_fixed_suggestion_and_nit_records(record: dict) -> None:
 
 
 def test_append_history_entry_accepts_dry_run_complete_status() -> None:
-    """the §4c dry-run exit records this status."""
     updated = append_history_entry(
         state={"status": "running", "iteration": 1, "history": []},
         entry=make_history_entry(),

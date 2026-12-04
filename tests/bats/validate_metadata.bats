@@ -16,6 +16,14 @@ load test_helper
   [[ "$output" == *"invalid JSON"* ]]
 }
 
+@test "validate_metadata reports schema integer decode errors" {
+  copy_skill_tree
+  python3 -c 'print("{\"minimum\":" + "1" * 641 + "}")' > "${BATS_TEST_TMPDIR}/skill/templates/state.schema.json"
+  PYTHONINTMAXSTRDIGITS=640 run python3 "${BATS_TEST_TMPDIR}/skill/scripts/validate_metadata.py"
+  [[ "$status" -eq 1 ]]
+  [[ "$output" == *"state.schema.json: invalid JSON"*"641 digits"* ]]
+}
+
 @test "validate_metadata fails when SKILL.md version is missing" {
   copy_skill_tree
   # Strip the version: line from the frontmatter

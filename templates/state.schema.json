@@ -37,7 +37,7 @@
         "source_reviewers": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Personas whose findings matched and triggered the promotion. For adversary-endorsed promotion this is the adversary plus any panel personas whose suggestion was endorsed."
+          "description": "Personas that raised the suggestion. For adversary-endorsed promotion this is the adversary plus any panel personas whose suggestion was endorsed."
         }
       }
     }

@@ -96,6 +96,18 @@ def test_check_clean_tree_exits_zero(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
+def test_check_reports_integer_decode_limit(tmp_path: Path, monkeypatch) -> None:
+    paths = _seed(tmp_path)
+    paths["schema"].write_text('{"minimum":' + "1" * 641 + "}")
+    monkeypatch.setenv("PYTHONINTMAXSTRDIGITS", "640")
+
+    result = _run(paths, "--check")
+
+    assert result.returncode == 3
+    assert "state.schema.json is not valid JSON" in result.stderr
+    assert "641 digits" in result.stderr
+
+
 def test_check_drifted_schema_exits_five(tmp_path: Path) -> None:
     paths = _seed(tmp_path, cap=2)
     text = paths["schema"].read_text().replace('"maximum": 2', '"maximum": 3', 1)
