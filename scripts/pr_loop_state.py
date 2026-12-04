@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urldefrag, urljoin
+from urllib.parse import unquote, urljoin, urlsplit
 
 from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
 from finding_contract import classification_error, owners
@@ -22,10 +22,17 @@ from jsonschema import Draft202012Validator
 from jsonschema import exceptions as schema_errors
 from select_panel import full_panel_selection
 
-# jsonschema before 4.18 exposes its own resolver error without referencing.
-if "RefResolutionError" in vars(schema_errors):
+# jsonschema before 4.18 exposes its own resolver without referencing.
+_LEGACY_SCHEMA_RESOLVER = "RefResolutionError" in vars(schema_errors)
+if _LEGACY_SCHEMA_RESOLVER:
+    from jsonschema import RefResolver
     from jsonschema.exceptions import RefResolutionError as SchemaReferenceError
+
+    class _InstalledSchemaResolver(RefResolver):
+        def resolve_remote(self, uri):
+            raise SchemaReferenceError(f"resource {uri!r} is outside the installed schema")
 else:
+    from referencing import Registry
     from referencing.exceptions import Unresolvable as SchemaReferenceError
 
 STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
@@ -94,14 +101,27 @@ _SCHEMA_VALUES = (
 )
 
 
-def _schema_locations(schema: Any) -> Iterator[tuple[str, str, Any]]:
+def _schema_uri(base_uri: str, value: str, pointer: str) -> tuple[str, str]:
+    if value.startswith("#"):
+        return base_uri, value[1:]
+    try:
+        parsed = urlsplit(urljoin(base_uri, value))
+    except ValueError as exc:
+        raise StateValidationError(
+            f"{STATE_SCHEMA_PATH}: invalid URI {value!r} at {pointer}: {exc}"
+        ) from exc
+    return parsed._replace(fragment="").geturl(), parsed.fragment
+
+
+def _schema_locations(schema: Any) -> Iterator[tuple[str, str, Any, bool]]:
     """walk schema-bearing keywords, leaving annotation data untouched."""
     pending = [("", "", schema)]
     while pending:
         pointer, base_uri, node = pending.pop()
-        if isinstance(node, dict) and "$id" in node:
-            base_uri = urldefrag(urljoin(base_uri, node["$id"]))[0]
-        yield pointer, base_uri, node
+        identifier = node.get("$id") if isinstance(node, dict) else None
+        if identifier is not None:
+            base_uri, _ = _schema_uri(base_uri, identifier, f"{pointer}/$id")
+        yield pointer, base_uri, node, not pointer or identifier is not None
         if not isinstance(node, dict):
             continue
         for keyword in _SCHEMA_VALUES:
@@ -122,9 +142,9 @@ def _check_local_schema_references(schema: Any) -> None:
     resources = {}
     anchors = set()
     references = []
-    for pointer, base_uri, node in _schema_locations(schema):
+    for pointer, base_uri, node, is_resource in _schema_locations(schema):
         locations.add(pointer)
-        if not pointer or isinstance(node, dict) and "$id" in node:
+        if is_resource:
             resources[base_uri] = pointer
         if not isinstance(node, dict):
             continue
@@ -133,21 +153,19 @@ def _check_local_schema_references(schema: Any) -> None:
                 anchors.add((base_uri, node[keyword]))
         for keyword in ("$ref", "$dynamicRef"):
             if keyword in node:
-                references.append((base_uri, node[keyword]))
+                references.append((base_uri, node[keyword], f"{pointer}/{keyword}"))
 
-    for base_uri, reference in references:
-        if reference.startswith("#"):
-            uri = base_uri
-            fragment = reference[1:]
-        else:
-            uri, fragment = urldefrag(urljoin(base_uri, reference))
+    for base_uri, reference, pointer in references:
+        uri, fragment = _schema_uri(base_uri, reference, pointer)
         if uri not in resources:
-            continue
-        fragment = unquote(fragment)
+            raise StateValidationError(
+                f"{STATE_SCHEMA_PATH}: schema reference {reference!r} "
+                "points outside the installed schema"
+            )
         if fragment and not fragment.startswith("/"):
             declared = (uri, fragment) in anchors
         else:
-            declared = resources[uri] + fragment in locations
+            declared = resources[uri] + unquote(fragment) in locations
         if not declared:
             raise StateValidationError(
                 f"{STATE_SCHEMA_PATH}: unresolved schema reference {reference!r}"
@@ -160,7 +178,7 @@ def _schema_at(pointer: str) -> Any:
     if not pointer:
         try:
             schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+        except (OSError, RecursionError, ValueError) as exc:
             raise StateValidationError(
                 f"failed to read state schema {STATE_SCHEMA_PATH}: {exc}"
             ) from exc
@@ -169,6 +187,10 @@ def _schema_at(pointer: str) -> Any:
         except schema_errors.SchemaError as exc:
             pointer = "/" + "/".join(map(str, exc.absolute_path))
             raise StateValidationError(f"{STATE_SCHEMA_PATH}: {pointer}: {exc.message}") from exc
+        except RecursionError as exc:
+            raise StateValidationError(
+                f"{STATE_SCHEMA_PATH}: exceeds schema recursion limit"
+            ) from exc
         _check_local_schema_references(schema)
         return schema
     node = _schema_at("")
@@ -377,11 +399,19 @@ def validate_history_field(field: str, value: Any, label: str, *, item: bool = F
     pointer = f"{_HISTORY_PROPERTIES}/{field}"
     if item:
         pointer += "/items"
-    field_schema = _schema_at(pointer)
-    # the root supplies the reference base when validating against the field schema.
-    validator = Draft202012Validator(schema).evolve(schema=field_schema)
+    if _LEGACY_SCHEMA_RESOLVER:
+        resources = {
+            uri: node for _, uri, node, is_resource in _schema_locations(schema) if is_resource
+        }
+        validator = Draft202012Validator(
+            schema, resolver=_InstalledSchemaResolver.from_schema(schema, store=resources)
+        )
+    else:
+        validator = Draft202012Validator(schema, registry=Registry())
+    # resolving through the document retains the field's resource base URI.
+    field_validator = validator.evolve(schema={"$ref": f"#{pointer}"})
     try:
-        error = schema_errors.best_match(validator.iter_errors(value))
+        error = schema_errors.best_match(field_validator.iter_errors(value))
     except SchemaReferenceError as exc:
         reference = getattr(exc, "ref", None) or str(exc)
         raise StateValidationError(

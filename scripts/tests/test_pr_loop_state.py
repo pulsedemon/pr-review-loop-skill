@@ -1467,6 +1467,10 @@ def _provenance_reference(schema, field):
         "wrong_resource",
         "absolute_ref",
         "dynamic_ref",
+        "invalid_uri",
+        "invalid_id",
+        "encoded_slash",
+        "encoded_anchor",
     ],
 )
 def test_validate_addressed_reports_invalid_provenance(
@@ -1488,14 +1492,22 @@ def test_validate_addressed_reports_invalid_provenance(
         schema["$id"] = "urn:pr-loop:state"
         expected = "urn:pr-loop:state#/$defs/missing"
         _provenance_reference(schema, "addressed")["$ref"] = expected
+    elif fault == "invalid_id":
+        expected = "https://[#"
+        _provenance_reference(schema, "addressed")["$id"] = expected
     else:
         reference = _provenance_reference(schema, "addressed")
+        if fault == "encoded_anchor":
+            schema["$defs"]["promotion_provenance"]["$anchor"] = "promotion"
         expected = reference["$ref"] = {
             "non_schema_target": "#/required",
             "missing_anchor": "#missing",
             "negative_index": _NEGATIVE_SCHEMA_INDEX,
             "nonnumeric_index": "#/$defs/promotion_provenance/required/file",
             "property_map": "#/$defs/promotion_provenance/properties",
+            "invalid_uri": "https://[broken#target",
+            "encoded_slash": "#%2F$defs/promotion_provenance",
+            "encoded_anchor": "#prom%6Ftion",
         }[fault]
     isolated_schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr("sys.stdin", io.StringIO("[]"))
@@ -1516,14 +1528,14 @@ def test_validate_addressed_resolves_named_provenance(monkeypatch, isolated_sche
     assert _main(["validate-addressed"]) == 0
 
 
-@pytest.mark.parametrize("reference", ["#contained", "#/$defs/contained"])
+@pytest.mark.parametrize("reference", ["#contained", "#/$defs/a~0~1%20b"])
 def test_empty_addressed_resolves_targets_in_the_containing_resource(
     reference, monkeypatch, isolated_schema_path
 ) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
     branch = _provenance_reference(schema, "addressed")
     branch["$id"] = "urn:pr-loop:embedded"
-    branch["$defs"] = {"contained": {"$anchor": "contained", "type": "object"}}
+    branch["$defs"] = {"a~/ b": {"$dynamicAnchor": "contained", "type": "object"}}
     branch["$ref"] = reference
     isolated_schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr("sys.stdin", io.StringIO("[]"))
@@ -1540,11 +1552,18 @@ def test_schema_examples_do_not_supply_local_references(monkeypatch, isolated_sc
     assert _main(["validate-addressed"]) == 0
 
 
+@pytest.mark.parametrize("phase", ["metaschema", "instance"])
 def test_validate_addressed_reports_recursive_schema(
-    monkeypatch, capsys, isolated_schema_path
+    phase, monkeypatch, capsys, isolated_schema_path
 ) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
-    schema["$defs"]["promotion_provenance"]["$ref"] = "#/$defs/promotion_provenance"
+    if phase == "metaschema":
+        nested = True
+        for _ in range(sys.getrecursionlimit() // 3):
+            nested = {"not": nested}
+        schema["$defs"]["too_deep"] = nested
+    else:
+        schema["$defs"]["promotion_provenance"]["$ref"] = "#/$defs/promotion_provenance"
     isolated_schema_path.write_text(json.dumps(schema))
     record = {
         **_FAILED_EVIDENCE,
@@ -1557,14 +1576,14 @@ def test_validate_addressed_reports_recursive_schema(
     assert _main(["validate-addressed"]) == 2
     error = capsys.readouterr().err
     assert str(isolated_schema_path) in error
-    assert "/addressed exceeds schema recursion limit" in error
+    assert "exceeds schema recursion limit" in error
 
 
 def test_validate_addressed_reports_reference_failure_during_validation(
-    tmp_path, monkeypatch, capsys, isolated_schema_path
+    monkeypatch, capsys, isolated_schema_path
 ) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
-    _provenance_reference(schema, "addressed")["$ref"] = (tmp_path / "missing-schema.json").as_uri()
+    del schema["properties"]["history"]["items"]["properties"]["addressed"]
     isolated_schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr("sys.stdin", io.StringIO('["a valid legacy note"]'))
 
@@ -1574,13 +1593,42 @@ def test_validate_addressed_reports_reference_failure_during_validation(
     assert "has an unresolved schema reference" in error
 
 
+def test_schema_rejects_references_outside_its_resources(
+    tmp_path, monkeypatch, capsys, isolated_schema_path
+) -> None:
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    _provenance_reference(schema, "addressed")["$ref"] = (tmp_path / "other-schema.json").as_uri()
+    isolated_schema_path.write_text(json.dumps(schema))
+    monkeypatch.setattr("sys.stdin", io.StringIO("[]"))
+
+    assert _main(["validate-addressed"]) == 2
+    assert "points outside the installed schema" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("field", ["addressed", "deferred"])
+def test_append_history_validates_against_the_field_resource(field, isolated_schema_path) -> None:
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    history = schema["properties"]["history"]["items"]["properties"]
+    history[field]["$id"] = "urn:pr-loop:field"
+    history[field]["$defs"] = {"promotion_provenance": {"type": "object", "required": ["details"]}}
+    isolated_schema_path.write_text(json.dumps(schema))
+    state = {"status": "running", "iteration": 0, "history": []}
+    record = {"details": "from the embedded resource"}
+
+    updated = append_history_entry(state=state, entry=make_history_entry(**{field: [record]}))
+    assert updated["history"][0][field] == [record]
+    with pytest.raises(StateValidationError, match=re.escape(f"{field}[0]")):
+        append_history_entry(state=state, entry=make_history_entry(**{field: [_FAILED_EVIDENCE]}))
+
+
 @pytest.mark.parametrize(
-    "invalid_reference", ["#$defs/promotion_provenance", _NEGATIVE_SCHEMA_INDEX]
+    "invalid_reference", ["#$defs/promotion_provenance", _NEGATIVE_SCHEMA_INDEX, "#prom%6Ftion"]
 )
 def test_append_rejects_unresolved_deferred_reference(
     invalid_reference, tmp_path, capsys, isolated_schema_path
 ) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    schema["$defs"]["promotion_provenance"]["$anchor"] = "promotion"
     _provenance_reference(schema, "deferred")["$ref"] = invalid_reference
     isolated_schema_path.write_text(json.dumps(schema))
     path = tmp_path / "state.json"
