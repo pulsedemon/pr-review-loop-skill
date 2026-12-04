@@ -496,6 +496,39 @@ PY
   [[ "$(jq '.suggestions | length' <<<"$output")" -eq 2 ]]
 }
 
+@test "integral-float objections use the exact distance to integer evidence lines" {
+  cd "$BATS_TEST_TMPDIR"
+  printf 'symbol\n%.0s' {1..7} > source.txt
+  local huge_line line demoted_line input
+  huge_line=$(python3 -c 'print(10**400)')
+  for line in 6 7 "$huge_line" 1152921504606846982; do
+    demoted_line=1.0
+    if [[ "$line" == 1152921504606846982 ]]; then
+      # float subtraction rounds this six-line distance to zero
+      demoted_line=1152921504606846976.0
+    fi
+    input='{
+      "findings": [{
+        "reviewer":"adversary","severity":"suggestion","scope":"in_scope",
+        "file":"source.txt","line":1,"summary":"example","detail":"detail",
+        "source_reviewers":["adversary"],
+        "finding_evidence":{"file":"source.txt","line":'"$line"',"symbol":"symbol"}
+      }],
+      "suggestion_promotion_threshold":0,"adversary_promotion":false,"adversary_solo_promotion":true,
+      "demoted":[{"file":"source.txt","line":'"$demoted_line"',"summary":"example","reviewer":"tests","reason":"not_a_problem"}]
+    }'
+    run promote "$input"
+    [[ "$status" -eq 0 ]]
+    case "$line" in
+      6) jq -e '(.suggestions | length) == 1 and .blockers == []' <<<"$output" ;;
+      7) jq -e '(.blockers | length) == 1 and .addressed[0].promotion_reason == "evidence_gated_solo_adversary"' <<<"$output" ;;
+      *) jq -e '.blockers == [] and .addressed == [] and (.deferred | length) == 1
+           and .deferred[0].promotion_reason == "evidence_verification_failed"
+           and (.deferred[0].summary | contains("out of bounds"))' <<<"$output" ;;
+    esac
+  done
+}
+
 @test "an earlier_demoted object instead of a list of lists stops synthesis" {
   bats_require_minimum_version 1.5.0
   local input='{
@@ -578,26 +611,50 @@ PY
 }
 
 @test "adversary re-synthesis retains panel notes alongside recomputed promotions" {
+  bats_require_minimum_version 1.5.0
   make_tmp_repo
   mkdir -p .git/pr-loop
   echo '{"history":[],"adversary_promotion":true,"adversary_solo_promotion":false,"suggestion_promotion_threshold":0}' > .git/pr-loop/state.json
   local command
   command=$(awk '/^## §4d.0.5 / { section=1 } section && /^```bash$/ { code=1; next } code && /^```$/ { exit } code' "${REPO_ROOT}/docs/adversary.md")
   export SKILL_ROOT="$REPO_ROOT" demoted='[]'
-  export panel_addressed='["declined: no location: verified",{"summary":"old promotion"}]'
+  export panel_addressed='["declined: no location: verified",{"file":"b.py","line":8,"summary":"old promotion","promoted_from":"suggestion","promoted_by":"multi-persona","source_reviewers":["tests","correctness"]}]'
   export panel_findings='[{"file":"a.py","line":7,"severity":"suggestion","scope":"in_scope","summary":"wrong result","detail":"returns zero","source_reviewers":["tests"]}]'
   export adversary_findings
   adversary_findings=$(jq '.[0].source_reviewers = ["adversary"]' <<<"$panel_findings")
   run bash -c "$command"
   [[ "$status" -eq 0 ]]
+  [[ -n "$output" ]]
   jq -e '.addressed | length == 2
     and any(. == "declined: no location: verified")
     and any(.[] | objects; .summary == "wrong result" and .promotion_reason == "adversary_endorsed")' <<<"$output"
 
-  panel_addressed=$(jq -n --argjson notes "$panel_addressed" '{addressed:$notes}')
+  panel_addressed='[]'
   run bash -c "$command"
+  [[ "$status" -eq 0 ]]
+  [[ -n "$output" ]]
+  jq -e '.addressed | length == 1 and .[0].promotion_reason == "adversary_endorsed"' <<<"$output"
+
+  assert_rejected_notes() {
+    panel_addressed=$1
+    run --separate-stderr bash -c "$command"
+    [[ "$status" -eq 2 ]]
+    [[ -z "$output" ]]
+    [[ "$stderr" == "pr_loop_state: $2"* ]]
+    [[ "$stderr" != *Traceback* ]]
+  }
+  assert_rejected_notes '[["declined"]]' 'addressed[0]:'
+  assert_rejected_notes '["declined",{}]' 'addressed[1]:'
+  assert_rejected_notes '{}' 'addressed:'
+  export PYTHONINTMAXSTRDIGITS=4300
+  assert_rejected_notes "$(printf '[%04500d]' 1 | tr 0 9)" 'failed to parse addressed JSON'
+
+  panel_addressed='[]'
+  panel_findings='{}'
+  run --separate-stderr bash -c "$command"
   [[ "$status" -ne 0 ]]
-  [[ "$output" == *"panel_addressed must be an array"* ]]
+  [[ -z "$output" ]]
+  [[ "$stderr" == *panel_findings* ]]
 }
 
 @test "solo-adversary gate passes when objection is in a different file" {

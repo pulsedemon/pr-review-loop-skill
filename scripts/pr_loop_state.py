@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
-from finding_contract import owners
+from finding_contract import classification_error, owners
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
@@ -381,15 +381,11 @@ def apply_pr_scope_update(
 ) -> dict[str, Any]:
     """Return a copy of state with the Step 3.5 pr_scope block updated."""
 
-    if not isinstance(state, dict):
-        raise StateValidationError("state must be an object")
     _validate_optional_status(status)
     updated = json_deep_copy(state)
     if pr_scope is None:
         updated.pop("pr_scope", None)
     else:
-        if not isinstance(pr_scope, dict):
-            raise StateValidationError("pr_scope update must be an object or null")
         _validate_pr_scope_update(pr_scope)
         updated["pr_scope"] = json_deep_copy(pr_scope)
     if status is not None:
@@ -413,10 +409,6 @@ def append_history_entry(
 ) -> dict[str, Any]:
     """Append one history[] entry and advance the top-level iteration counter."""
 
-    if not isinstance(state, dict):
-        raise StateValidationError("state must be an object")
-    if not isinstance(entry, dict):
-        raise StateValidationError("history entry must be an object")
     ledger = state.get("comment_ledger", [])
     has_reviewed_comments = "human_comments" in entry and not state.get("dry_run", False)
     if comment_updates is not None or has_reviewed_comments:
@@ -437,7 +429,7 @@ def append_history_entry(
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
     _validate_panel_selection(entry["panel_selection"])
-    for field in ("demoted", "addressed"):
+    for field in ("demoted", "addressed", "deferred"):
         if field in entry:
             validate_history_field(field, entry[field], field)
     if "reviewers_completed" in entry:
@@ -574,14 +566,15 @@ def _objects(value: Any, label: str) -> list[dict[str, Any]]:
     return value
 
 
-def _fixed_item(record: dict[str, Any], iteration: Any, commit: Any) -> dict[str, Any]:
-    if not isinstance(record.get("summary"), str):
-        raise StateValidationError(f"history[{iteration}] fixed finding requires a string summary")
+def _fixed_item(
+    record: dict[str, Any], iteration: Any, commit: Any, reviewers: set[str]
+) -> dict[str, Any]:
     item: dict[str, Any] = {"iteration": iteration, "commit": commit, "summary": record["summary"]}
-    for key in ("file", "line", "detail", "suggested_fix"):
+    if record.get("reviewer") != "ci" and "detail" in record:
+        item["detail"] = record["detail"]
+    for key in ("file", "line", "suggested_fix"):
         if key in record:
             item[key] = record[key]
-    reviewers = owners(record)
     if reviewers:
         item["reviewers"] = sorted(reviewers)
     return item
@@ -597,7 +590,11 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
     for entry in _objects(state.get("history"), "state.json field 'history'"):
         iteration = entry.get("iteration")
         validate_history_field("iteration", iteration, "history entry iteration")
-        findings = _objects(entry.get("findings"), f"history[{iteration}].findings")
+        label = f"history[{iteration}].findings"
+        findings = _list(entry.get("findings"), label)
+        for index, finding in enumerate(findings):
+            if reason := classification_error(finding):
+                raise StateValidationError(f"{label}[{index}]: {reason}")
         if "demoted" in entry:
             validate_history_field("demoted", entry["demoted"], f"history[{iteration}].demoted")
             out["demoted"].extend({"iteration": iteration, **record} for record in entry["demoted"])
@@ -618,10 +615,9 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
             else:
                 validate_history_field("addressed", value, label, item=True)
                 fixed_records.append(value)
-        out["deferred"].extend(
-            {"iteration": iteration, "entry": d}
-            for d in _list(entry.get("deferred", []), f"history[{iteration}].deferred")
-        )
+        if "deferred" in entry:
+            validate_history_field("deferred", entry["deferred"], f"history[{iteration}].deferred")
+            out["deferred"].extend({"iteration": iteration, "entry": d} for d in entry["deferred"])
 
         _validate_heads(entry)
         commit = entry["head_sha_after"]
@@ -629,7 +625,7 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
             continue
         for f in findings:
             if f.get("severity") == "blocker" and f.get("scope") == "in_scope":
-                out["fixed"].append(_fixed_item(f, iteration, commit))
+                out["fixed"].append(_fixed_item(f, iteration, commit, owners(f)))
         for record in fixed_records:
             # promotions come only from in-scope findings; a required fix can be either scope
             matches = [
@@ -639,8 +635,11 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
                 and f.get("severity") == record.get("promoted_from", record.get("fixed_from"))
                 and all(f.get(k) == record.get(k) for k in ("file", "line", "summary"))
             ]
-            source = matches[0] if len(matches) == 1 else record
-            out["fixed"].append(_fixed_item(source, iteration, commit))
+            reviewers = owners(record)
+            if len(matches) == 1:
+                record = matches[0]
+                reviewers.update(owners(record))
+            out["fixed"].append(_fixed_item(record, iteration, commit, reviewers))
     return out
 
 
@@ -987,7 +986,7 @@ def write_state_file(path: str | Path, payload: dict[str, Any]) -> None:
 def _load_json_arg(raw: str, label: str) -> Any:
     try:
         return json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except ValueError as exc:
         raise StateValidationError(f"failed to parse {label} JSON ({exc})") from exc
 
 
@@ -996,7 +995,7 @@ def _load_append_json_arg(raw: str, label: str) -> Any:
         return _load_json_arg(raw, label)
     try:
         return json.load(sys.stdin)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except ValueError as exc:
         raise StateValidationError(f"failed to parse {label} JSON ({exc})") from exc
 
 

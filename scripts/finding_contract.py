@@ -1,19 +1,5 @@
 #!/usr/bin/env python3
-"""Shape checks for a finding persisted in `history[].findings`.
-
-The contract itself is canonical in `templates/state.schema.json`; this module
-is the runtime reading of it, shared by the scripts that re-read history[]
-after the fact (`check_exit_conditions.py`, `collect_open_findings.py`,
-`select_panel.py`).
-
-The first two make decisions by *matching* persisted findings, and both are
-harmed by silently dropping a malformed one: a smaller reconstructed set fires
-NO_PROGRESS on a blocker set that really shrank, or hides a still-open
-suggestion from the terminal summary. So anything either filter reads is
-validated here, and they treat a failure as "this entry is unusable" rather
-than skipping the item. `select_panel.py` runs no per-finding shape check; a
-malformed history entry or promotion record makes it rerun every persona.
-"""
+"""Shared checks for readers of persisted findings and promotion records."""
 
 import re
 
@@ -90,6 +76,35 @@ def well_formed(f: dict, *, owner_required: bool = True) -> bool:
     if f.get("severity") not in SEVERITIES or f.get("scope") not in SCOPES:
         return False
     return located_fields_ok(f)
+
+
+def classification_error(finding: object) -> str | None:
+    """accept historical source-only ownership when classifying a stored finding."""
+    if not isinstance(finding, dict):
+        return "expected an object"
+    if finding.get("severity") not in SEVERITIES:
+        return "missing or invalid severity"
+    if finding.get("scope") not in SCOPES:
+        return "missing or invalid scope"
+    if not isinstance(finding.get("summary"), str):
+        return "summary must be a string"
+    if "file" in finding and not isinstance(finding["file"], str):
+        return "file must be a string"
+    if "line" in finding:
+        line = finding["line"]
+        if type(line) is not int and not (isinstance(line, float) and line.is_integer()):
+            return "line must be an integer"
+    reviewer = finding.get("reviewer", "")
+    if not isinstance(reviewer, str):
+        return "reviewer must be a string"
+    sources = finding.get("source_reviewers", [])
+    if not isinstance(sources, list) or not all(isinstance(name, str) for name in sources):
+        return "source_reviewers must be a list of strings"
+    if any(not name.strip() for name in sources):
+        return "source_reviewers contains a blank owner"
+    if not reviewer.strip() and not sources:
+        return "expected an owner in reviewer or source_reviewers"
+    return None
 
 
 def well_formed_promotion(record: dict) -> bool:

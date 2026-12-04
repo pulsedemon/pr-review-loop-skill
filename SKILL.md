@@ -144,6 +144,7 @@ Before every iteration, send `{"phase":"entry"}` to `scripts/check_exit_conditio
 - Changed files: `git diff --name-only origin/<base>...HEAD`
 - Full PR body + linked tickets (parse URLs/keys from body: JIRA like `ABC-123`, GitHub issues like `#45`)
 - PR comments for the panel: fetch the complete envelope and run its comments-phase entry decision before selection. A failed fetch exits `REVIEW_INCOMPLETE`; `continue_full_panel` overrides delta selection. Persist the original reviewed envelope only through §4i. Canonical fetch, comparison, disposition, reply, append, and completion mechanics: [`docs/comment-handling.md`](docs/comment-handling.md). The §4d.0 adversary does not receive `human_comments`.
+- After the entry decisions, compute `loop_history` once with `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>`. On failure, surface stderr and exit `SETUP_ERROR` before dispatching any gate or panel reviewer.
 
 #### 4a.1. Delta-gate pre-pass (iterations ≥ 2)
 
@@ -154,9 +155,8 @@ When `delta_gate=true` and `iteration >= 2`, select a subset of the panel to run
 Launch the panel as one batch: build every persona's prompt first, then issue one subagent call per persona in `panel_selection.ran`, all inside a single message, and await results only after the last launch. Launches spread over several messages run serially, so a batch is one message. Apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). Stop waiting on the panel at the [reviewer budget](docs/reviewer-orchestration.md#reviewer-budget). When the host cannot spawn subagents in parallel, launch sequentially and keep those outputs independent until synthesis. On iteration 1, during a forced pre-approval full sweep, or when `delta_gate=false`, that list is the full panel, or the `approvers_required` subset if set. Each subagent receives:
 
 - PR metadata + body + linked ticket content
-- The diff
-- The changed file list, plus this iteration's head SHA (§4a); see [`reviewers/_working_tree_addendum.md`](reviewers/_working_tree_addendum.md)
-- Its persona prompt from `reviewers/<name>.md`, plus `loop_history` from `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>` (rules: [`reviewers/_loop_history_addendum.md`](reviewers/_loop_history_addendum.md)); if it exits nonzero, surface its stderr and exit `SETUP_ERROR` before dispatch
+- The diff, changed file list and this iteration's head SHA (§4a); see [`reviewers/_working_tree_addendum.md`](reviewers/_working_tree_addendum.md)
+- Its persona prompt from `reviewers/<name>.md` and the `loop_history` computed in §4a, including on a forced full sweep (rules in [the loop history addendum](reviewers/_loop_history_addendum.md))
 
 Each reviewer MUST return strict JSON matching `reviewers/output.schema.json` (object: `reviewer`, `verdict` ∈ {`approve`, `request_changes`, `comment`}, `findings[]`). The schema is canonical for required-vs-optional finding fields, including the `scope == "in_scope"` rule that requires `file`/`line`/`detail`. §4c validates each response with `scripts/validate_reviewer_output.py --reviewer <dispatched persona>` before synthesis; receipt and failure handling: [`docs/reviewer-orchestration.md`](docs/reviewer-orchestration.md#completed-reviewer-responses).
 
