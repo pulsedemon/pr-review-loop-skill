@@ -718,7 +718,10 @@ def test_cli_accepts_schema_integral_lines(state_file):
     f = dict(finding(), line=73.0, summary="missing input coverage")
     proc = run_cli(current(2, suggestions=[f]), state_file)
     assert proc.returncode == 0, proc.stderr
-    assert any(item.get("line") == 73 for item in json.loads(proc.stdout)["suggestions"])
+    item = next(
+        item for item in json.loads(proc.stdout)["suggestions"] if item["summary"] == f["summary"]
+    )
+    assert f"{item['file']}:{item['line']}" == "src/a.py:73"
 
 
 def test_cli_accepts_a_blocker_with_no_owner(state_file):
@@ -1192,15 +1195,28 @@ def test_forced_sweep_uses_only_a_valid_panel_roster(tmp_path, roster, remaining
     }
 
 
-@pytest.mark.parametrize("schema_body", [None, "true", json.dumps({"$id": EXPECTED_SCHEMA_ID})])
-def test_unusable_adversary_schema_preserves_the_open_finding(monkeypatch, tmp_path, schema_body):
+@pytest.mark.parametrize(
+    "schema_case", ["missing", "boolean", "id_only", "optional", "untyped_paths", "unresolved"]
+)
+def test_unusable_adversary_schema_preserves_the_open_finding(monkeypatch, tmp_path, schema_case):
     f = finding(reviewer="adversary")
     history = [entry(1, findings=[f])]
     payload = current(2, adversary=_ADVERSARY_APPROVAL)
     assert collect(payload, history)["suggestions"] == []
     schema_path = tmp_path / "schema.json"
-    if schema_body is not None:
-        schema_path.write_text(schema_body)
+    if schema_case != "missing":
+        schema = json.loads((SCRIPT.parent.parent / "reviewers/output.schema.json").read_text())
+        if schema_case == "boolean":
+            schema = True
+        elif schema_case == "id_only":
+            schema = {"$id": EXPECTED_SCHEMA_ID}
+        elif schema_case == "optional":
+            schema["required"].remove("findings")
+        elif schema_case == "untyped_paths":
+            del schema["properties"]["evidence"]["properties"]["files_read"]["items"]
+        else:
+            schema["properties"]["evidence"]["$ref"] = "#/$defs/missing"
+        schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr("validate_reviewer_output.SCHEMA_PATH", schema_path)
     monkeypatch.setattr(cof, "_adversary_validator", load_validator)
     assert summaries(collect(payload, history)["suggestions"]) == [f["summary"]]

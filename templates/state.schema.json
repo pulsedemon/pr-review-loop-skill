@@ -335,7 +335,7 @@
           },
           "ci_failed_checks": {
             "type": "array",
-            "description": "Failed check names from this iteration's ci_wait.sh visit. Required and non-empty when ci_status is \"failure\": §4d.1's CI_STUCK rule compares this iteration's names against the most recent earlier failure entry, so a failure entry that records none lets a permanently-red check keep looping. Optional on every other status.",
+            "description": "Failed check names from this iteration's ci_wait.sh visit. Required and nonempty when ci_status is \"failure\". See docs/exit-conditions.md for the CI_STUCK lookback.",
             "items": { "type": "string", "pattern": "\\S" }
           },
           "reviewer_errors": {

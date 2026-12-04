@@ -12,10 +12,13 @@ synthesize a replacement response.
 import argparse
 import json
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
-from jsonschema.exceptions import SchemaError
+from jsonschema.exceptions import SchemaError, ValidationError
+from referencing import Registry
+from referencing.exceptions import Unresolvable
 
 REPO = Path(__file__).resolve().parent.parent
 SCHEMA_PATH = REPO / "reviewers" / "output.schema.json"
@@ -42,6 +45,13 @@ def require_response_fields(schema: dict, fields: dict[str, str]) -> None:
             raise ValueError(f"schema must require {name!r} with type {field_type!r}")
 
 
+def response_errors(validator: Draft202012Validator, response: object) -> Iterator[ValidationError]:
+    try:
+        yield from validator.iter_errors(response)
+    except (Unresolvable, RecursionError) as exc:
+        raise ValueError(f"cannot resolve response schema: {exc}") from exc
+
+
 def load_validator() -> Draft202012Validator:
     schema = json.loads(SCHEMA_PATH.read_text())
     if not isinstance(schema, dict):
@@ -60,7 +70,14 @@ def load_validator() -> Draft202012Validator:
     require_response_fields(
         schema, {"reviewer": "string", "verdict": "string", "findings": "array"}
     )
-    return Draft202012Validator(schema)
+    evidence = schema["properties"].get("evidence")
+    if not isinstance(evidence, dict) or evidence.get("type") != "object":
+        raise ValueError("schema must define evidence as an object")
+    paths = evidence.get("properties", {}).get("files_read")
+    items = paths.get("items") if isinstance(paths, dict) and paths.get("type") == "array" else None
+    if not isinstance(items, dict) or items.get("type") != "string":
+        raise ValueError("schema must define evidence.files_read as an array of strings")
+    return Draft202012Validator(schema, registry=Registry())
 
 
 def main() -> int:
@@ -85,7 +102,11 @@ def main() -> int:
         print(f"ERROR: invalid JSON or unreadable input: {e}", file=sys.stderr)
         return 1
 
-    errors = sorted(validator.iter_errors(data), key=lambda e: list(e.absolute_path))
+    try:
+        errors = sorted(response_errors(validator, data), key=lambda e: list(e.absolute_path))
+    except ValueError as e:
+        print(f"ERROR: invalid or unreadable reviewer schema: {e}", file=sys.stderr)
+        return 1
     if errors:
         for err in errors:
             loc = "/".join(str(p) for p in err.absolute_path) or "<root>"

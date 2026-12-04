@@ -257,6 +257,27 @@ PY
   [[ "$status" -eq 0 ]]
 }
 
+@test "structured evidence deferral retains its integral decimal anchor" {
+  run promote '{"findings":[{"reviewer":"adversary","severity":"suggestion","scope":"in_scope",
+    "file":"a.py","line":73.0,"summary":"cover empty input","source_reviewers":["adversary"],
+    "finding_evidence":{"file":"absent-evidence.py","line":73,"symbol":"parse"}}],
+    "suggestion_promotion_threshold":0,"adversary_promotion":false,
+    "adversary_solo_promotion":true,"demoted":[]}'
+  [[ "$status" -eq 0 ]]
+  run python3 - "$REPO_ROOT" "$output" <<'PY'
+import json
+import sys
+sys.path.insert(0, sys.argv[1] + "/tools/recall-harness")
+from collect_pr_corpus import SUMMARY_MARKER, parse_summary_bullets
+item, = json.loads(sys.argv[2])["deferred"]
+rendered = f"{SUMMARY_MARKER}\n- `{item['file']}:{item['line']}`: {item['summary']}"
+anchored, unanchored = parse_summary_bullets(rendered)
+assert not unanchored
+assert [(row["file"], row["line"]) for row in anchored] == [("a.py", 73)]
+PY
+  [[ "$status" -eq 0 ]]
+}
+
 @test "in_scope blocker passes through to blockers[]" {
   local input='{
     "findings": [{

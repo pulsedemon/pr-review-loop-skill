@@ -1,11 +1,15 @@
 """Regression coverage across promotion, gate validation, and panel selection."""
 
+import io
 import json
 import subprocess
 import sys
 from pathlib import Path
 
+import pr_loop_state
 import pytest
+from check_exit_conditions import main as check_exit
+from collect_open_findings import main as collect_findings
 from select_panel import select
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -67,9 +71,11 @@ def test_promoted_suggestion_owners_cannot_be_skipped_by_delta_gates():
     assert output["skipped"] == ["correctness"]
 
 
-@pytest.mark.parametrize("schema_body", [None, "true", "{}"])
+@pytest.mark.parametrize(
+    "schema_case", ["missing", "boolean", "empty", "optional", "empty_reason", "unresolved"]
+)
 def test_gate_result_cannot_skip_a_persona_when_its_schema_is_unusable(
-    monkeypatch, tmp_path, schema_body
+    monkeypatch, tmp_path, schema_case
 ):
     payload = {
         "panel": ["tests"],
@@ -81,8 +87,19 @@ def test_gate_result_cannot_skip_a_persona_when_its_schema_is_unusable(
     }
     assert select(payload)["skipped"] == ["tests"]
     schema_path = tmp_path / "schema.json"
-    if schema_body is not None:
-        schema_path.write_text(schema_body)
+    if schema_case != "missing":
+        schema = json.loads((SCRIPTS.parent / "reviewers/gate.schema.json").read_text())
+        if schema_case == "boolean":
+            schema = True
+        elif schema_case == "empty":
+            schema = {}
+        elif schema_case == "optional":
+            schema["required"].remove("reason")
+        elif schema_case == "empty_reason":
+            del schema["properties"]["reason"]["minLength"]
+        else:
+            schema["properties"]["reason"]["$ref"] = "#/$defs/missing"
+        schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr("validate_gate_output.SCHEMA_PATH", schema_path)
     selected = select(payload)
     assert selected["ran"] == selected["gate_fail_open"] == ["tests"]
@@ -107,6 +124,86 @@ def test_adversary_merge_preserves_distinct_findings_without_files():
         "`?:10`: cover empty input in parser",
         "`?:10`: cover empty input in validator",
     ]
+
+
+def test_promotion_does_not_count_or_hide_a_same_location_nit(tmp_path):
+    suggestion = {**FINDING, "source_reviewers": ["tests", "security"]}
+    nit = {**FINDING, "severity": "nit"}
+    promoted = run_script("promote_findings.py", {**PROMOTION_KNOBS, "findings": [suggestion, nit]})
+    assert promoted.returncode == 0, promoted.stderr
+    partitions = json.loads(promoted.stdout)
+    state_file = tmp_path / "state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "iteration": 1,
+                "max_iterations": 15,
+                "history": [
+                    {
+                        "iteration": 1,
+                        "findings": [suggestion, nit],
+                        "addressed": partitions["addressed"],
+                    }
+                ],
+            }
+        )
+    )
+    exit_check = run_script(
+        "check_exit_conditions.py", {"blockers": partitions["blockers"]}, "--state", state_file
+    )
+    assert exit_check.returncode == 0, exit_check.stderr
+    assert json.loads(exit_check.stdout)["terminal_status"] == "NO_PROGRESS"
+    summary = run_script("collect_open_findings.py", {"iteration": 2}, "--state", state_file)
+    assert summary.returncode == 0, summary.stderr
+    assert [item["summary"] for item in json.loads(summary.stdout)["nits"]] == [nit["summary"]]
+
+
+@pytest.mark.parametrize("missing_rule", [None, "findings", "addressed"])
+def test_schema_failures_cannot_look_like_successful_history_checks(
+    monkeypatch, tmp_path, capsys, missing_rule
+):
+    blocker = {**FINDING, "severity": "blocker"}
+    fixed = {
+        "file": FINDING["file"],
+        "line": FINDING["line"],
+        "summary": FINDING["summary"],
+        "fixed_from": "suggestion",
+    }
+    state_file = tmp_path / "state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "iteration": 1,
+                "max_iterations": 15,
+                "history": [
+                    {
+                        "iteration": 1,
+                        "findings": [FINDING, blocker],
+                        "addressed": [fixed],
+                    }
+                ],
+            }
+        )
+    )
+    schema_path = tmp_path / "state.schema.json"
+    if missing_rule is not None:
+        schema = json.loads(pr_loop_state.STATE_SCHEMA_PATH.read_text())
+        del schema["properties"]["history"]["items"]["properties"][missing_rule]
+        schema_path.write_text(json.dumps(schema))
+    monkeypatch.setattr(pr_loop_state, "STATE_SCHEMA_PATH", schema_path)
+    pr_loop_state._load_state_schema.cache_clear()
+    try:
+        args = ["--state", str(state_file)]
+        monkeypatch.setattr(sys, "stdin", io.StringIO('{"iteration":2}'))
+        assert collect_findings(args) == 2
+        output = capsys.readouterr()
+        assert not output.out and "state.schema.json" in output.err
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"blockers": [blocker]})))
+        assert check_exit(args) == 2
+        output = capsys.readouterr()
+        assert not output.out and "state.schema.json" in output.err
+    finally:
+        pr_loop_state._load_state_schema.cache_clear()
 
 
 @pytest.mark.parametrize("panel_scope", ["in_scope", "out_of_scope"])

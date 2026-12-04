@@ -35,6 +35,10 @@ def is_integral_line(line: object) -> bool:
     return type(line) is int or (isinstance(line, float) and line.is_integer())
 
 
+def normalized_line(line):
+    return int(line) if is_integral_line(line) else line
+
+
 def located_fields_ok(f: dict) -> bool:
     """check the optional location without letting the matcher coerce it."""
     if f.get("file") is not None and not isinstance(f["file"], str):
@@ -64,15 +68,6 @@ def owners(f: dict) -> set[str]:
         return set(source_reviewers)
     reviewer = f.get("reviewer")
     return {reviewer} if isinstance(reviewer, str) and reviewer.strip() else set()
-
-
-def matchable_finding(f: dict) -> bool:
-    """check current summary input, where an explicit null location is allowed."""
-    if not isinstance(f.get("summary"), str):
-        return False
-    if f.get("severity") not in SEVERITIES or f.get("scope") not in SCOPES:
-        return False
-    return located_fields_ok(f)
 
 
 def source_reviewers_error(sources: object) -> str | None:
@@ -119,4 +114,5 @@ def is_open_blocker(f: dict, promoted: Collection[tuple]) -> bool:
     """
     if f.get("scope") == "out_of_scope":
         return False
-    return f.get("severity") == "blocker" or finding_key(f) in promoted
+    severity = f.get("severity")
+    return severity == "blocker" or (severity == "suggestion" and finding_key(f) in promoted)

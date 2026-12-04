@@ -66,10 +66,11 @@ from functools import cache
 from pathlib import Path
 
 from finding_contract import (
+    SEVERITIES,
     base_summary,
     finding_key,
     located_fields_ok,
-    matchable_finding,
+    normalized_line,
     owners,
     source_reviewers_error,
 )
@@ -77,6 +78,7 @@ from finding_matcher import is_match_or_summary, token_overlap
 from jsonschema.exceptions import SchemaError
 from pr_loop_state import (
     APPROVER_LIST,
+    StateSchemaError,
     StateValidationError,
     addressed_record_field,
     adversary_gave_up,
@@ -85,7 +87,7 @@ from pr_loop_state import (
     validate_history_field,
     validate_panel_selection,
 )
-from validate_reviewer_output import has_read_evidence, load_validator
+from validate_reviewer_output import has_read_evidence, load_validator, response_errors
 
 OPEN_SEVERITIES = ("suggestion", "nit")
 ADVERSARY = "adversary"
@@ -98,6 +100,8 @@ def _settles(record: dict, field: str) -> bool:
             addressed_record_field(record, field)
         else:
             validate_history_field(field, record, field, item=True)
+    except StateSchemaError:
+        raise
     except StateValidationError:
         return False
     return True
@@ -138,8 +142,15 @@ def _settled(entry: dict) -> set[tuple]:
         for record in records:
             if not isinstance(record, dict) or not _settles(record, field):
                 continue
-            keys.add((record.get("file"), record.get("line"), base_summary(record["summary"])))
+            severity = record.get("promoted_from", record.get("fixed_from"))
+            keys.add(
+                (record.get("file"), record.get("line"), base_summary(record["summary"]), severity)
+            )
     return keys
+
+
+def _settlement_key(finding: dict) -> tuple:
+    return (*finding_key(finding), finding.get("severity"))
 
 
 def _candidates(findings: list[dict], settled: set[tuple]) -> list[dict]:
@@ -152,13 +163,13 @@ def _candidates(findings: list[dict], settled: set[tuple]) -> list[dict]:
     for f in findings:
         if f.get("severity") not in OPEN_SEVERITIES or f.get("scope") != "in_scope":
             continue
-        if finding_key(f) in settled:
+        if _settlement_key(f) in settled:
             continue
         out.append(f)
     return out
 
 
-def _all_findings(entry: dict, *, current_input: bool = False) -> list[dict]:
+def _saved_findings(entry: dict) -> list[dict]:
     findings = entry.get("findings")
     if not isinstance(findings, list):
         return []
@@ -166,17 +177,15 @@ def _all_findings(entry: dict, *, current_input: bool = False) -> list[dict]:
     for finding in findings:
         if not isinstance(finding, dict):
             continue
-        if current_input:
-            if not matchable_finding(finding):
-                continue
-        else:
-            # validate the matchable record independently of its ownership.
-            record = {**finding, "reviewer": APPROVER_LIST[0]}
-            record.pop("source_reviewers", None)
-            try:
-                validate_history_field("findings", record, "findings", item=True)
-            except StateValidationError:
-                continue
+        # validate the matchable record independently of its ownership.
+        record = {**finding, "reviewer": APPROVER_LIST[0]}
+        record.pop("source_reviewers", None)
+        try:
+            validate_history_field("findings", record, "findings", item=True)
+        except StateSchemaError:
+            raise
+        except StateValidationError:
+            continue
         readable.append(finding)
     return readable
 
@@ -191,9 +200,10 @@ def _adversary_reviewed(entry: dict) -> bool:
         return False
     try:
         validator = _adversary_validator()
+        error = next(response_errors(validator, response), None)
     except (OSError, SchemaError, ValueError):
         return False
-    if response["reviewer"] != ADVERSARY or not validator.is_valid(response):
+    if response["reviewer"] != ADVERSARY or error is not None:
         return False
     if response["verdict"] == "approve":
         return has_read_evidence(response)
@@ -213,6 +223,8 @@ def _ran(entry: dict, panel: set[str]) -> set[str]:
     else:
         try:
             validate_panel_selection(selection)
+        except StateSchemaError:
+            raise
         except StateValidationError:
             selection = None
         if selection is not None:
@@ -308,7 +320,7 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
             # entry without one was not written by this loop.
             continue
         settled = _settled(entry)
-        findings = _all_findings(entry)
+        findings = _saved_findings(entry)
         raw_findings = entry.get("findings")
         # an unreadable finding may be the one an owner re-raised.
         readable = isinstance(raw_findings, list) and len(raw_findings) == len(findings)
@@ -352,7 +364,7 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
     #
     # the stdin partitions still hold what §4i recorded as fixed. drop it before
     # matching, or it can take an open neighbor's match and duplicate that item.
-    fresh = [f for f in current["candidates"] if finding_key(f) not in existing["settled"]]
+    fresh = [f for f in current["candidates"] if _settlement_key(f) not in existing["settled"]]
     kept = _unmatched(fresh, existing["candidates"], current)
     current_candidates = {id(f) for f in current["candidates"]}
     existing_candidates = {id(f) for f in existing["candidates"]}
@@ -380,7 +392,7 @@ def _item(finding: dict, first_seen: int) -> dict:
     if finding.get("file") is not None:
         item["file"] = finding["file"]
     if finding.get("line") is not None:
-        item["line"] = finding["line"]
+        item["line"] = normalized_line(finding["line"])
     item["summary"] = finding.get("summary")
     item["first_seen_iteration"] = first_seen
     return item
@@ -560,7 +572,9 @@ def _current_round(data: dict) -> dict:
     nits = _partition(data.get("nits") or [], "nit")
     blockers = data.get("blockers") or []
     deferred = [
-        f for f in _all_findings(data, current_input=True) if f.get("scope") == "out_of_scope"
+        f
+        for f in data.get("findings") or []
+        if f.get("scope") == "out_of_scope" and f.get("severity") in SEVERITIES
     ]
     deferred.extend(
         {**record, "summary": base_summary(record["summary"])}
@@ -653,7 +667,11 @@ def main(argv: list[str] | None = None) -> int:
         elif isinstance(legacy_panel, str):
             configured_panel = [name.strip() for name in legacy_panel.split(",")]
     panel = set(configured_panel) if valid_panel_reviewers(configured_panel) else set()
-    json.dump(collect(_current_round(data), history, panel), sys.stdout)
+    try:
+        result = collect(_current_round(data), history, panel)
+    except StateSchemaError as e:
+        return _fail(str(e))
+    json.dump(result, sys.stdout)
     sys.stdout.write("\n")
     return 0
 

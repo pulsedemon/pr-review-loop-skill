@@ -75,6 +75,10 @@ class StateValidationError(ValueError):
     """Raised when state.json content is missing or malformed."""
 
 
+class StateSchemaError(StateValidationError):
+    """raised when the installed state schema cannot validate a record."""
+
+
 _SCHEMA_MAPS = ("$defs", "definitions", "dependentSchemas", "patternProperties", "properties")
 _SCHEMA_ARRAYS = ("allOf", "anyOf", "oneOf", "prefixItems")
 _SCHEMA_VALUES = (
@@ -209,19 +213,20 @@ def _load_state_schema() -> _LoadedStateSchema:
     try:
         schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
     except (OSError, RecursionError, ValueError) as exc:
-        raise StateValidationError(
-            f"failed to read state schema {STATE_SCHEMA_PATH}: {exc}"
-        ) from exc
+        raise StateSchemaError(f"failed to read state schema {STATE_SCHEMA_PATH}: {exc}") from exc
     try:
         Draft202012Validator.check_schema(schema)
     except schema_errors.SchemaError as exc:
         pointer = "/" + "/".join(map(str, exc.absolute_path))
-        raise StateValidationError(f"{STATE_SCHEMA_PATH}: {pointer}: {exc.message}") from exc
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {pointer}: {exc.message}") from exc
     except RecursionError as exc:
-        raise StateValidationError(f"{STATE_SCHEMA_PATH}: exceeds schema recursion limit") from exc
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: exceeds schema recursion limit") from exc
     except OverflowError as exc:
-        raise StateValidationError(f"{STATE_SCHEMA_PATH}: invalid state schema: {exc}") from exc
-    return _index_state_schema(schema)
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: invalid state schema: {exc}") from exc
+    try:
+        return _index_state_schema(schema)
+    except StateValidationError as exc:
+        raise StateSchemaError(str(exc)) from exc
 
 
 def _schema_at(pointer: str) -> Any:
@@ -230,14 +235,14 @@ def _schema_at(pointer: str) -> Any:
         for key in pointer.split("/")[1:]:
             node = node[key]
     except (KeyError, TypeError) as exc:
-        raise StateValidationError(f"{STATE_SCHEMA_PATH}: cannot read {pointer} ({exc})") from exc
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: cannot read {pointer} ({exc})") from exc
     return node
 
 
 def _schema_strings_at(pointer: str) -> list[str]:
     values = _schema_at(pointer)
-    if any(not isinstance(value, str) for value in values):
-        raise StateValidationError(f"{STATE_SCHEMA_PATH}: {pointer} must be a list of strings")
+    if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {pointer} must be a list of strings")
     return values
 
 
@@ -397,7 +402,7 @@ def validate_panel_selection(panel_selection: Any) -> None:
     required = _schema_strings_at(f"{_PANEL_SELECTION}/required")
     properties = _schema_at(f"{_PANEL_SELECTION}/properties")
     if set(required) != set(properties) or set(required) != set(full_panel_selection([])):
-        raise StateValidationError(
+        raise StateSchemaError(
             f"{STATE_SCHEMA_PATH}: panel_selection.required and properties must match panel output"
         )
     for field in required:
@@ -443,7 +448,7 @@ def validate_history_field(field: str, value: Any, label: str, *, item: bool = F
         pointer += "/items"
     location = schema.locations.get(pointer)
     if location is None:
-        raise StateValidationError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}")
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}")
     try:
         validator = Draft202012Validator(schema.document, registry=schema.registry)
         errors = validator.descend(
@@ -452,11 +457,11 @@ def validate_history_field(field: str, value: Any, label: str, *, item: bool = F
         error = schema_errors.best_match(errors)
     except Unresolvable as exc:
         reference = getattr(exc, "ref", None) or str(exc)
-        raise StateValidationError(
+        raise StateSchemaError(
             f"{STATE_SCHEMA_PATH}: {pointer} has an unresolved schema reference {reference!r}"
         ) from exc
     except RecursionError as exc:
-        raise StateValidationError(
+        raise StateSchemaError(
             f"{STATE_SCHEMA_PATH}: {pointer} exceeds schema recursion limit"
         ) from exc
     if error is not None:
@@ -504,6 +509,8 @@ def promotion_sources(entry: dict) -> dict[tuple, set[str]] | None:
             continue
         try:
             field = addressed_record_field(record, f"addressed[{index}]")
+        except StateSchemaError:
+            raise
         except StateValidationError:
             return None
         if field == "addressed" and record.get("promoted_from") == "suggestion":
@@ -688,12 +695,10 @@ def append_history_entry(
             raise StateValidationError(f"history entry missing required field '{field}'")
     _validate_optional_status(status)
     _validate_heads(entry)
-    if not isinstance(entry["findings"], list):
-        raise StateValidationError("findings must be a list")
+    validate_persisted_findings(entry["findings"])
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
     validate_panel_selection(entry["panel_selection"])
-    validate_persisted_findings(entry["findings"])
     for field in (
         "demoted",
         "addressed",
@@ -856,7 +861,7 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
         iteration = entry.get("iteration")
         validate_history_field("iteration", iteration, "history entry iteration")
         label = f"history[{iteration}].findings"
-        findings = _list(entry.get("findings"), label)
+        findings = entry.get("findings")
         validate_persisted_findings(findings, label, allow_source_only=True)
         if "demoted" in entry:
             validate_history_field("demoted", entry["demoted"], f"history[{iteration}].demoted")

@@ -28,6 +28,7 @@ from finding_matcher import is_match_or_summary
 from jsonschema.exceptions import SchemaError
 from pr_loop_state import (
     APPROVER_LIST,
+    StateSchemaError,
     StateValidationError,
     adversary_gave_up,
     load_state,
@@ -36,7 +37,7 @@ from pr_loop_state import (
     validate_comment_ledger,
     validate_persisted_findings,
 )
-from validate_reviewer_output import has_read_evidence, load_validator
+from validate_reviewer_output import has_read_evidence, load_validator, response_errors
 
 LOOKBACK = 2
 
@@ -52,6 +53,8 @@ def _blockers(entry: dict) -> list[dict] | None:
     findings = entry.get("findings")
     try:
         validate_persisted_findings(findings)
+    except StateSchemaError:
+        raise
     except StateValidationError:
         return None
     promoted = promotion_sources(entry)
@@ -174,11 +177,12 @@ def _review_completion_reason(state: dict) -> str | None:
         return "final adversary review failed"
 
     try:
+        adversary = entry.get("adversary")
         validator = load_validator()
+        error = next(response_errors(validator, adversary), None)
     except (OSError, SchemaError, ValueError) as exc:
         raise StateValidationError(f"invalid or unreadable reviewer schema: {exc}") from exc
-    adversary = entry.get("adversary")
-    if not validator.is_valid(adversary):
+    if error is not None:
         return "missing or invalid final adversary response"
     if adversary.get("reviewer") != "adversary":
         return "final adversary identity mismatch"

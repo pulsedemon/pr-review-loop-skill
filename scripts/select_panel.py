@@ -51,9 +51,12 @@ def _open_blocker_personas(prev_history: dict, panel: list) -> list | None:
     promoted = {}
     addressed = prev_history.get("addressed", [])
     if not isinstance(addressed, list) or any(not isinstance(record, str) for record in addressed):
-        from pr_loop_state import promotion_sources
+        from pr_loop_state import StateSchemaError, promotion_sources
 
-        promoted = promotion_sources(prev_history)
+        try:
+            promoted = promotion_sources(prev_history)
+        except StateSchemaError:
+            return None
         if promoted is None:
             return None
     panel_set = set(panel)
@@ -65,7 +68,8 @@ def _open_blocker_personas(prev_history: dict, panel: list) -> list | None:
         reviewer = finding.get("reviewer")
         if isinstance(reviewer, str):
             owners.add(reviewer)
-        owners.update(promoted.get(finding_key(finding), ()))
+        if finding["severity"] == "suggestion":
+            owners.update(promoted.get(finding_key(finding), ()))
         for src in owners:
             if src in panel_set and src not in out:
                 out.append(src)
@@ -76,6 +80,7 @@ def _gate_verdicts(results: object) -> dict[str, bool | None]:
     if not isinstance(results, list) or not results:
         return {}
     from validate_gate_output import load_gate_validator
+    from validate_reviewer_output import response_errors
 
     try:
         validator = load_gate_validator()
@@ -86,7 +91,11 @@ def _gate_verdicts(results: object) -> dict[str, bool | None]:
         name = result.get("reviewer") if isinstance(result, dict) else None
         if not isinstance(name, str):
             continue
-        verdict = result["relevant"] if validator.is_valid(result) else None
+        try:
+            error = next(response_errors(validator, result), None)
+        except ValueError:
+            return {}
+        verdict = result["relevant"] if error is None else None
         if name in verdicts and verdicts[name] != verdict:
             verdict = None
         verdicts[name] = verdict

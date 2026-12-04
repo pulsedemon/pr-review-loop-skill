@@ -42,7 +42,7 @@ import os
 import sys
 from pathlib import Path
 
-from finding_contract import annotate_evidence_failure, is_integral_line
+from finding_contract import annotate_evidence_failure, is_integral_line, normalized_line
 from finding_matcher import LINE_WINDOW, has_location
 from finding_matcher import is_match as _is_match
 from pr_loop_state import (
@@ -108,9 +108,7 @@ def _require(obj: dict, key: str, expected_type) -> None:
 
 def _plain_deferred(f: dict) -> str:
     file_ = f.get("file", "?")
-    line = f.get("line", "?")
-    if is_integral_line(line):
-        line = int(line)
+    line = normalized_line(f.get("line", "?"))
     summary = f.get("summary", "")
     return f"`{file_}:{line}`: {summary}"
 
@@ -132,7 +130,7 @@ def _checked_findings(data: dict, key: str) -> list:
 def _provenance(f: dict, promoted_by: str, reason: str) -> dict:
     return {
         "file": f["file"],
-        "line": f["line"],
+        "line": normalized_line(f["line"]),
         "summary": f["summary"],
         "promoted_from": "suggestion",
         "promoted_by": promoted_by,

@@ -21,7 +21,8 @@ from pathlib import Path
 
 import jsonschema
 from jsonschema import Draft202012Validator
-from validate_reviewer_output import require_response_fields
+from referencing import Registry
+from validate_reviewer_output import require_response_fields, response_errors
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "reviewers" / "gate.schema.json"
 
@@ -40,7 +41,9 @@ def load_gate_validator() -> Draft202012Validator:
     require_response_fields(
         schema, {"reviewer": "string", "relevant": "boolean", "reason": "string"}
     )
-    return Draft202012Validator(schema)
+    if schema["properties"]["reason"].get("minLength", 0) < 1:
+        raise ValueError("schema must require a nonempty reason")
+    return Draft202012Validator(schema, registry=Registry())
 
 
 def main() -> int:
@@ -60,9 +63,12 @@ def main() -> int:
         return 2
 
     try:
-        validator.validate(data)
-    except jsonschema.ValidationError as exc:
-        print(f"validate_gate_output: schema validation failed ({exc.message})", file=sys.stderr)
+        error = next(response_errors(validator, data), None)
+    except ValueError as exc:
+        print(f"validate_gate_output: {exc}", file=sys.stderr)
+        return 2
+    if error is not None:
+        print(f"validate_gate_output: schema validation failed ({error.message})", file=sys.stderr)
         return 2
 
     if args.reviewer is not None and data["reviewer"] != args.reviewer:
