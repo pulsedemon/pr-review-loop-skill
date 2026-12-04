@@ -992,7 +992,7 @@ def write_state_file(path: str | Path, payload: dict[str, Any]) -> None:
 def _load_json_arg(raw: str, label: str) -> Any:
     try:
         return json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except ValueError as exc:
         raise StateValidationError(f"failed to parse {label} JSON ({exc})") from exc
 
 
@@ -1001,7 +1001,7 @@ def _load_append_json_arg(raw: str, label: str) -> Any:
         return _load_json_arg(raw, label)
     try:
         return json.load(sys.stdin)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except ValueError as exc:
         raise StateValidationError(f"failed to parse {label} JSON ({exc})") from exc
 
 

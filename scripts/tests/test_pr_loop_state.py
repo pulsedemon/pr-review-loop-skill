@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -254,7 +255,20 @@ def test_build_initial_state_rejects_missing_meta_key() -> None:
         )
 
 
-def test_main_init_state_returns_2_on_malformed_meta_json(capsys) -> None:
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "{broken",
+        pytest.param(
+            "9" * (sys.get_int_max_str_digits() + 1),
+            marks=pytest.mark.skipif(
+                sys.get_int_max_str_digits() == 0, reason="digit limit disabled"
+            ),
+            id="integer-over-digit-limit",
+        ),
+    ],
+)
+def test_main_init_state_returns_2_on_malformed_meta_json(raw, capsys) -> None:
     rc = _main(
         [
             "init-state",
@@ -267,7 +281,7 @@ def test_main_init_state_returns_2_on_malformed_meta_json(capsys) -> None:
             "--started-at",
             "2026-05-20T02:01:51Z",
             "--meta-json",
-            "{broken",
+            raw,
         ]
     )
 

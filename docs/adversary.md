@@ -64,14 +64,15 @@ Only runs when §4d.0 returned findings. Invoke `scripts/promote_findings.py` on
 
 ```bash
 set -o pipefail
+python3 "$SKILL_ROOT/scripts/pr_loop_state.py" validate-addressed <<<"$panel_addressed" &&
 jq --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjson dem "$demoted" \
   '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, earlier_demoted:[.history | if type == "array" then .[] else error("history must be an array") end | if type == "object" then select(has("demoted")) else error("history entry must be an object") end | .demoted]}' \
   "$(git rev-parse --git-dir)/pr-loop/state.json" \
   | python3 "$SKILL_ROOT/scripts/promote_findings.py" \
-  | jq --argjson addressed "$panel_addressed" '.addressed += ($addressed | if type == "array" then map(strings) else error("panel_addressed must be an array") end)'
+  | jq --argjson addressed "$panel_addressed" '.addressed += ($addressed | map(strings))'
 ```
 
-Pass the §4c `addressed` array as `panel_addressed`, including `[]` when empty. The final filter retains its notes alongside the recomputed promotions. On a nonzero pipeline exit, surface stderr and exit `SETUP_ERROR` before using the result.
+Pass the §4c `addressed` array as `panel_addressed`, including `[]` when empty. Validate the complete array before retaining its string notes alongside the recomputed promotions. If validation or the promotion pipeline fails, surface stderr and exit `SETUP_ERROR` before using the result.
 
 The script:
 
