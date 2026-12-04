@@ -26,8 +26,8 @@
 #                                  listed under Outstanding blockers and must
 #                                  not also render as an open suggestion.
 #   findings: [finding]|null,      raw current findings, including out_of_scope
-#   deferred: [str|record]|null,   current deferrals. Failed-evidence records
-#                                  settle suggestions by their source key.
+#   deferred: [str|record]|null,   current deferrals. Structured records match
+#                                  carried findings after stripping evidence notes.
 #   panel_ran: [str]|null,         personas §4a.1 selected this iteration
 #   reviewer_errors: [obj]|null,   of those, the ones whose output failed
 #   shallow_review: [str]|null,    validation or came back shallow: selected,
@@ -66,28 +66,33 @@ from pathlib import Path
 
 from finding_contract import (
     base_summary,
+    finding_key,
     located_fields_ok,
     owners,
+    source_reviewers_error,
     well_formed,
-    well_formed_promotion,
 )
 from finding_matcher import is_match_or_summary, token_overlap
-from pr_loop_state import StateValidationError, load_state
+from pr_loop_state import (
+    StateValidationError,
+    addressed_record_field,
+    load_state,
+    validate_history_field,
+)
 
 OPEN_SEVERITIES = ("suggestion", "nit")
 ADVERSARY = "adversary"
 
 
-def _key(record: dict) -> tuple:
-    return (record.get("file"), record.get("line"), record.get("summary"))
-
-
 def _settles(record: dict, field: str) -> bool:
-    if record.get("promoted_from") == "suggestion":
-        return well_formed_promotion(record)
-    if field == "addressed" and record.get("fixed_from") in OPEN_SEVERITIES:
-        return isinstance(record.get("summary"), str) and located_fields_ok(record)
-    return False
+    try:
+        if field == "addressed":
+            addressed_record_field(record, field)
+        else:
+            validate_history_field(field, record, field, item=True)
+    except StateValidationError:
+        return False
+    return True
 
 
 def _settled(entry: dict) -> set[tuple]:
@@ -144,7 +149,7 @@ def _candidates(entry: dict, settled: set[tuple]) -> list[dict]:
             continue
         if f.get("severity") not in OPEN_SEVERITIES or f.get("scope") != "in_scope":
             continue
-        if _key(f) in settled:
+        if finding_key(f) in settled:
             continue
         out.append(f)
     return out
@@ -185,11 +190,11 @@ def _ran(entry: dict) -> tuple[set[str], bool]:
     ran: set[str] = set()
     full = entry.get("forced_full_sweep") is True
     if isinstance(selection, dict):
-        if selection.get("mode") == "full":
-            full = True
+        mode = selection.get("mode")
         names = selection.get("ran")
-        if isinstance(names, list):
-            ran.update(name for name in names if isinstance(name, str))
+        if mode in ("full", "delta_gated") and not source_reviewers_error(names):
+            ran.update(names)
+            full = full or mode == "full"
     if isinstance(entry.get(ADVERSARY), dict):
         ran.add(ADVERSARY)
     return ran, full
@@ -203,15 +208,16 @@ def _no_verdict(entry: dict) -> set[str] | None:
     """
     errors = entry.get("reviewer_errors")
     shallow = entry.get("shallow_review")
-    if any(records is not None and not isinstance(records, list) for records in (errors, shallow)):
+    if errors is not None and not isinstance(errors, list):
         return None
-    names = set()
+    if shallow is not None and source_reviewers_error(shallow):
+        return None
+    names = set(shallow or [])
     for record in errors or []:
-        if isinstance(record, dict) and isinstance(record.get("reviewer"), str):
-            names.add(record["reviewer"])
-    for name in shallow or []:
-        if isinstance(name, str):
-            names.add(name)
+        name = record.get("reviewer") if isinstance(record, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            return None
+        names.add(name)
     adversary = entry.get(ADVERSARY)
     shallow_adversary = isinstance(adversary, dict) and adversary.get("shallow_blocker") is True
     if shallow_adversary or entry.get("adversary_shallow_giveup") is True:
@@ -313,7 +319,7 @@ def _rounds(history: list, current: dict) -> list[dict]:
     #
     # the stdin partitions still hold what §4i recorded as fixed. drop it before
     # matching, or it can take an open neighbor's match and duplicate that item.
-    fresh = [f for f in current["candidates"] if _key(f) not in existing["settled"]]
+    fresh = [f for f in current["candidates"] if finding_key(f) not in existing["settled"]]
     kept = _unmatched(fresh, existing["candidates"], current)
     current_candidates = {id(f) for f in current["candidates"]}
     existing_candidates = {id(f) for f in existing["candidates"]}
@@ -433,13 +439,15 @@ def collect(current: dict, history: list) -> dict:
                     continue
                 # Re-raised. Keep the newer text and location (the diff moved
                 # on), but the first sighting is what dates the item.
+                new_owners = owners(match)
                 surviving.append(
                     {
                         "finding": match,
                         "first_seen": entry["first_seen"],
-                        # Owners accumulate; they never narrow to the latest
-                        # sighting's list. See _owners_ran.
-                        "owners": entry["owners"] | owners(match),
+                        # a partial re-raise cannot establish the earlier owner's identity.
+                        "owners": entry["owners"] | new_owners
+                        if entry["owners"] and new_owners
+                        else set(),
                     }
                 )
                 continue
@@ -521,9 +529,10 @@ def _current_round(data: dict) -> dict:
     deferred.extend(
         {**record, "summary": base_summary(record["summary"])}
         for record in data.get("deferred") or []
-        if isinstance(record, dict) and well_formed_promotion(record)
+        if isinstance(record, dict) and _settles(record, "deferred")
     )
-    ran = {name for name in data.get("panel_ran") or [] if isinstance(name, str)}
+    names = data.get("panel_ran") or []
+    ran = set() if source_reviewers_error(names) else set(names)
     if isinstance(data.get(ADVERSARY), dict):
         # §4d.0 runs before MAX_ITERATIONS and the approval exit, so the
         # adversary can have reviewed this iteration. It is not a panel persona
@@ -579,6 +588,11 @@ def main(argv: list[str] | None = None) -> int:
     for key in ("deferred", "panel_ran", "shallow_review", "reviewer_errors"):
         if data.get(key) is not None and not isinstance(data[key], list):
             return _fail(f"{key} must be a list or null")
+    try:
+        if data.get("deferred") is not None:
+            validate_history_field("deferred", data["deferred"], "deferred")
+    except StateValidationError as e:
+        return _fail(str(e))
     if data.get(ADVERSARY) is not None and not isinstance(data[ADVERSARY], dict):
         return _fail("adversary must be an object or null")
     if data.get("forced_full_sweep") is not None and not isinstance(

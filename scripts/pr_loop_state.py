@@ -18,13 +18,12 @@ from typing import Any
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 
 from comment_context import comment_projection, disposition_roots, reviewed_comments
-from finding_contract import classification_error, owners, source_reviewers_error
+from finding_contract import classification_error, finding_key, owners, source_reviewers_error
 from jsonschema import Draft202012Validator
 from jsonschema import exceptions as schema_errors
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
-from select_panel import full_panel_selection
 
 STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
 
@@ -392,6 +391,17 @@ def _validate_ci_failed_checks(entry: dict[str, Any]) -> None:
             raise StateValidationError("every ci_failed_checks entry must be a non-empty string")
 
 
+def full_panel_selection(panel: list) -> dict:
+    return {
+        "mode": "full",
+        "ran": list(panel),
+        "skipped": [],
+        "gate_relevant": [],
+        "gate_fail_open": [],
+        "open_blocker_carryover": [],
+    }
+
+
 def _validate_panel_selection(panel_selection: Any) -> None:
     if not isinstance(panel_selection, dict):
         raise StateValidationError("panel_selection must be an object")
@@ -452,6 +462,36 @@ def validate_history_field(field: str, value: Any, label: str, *, item: bool = F
     if error is not None:
         path = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path)
         raise StateValidationError(f"{label}{path}: {error.message}")
+
+
+def addressed_record_field(record: Any, label: str) -> str:
+    """validate an addressed record, including legacy deferrals stored there."""
+    field = "addressed"
+    if (
+        isinstance(record, dict)
+        and record.get("promotion_reason") == "evidence_verification_failed"
+    ):
+        field = "deferred"
+    validate_history_field(field, record, label, item=True)
+    return field
+
+
+def promotion_sources(entry: dict) -> dict[tuple, set[str]] | None:
+    """return owners by promotion key, or None when provenance is unreadable."""
+    addressed = entry.get("addressed", [])
+    if not isinstance(addressed, list):
+        return None
+    promotions: dict[tuple, set[str]] = {}
+    for index, record in enumerate(addressed):
+        if isinstance(record, str):
+            continue
+        try:
+            field = addressed_record_field(record, f"addressed[{index}]")
+        except StateValidationError:
+            return None
+        if field == "addressed" and record.get("promoted_from") == "suggestion":
+            promotions.setdefault(finding_key(record), set()).update(record["source_reviewers"])
+    return promotions
 
 
 def promotion_source_reviewers_error(sources: Any) -> str | None:
@@ -636,7 +676,7 @@ def append_history_entry(
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
     _validate_panel_selection(entry["panel_selection"])
-    for field in ("demoted", "addressed", "deferred"):
+    for field in ("demoted", "addressed", "deferred", "reviewer_errors", "shallow_review"):
         if field in entry:
             _validate_new_history_field(field, entry[field])
     if "reviewers_completed" in entry:
@@ -812,15 +852,9 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
             label = f"history[{iteration}].addressed[{index}]"
             if isinstance(value, str):
                 out["notes"].append({"iteration": iteration, "note": value})
-            elif (
-                isinstance(value, dict)
-                and value.get("promotion_reason") == "evidence_verification_failed"
-            ):
-                # the previous schema allowed failed evidence in addressed.
-                validate_history_field("deferred", value, label, item=True)
+            elif addressed_record_field(value, label) == "deferred":
                 out["deferred"].append({"iteration": iteration, "entry": value})
             else:
-                validate_history_field("addressed", value, label, item=True)
                 fixed_records.append(value)
         if "deferred" in entry:
             validate_history_field("deferred", entry["deferred"], f"history[{iteration}].deferred")
@@ -842,7 +876,8 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
                 and f.get("severity") == record.get("promoted_from", record.get("fixed_from"))
                 and all(f.get(k) == record.get(k) for k in ("file", "line", "summary"))
             ]
-            reviewers = owners(record)
+            # replay preserves schema-valid legacy labels, even when writers now reject them.
+            reviewers = set(record.get("source_reviewers", []))
             if len(matches) == 1:
                 record = matches[0]
                 reviewers.update(owners(record))

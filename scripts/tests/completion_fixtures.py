@@ -1,5 +1,7 @@
 """State and request builders for completion-phase tests."""
 
+from collections.abc import Sequence
+
 _REVIEWED_HEAD = "reviewed-head"
 
 
@@ -13,7 +15,9 @@ def comments(*, threads=(), issues=(), reviews=(), error=None) -> dict[str, obje
     }
 
 
-def state_reviewed_by(approvers, iteration=1, *, baseline=None, ledger=()) -> dict[str, object]:
+def state_reviewed_by(
+    approvers: Sequence[str], iteration=1, *, baseline=None, ledger=()
+) -> dict[str, object]:
     """build a state whose current entry was reviewed by exactly `approvers`."""
     return {
         "iteration": iteration,

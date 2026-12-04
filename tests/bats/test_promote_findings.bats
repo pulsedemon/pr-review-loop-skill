@@ -140,6 +140,18 @@ promote() {
   [[ "$output" == *'"blockers"'* ]]
 }
 
+@test "the promotion threshold cannot be negative" {
+  run promote '{"findings":[],"suggestion_promotion_threshold":-1,"adversary_promotion":false,"adversary_solo_promotion":false,"demoted":[]}'
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"'suggestion_promotion_threshold' must be non-negative"* ]]
+}
+
+@test "a suggestion without a location stays open above the promotion threshold" {
+  run promote '{"findings":[{"severity":"suggestion","scope":"in_scope","summary":"cover the empty input case","source_reviewers":["tests"]}],"suggestion_promotion_threshold":1,"adversary_promotion":false,"adversary_solo_promotion":false,"demoted":[]}'
+  [[ "$status" -eq 0 ]]
+  jq -e '.blockers == [] and .addressed == [] and [.suggestions[].summary] == ["cover the empty input case"]' <<<"$output"
+}
+
 @test "threshold=1 with solo-adversary source routes through solo-adversary gate (not multi_source)" {
   # pin the §4d.0.5 invariant: a solo-adversary suggestion must always go
   # through the evidence-gated path so finding_evidence is verified and

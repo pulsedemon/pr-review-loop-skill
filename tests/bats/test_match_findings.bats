@@ -10,10 +10,10 @@ match() {
   python3 "${SCRIPTS}/match_findings.py" "${BATS_TEST_TMPDIR}/a.json" "${BATS_TEST_TMPDIR}/b.json"
 }
 
-@test "identical findings match" {
+@test "the same finding matches with integer or integral decimal line numbers" {
   run match \
     '{"file":"src/a.ts","line":10,"summary":"null pointer dereference on user input"}' \
-    '{"file":"src/a.ts","line":10,"summary":"null pointer dereference on user input"}'
+    '{"file":"src/a.ts","line":10.0,"summary":"null pointer dereference on user input"}'
   [[ "$status" -eq 0 ]]
 }
 

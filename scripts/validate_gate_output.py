@@ -25,19 +25,26 @@ from jsonschema import Draft202012Validator
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "reviewers" / "gate.schema.json"
 
 
+def load_gate_validator() -> Draft202012Validator:
+    try:
+        schema = json.loads(SCHEMA_PATH.read_text())
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot load schema ({exc})") from exc
+    try:
+        Draft202012Validator.check_schema(schema)
+    except (jsonschema.SchemaError, OverflowError) as exc:
+        raise ValueError(f"schema is malformed ({exc})") from exc
+    return Draft202012Validator(schema)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate a delta gate response.")
     parser.add_argument("--reviewer")
     args = parser.parse_args()
     try:
-        schema = json.loads(SCHEMA_PATH.read_text())
-    except (OSError, ValueError) as exc:
-        print(f"validate_gate_output: cannot load schema ({exc})", file=sys.stderr)
-        return 2
-    try:
-        Draft202012Validator.check_schema(schema)
-    except (jsonschema.SchemaError, OverflowError) as exc:
-        print(f"validate_gate_output: schema is malformed ({exc})", file=sys.stderr)
+        validator = load_gate_validator()
+    except ValueError as exc:
+        print(f"validate_gate_output: {exc}", file=sys.stderr)
         return 2
 
     try:
@@ -47,7 +54,7 @@ def main() -> int:
         return 2
 
     try:
-        jsonschema.validate(data, schema)
+        validator.validate(data)
     except jsonschema.ValidationError as exc:
         print(f"validate_gate_output: schema validation failed ({exc.message})", file=sys.stderr)
         return 2

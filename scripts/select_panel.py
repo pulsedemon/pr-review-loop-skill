@@ -22,20 +22,11 @@
 import json
 import sys
 
-from finding_contract import classification_error, is_open_blocker, promoted_keys
+from finding_contract import classification_error, finding_key, is_open_blocker
+from pr_loop_state import full_panel_selection, promotion_sources
+from validate_gate_output import load_gate_validator
 
 REQUIRED = ("panel", "iteration", "delta_gate", "delta_gate_min_candidates")
-
-
-def full_panel_selection(panel: list) -> dict:
-    return {
-        "mode": "full",
-        "ran": list(panel),
-        "skipped": [],
-        "gate_relevant": [],
-        "gate_fail_open": [],
-        "open_blocker_carryover": [],
-    }
 
 
 def _usable_prev_history(prev_history: dict | None) -> bool:
@@ -53,7 +44,7 @@ def _open_blocker_personas(prev_history: dict, panel: list) -> list:
     templates/state.schema.json requires on a persisted finding. Read both so
     a blocker never loses an owner: a blocker cannot vanish via skipping.
     """
-    promoted = promoted_keys(prev_history)
+    promoted = promotion_sources(prev_history)
     if promoted is None:
         return list(panel)
     panel_set = set(panel)
@@ -61,14 +52,34 @@ def _open_blocker_personas(prev_history: dict, panel: list) -> list:
     for finding in prev_history["findings"]:
         if not is_open_blocker(finding, promoted):
             continue
-        owners = list(finding.get("source_reviewers") or [])
+        owners = set(finding.get("source_reviewers", []))
         reviewer = finding.get("reviewer")
         if isinstance(reviewer, str):
-            owners.append(reviewer)
+            owners.add(reviewer)
+        owners.update(promoted.get(finding_key(finding), ()))
         for src in owners:
             if src in panel_set and src not in out:
                 out.append(src)
     return [p for p in panel if p in out]  # panel order, stable
+
+
+def _gate_verdicts(results: object) -> dict[str, bool | None]:
+    if not isinstance(results, list) or not results:
+        return {}
+    try:
+        validator = load_gate_validator()
+    except ValueError:
+        return {}
+    verdicts: dict[str, bool | None] = {}
+    for result in results:
+        name = result.get("reviewer") if isinstance(result, dict) else None
+        if not isinstance(name, str):
+            continue
+        verdict = result["relevant"] if validator.is_valid(result) else None
+        if name in verdicts and verdicts[name] != verdict:
+            verdict = None
+        verdicts[name] = verdict
+    return verdicts
 
 
 def select(data: dict) -> dict:
@@ -94,22 +105,14 @@ def select(data: dict) -> dict:
         # Below the cap: the gate is not worth running; every persona runs.
         ran = list(panel)
     else:
-        gate_results = data.get("gate_results")
-        if not isinstance(gate_results, list):
-            gate_results = []
-        verdicts = {
-            g["reviewer"]: g["relevant"]
-            for g in gate_results
-            if isinstance(g, dict)
-            and isinstance(g.get("reviewer"), str)
-            and isinstance(g.get("relevant"), bool)
-        }
+        verdicts = _gate_verdicts(data.get("gate_results"))
         ran = list(carryover)
         for c in candidates:
-            if c not in verdicts:
+            verdict = verdicts.get(c)
+            if verdict is None:
                 gate_fail_open.append(c)  # fail-open: no trustworthy verdict
                 ran.append(c)
-            elif verdicts[c]:
+            elif verdict:
                 gate_relevant.append(c)
                 ran.append(c)
             # verdicts[c] is False => skipped

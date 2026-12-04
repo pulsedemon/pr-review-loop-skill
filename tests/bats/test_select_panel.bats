@@ -234,7 +234,8 @@ only_correctness_relevant() {
     '{panel:$p, iteration:3, delta_gate:true, delta_gate_min_candidates:4,
       prev_history:$h, gate_results:$g}')
   out=$(select_panel "$input")
-  [ "$(jq -c '.open_blocker_carryover' <<<"$out")" = '["correctness"]' ]
+  [ "$(jq -c '.open_blocker_carryover' <<<"$out")" = '["correctness","tests"]' ]
+  jq -e '(.ran | index("tests")) != null and (.skipped | index("security")) != null' <<<"$out"
 }
 
 @test "unusable findings run the full panel despite negative gate verdicts" {
@@ -243,7 +244,7 @@ only_correctness_relevant() {
     input=$(jq -nc --argjson p "$PANEL" --argjson bad "$malformed" --argjson prev "$PREV_WITH_BLOCKER" '
       {panel:$p, iteration:3, delta_gate:true, delta_gate_min_candidates:1,
        prev_history:{findings:($prev.findings + [({reviewer:"security",summary:"broken"} + $bad)])},
-       gate_results:[$p[] | {reviewer:.,relevant:false}]}')
+       gate_results:[$p[] | {reviewer:.,relevant:false,reason:"documentation only"}]}')
     out=$(select_panel "$input")
     jq -e --argjson p "$PANEL" '. == {mode:"full",ran:$p,skipped:[],gate_relevant:[],
       gate_fail_open:[],open_blocker_carryover:[]}' <<<"$out"
@@ -255,19 +256,33 @@ only_correctness_relevant() {
   input=$(jq -nc --argjson p "$PANEL" --argjson prev "$PREV_WITH_BLOCKER" '
     {panel:$p, iteration:3, delta_gate:true, delta_gate_min_candidates:1,
      prev_history:($prev + {addressed:7}),
-     gate_results:[$p[] | {reviewer:., relevant:false}]}')
+     gate_results:[$p[] | {reviewer:., relevant:false, reason:"documentation only"}]}')
   out=$(select_panel "$input")
   jq -e --argjson p "$PANEL" '.ran == $p and .skipped == [] and .open_blocker_carryover == $p' <<<"$out"
 }
 
 @test "unusable gate results leave candidates eligible" {
   local bad input out
-  for bad in 7 '[{"reviewer":[],"relevant":false},{"reviewer":"tests","relevant":0}]'; do
+  for bad in 7 '[{"reviewer":[],"relevant":false},{"reviewer":"tests","relevant":0}]' \
+    '[{"reviewer":"tests","relevant":false}]'; do
     input=$(jq -nc --argjson p "$PANEL" --argjson bad "$bad" '
       {panel:$p, iteration:3, delta_gate:true, delta_gate_min_candidates:1,
        prev_history:{findings:[]}, gate_results:$bad}')
     out=$(select_panel "$input")
     jq -e --argjson p "$PANEL" '.ran == $p and .skipped == [] and .gate_fail_open == $p' <<<"$out"
+  done
+}
+
+@test "conflicting gate verdicts leave the candidate eligible in either order" {
+  local pair input out
+  pair='[{"reviewer":"tests","relevant":true,"reason":"assertions changed"},
+         {"reviewer":"tests","relevant":false,"reason":"documentation only"}]'
+  for pair in "$pair" "$(jq 'reverse' <<<"$pair")"; do
+    input=$(jq -nc --argjson p "$PANEL" --argjson g "$pair" '
+      {panel:$p, iteration:3, delta_gate:true, delta_gate_min_candidates:1,
+       prev_history:{findings:[]}, gate_results:$g}')
+    out=$(select_panel "$input")
+    jq -e '(.ran | index("tests")) != null and (.gate_fail_open | index("tests")) != null' <<<"$out"
   done
 }
 

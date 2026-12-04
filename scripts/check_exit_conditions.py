@@ -23,7 +23,7 @@ from comment_context import (
     disposition_roots,
     reviewed_comments,
 )
-from finding_contract import is_open_blocker, located_fields_ok, promoted_keys, well_formed
+from finding_contract import is_open_blocker, located_fields_ok, well_formed
 from finding_matcher import is_match_or_summary
 from flag_shallow_reviews import is_shallow
 from jsonschema.exceptions import SchemaError
@@ -31,6 +31,7 @@ from pr_loop_state import (
     APPROVER_LIST,
     StateValidationError,
     load_state,
+    promotion_sources,
     validate_comment_ledger,
 )
 from validate_reviewer_output import load_validator
@@ -49,7 +50,7 @@ def _blockers(entry: dict) -> list[dict] | None:
     findings = entry.get("findings")
     if not isinstance(findings, list):
         return None
-    promoted = promoted_keys(entry)
+    promoted = promotion_sources(entry)
     if promoted is None:
         return None
     blockers = []
@@ -129,11 +130,15 @@ def _check_ci_stuck(failed: list[str], history: list[dict]) -> str | None:
         if entry.get("ci_status") != "failure":
             continue
         previous = entry.get("ci_failed_checks")
-        if not isinstance(previous, list) or not previous:
+        if (
+            not isinstance(previous, list)
+            or not previous
+            or any(not isinstance(c, str) or not c.strip() for c in previous)
+        ):
             continue
         # Intersection, not equality: {build, lint} followed by {build} is a
         # stuck build, and equality would read the departed lint as progress.
-        shared = sorted(set(failed) & {c for c in previous if isinstance(c, str)})
+        shared = sorted(set(failed).intersection(previous))
         if shared:
             names = ", ".join(shared)
             return f"still failing since iteration {entry.get('iteration')}: {names}"

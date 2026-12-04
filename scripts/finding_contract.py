@@ -1,11 +1,11 @@
 """Shared checks for persisted findings and promotion records.
 
-The exit checker excludes an entry with an invalid finding from blocker matching.
-The summary collector skips that finding. Panel selection runs the full panel when
-it cannot classify the previous findings or read their promotion records.
+The exit checker skips an entry with a malformed finding. The collector skips
+individual findings it cannot match and carries findings with unknown owners.
 """
 
 import re
+from collections.abc import Collection
 
 SEVERITIES = ("blocker", "suggestion", "nit")
 SCOPES = ("in_scope", "out_of_scope")
@@ -30,16 +30,17 @@ def base_summary(summary: str) -> str:
     return _EVIDENCE_FAILURE_ANNOTATION.sub("", summary or "")
 
 
-def located_fields_ok(f: dict) -> bool:
-    """Whether `file`/`line` are the types the matcher can safely compare.
+def is_integral_line(line: object) -> bool:
+    """follow JSON Schema's integer type, which includes numbers like 10.0."""
+    return type(line) is int or (isinstance(line, float) and line.is_integer())
 
-    A persisted line of "88" would survive to `is_match`, which coerces with
-    int(); `true` would silently become line 1, since bool is an int subclass.
-    """
+
+def located_fields_ok(f: dict) -> bool:
+    """check the optional location without letting the matcher coerce it."""
     if f.get("file") is not None and not isinstance(f["file"], str):
         return False
     line = f.get("line")
-    return line is None or (isinstance(line, int) and not isinstance(line, bool))
+    return line is None or is_integral_line(line)
 
 
 def owners(f: dict) -> set[str]:
@@ -56,14 +57,13 @@ def owners(f: dict) -> set[str]:
     An empty set means "owner unknown", which callers must treat as "nothing can
     speak for this finding" rather than as "nobody owns it".
     """
-    source_reviewers = f.get("source_reviewers")
-    if source_reviewers is not None and not isinstance(source_reviewers, list):
+    source_reviewers = f.get("source_reviewers", [])
+    if source_reviewers_error(source_reviewers):
         return set()
-    sources = {r for r in source_reviewers or [] if isinstance(r, str)}
-    if sources:
-        return sources
+    if source_reviewers:
+        return set(source_reviewers)
     reviewer = f.get("reviewer")
-    return {reviewer} if isinstance(reviewer, str) else set()
+    return {reviewer} if isinstance(reviewer, str) and reviewer.strip() else set()
 
 
 def well_formed(f: dict, *, owner_required: bool = True) -> bool:
@@ -105,10 +105,8 @@ def classification_error(finding: object) -> str | None:
         return "summary must be a string"
     if "file" in finding and not isinstance(finding["file"], str):
         return "file must be a string"
-    if "line" in finding:
-        line = finding["line"]
-        if type(line) is not int and not (isinstance(line, float) and line.is_integer()):
-            return "line must be an integer"
+    if "line" in finding and not is_integral_line(finding["line"]):
+        return "line must be an integer"
     reviewer = finding.get("reviewer", "")
     if not isinstance(reviewer, str):
         return "reviewer must be a string"
@@ -120,44 +118,15 @@ def classification_error(finding: object) -> str | None:
     return None
 
 
-def well_formed_promotion(record: dict) -> bool:
-    """Whether an `addressed[]`/`deferred[]` provenance record satisfies its contract."""
-    if not isinstance(record.get("summary"), str):
-        return False
-    if not isinstance(record.get("promoted_by"), str):
-        return False
-    if not isinstance(record.get("source_reviewers"), list):
-        return False
-    return located_fields_ok(record)
+def finding_key(finding: dict) -> tuple:
+    return (finding.get("file"), finding.get("line"), finding.get("summary"))
 
 
-def promoted_keys(entry: dict) -> set[tuple] | None:
-    """return promoted finding keys, or None when provenance is unusable.
-
-    promotions retain suggestion severity, so readers need the provenance.
-    """
-    addressed = entry.get("addressed")
-    if addressed is None:
-        return set()
-    if not isinstance(addressed, list):
-        return None
-    keys = set()
-    for record in addressed:
-        if not isinstance(record, dict) or record.get("promoted_from") != "suggestion":
-            continue
-        if not well_formed_promotion(record):
-            return None
-        keys.add((record.get("file"), record.get("line"), record.get("summary")))
-    return keys
-
-
-def is_open_blocker(f: dict, promoted: set[tuple]) -> bool:
+def is_open_blocker(f: dict, promoted: Collection[tuple]) -> bool:
     """Whether a persisted finding was in its iteration's actionable blocker set.
 
-    An out_of_scope finding never was: partition() defers it whatever its
-    severity. `promoted` is the entry's `promoted_keys`.
+    out_of_scope findings are always deferred. promotions keep suggestion severity.
     """
     if f.get("scope") == "out_of_scope":
         return False
-    key = (f.get("file"), f.get("line"), f.get("summary"))
-    return f.get("severity") == "blocker" or key in promoted
+    return f.get("severity") == "blocker" or finding_key(f) in promoted

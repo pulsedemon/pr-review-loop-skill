@@ -356,13 +356,14 @@ def test_an_absent_panel_selection_settles_nothing():
     assert summaries(collect(current(3, ran=[]), history)["suggestions"]) == [f["summary"]]
 
 
-@pytest.mark.parametrize("ran", [7, {"tests": True}])
-def test_a_malformed_ran_list_names_nobody(ran):
+@pytest.mark.parametrize("mode", ["delta_gated", "full"])
+@pytest.mark.parametrize("ran", [7, {"tests": True}, ["tests", None]])
+def test_a_malformed_ran_list_names_nobody(mode, ran):
     f = finding()
     broken = {
         "iteration": 2,
         "findings": [],
-        "panel_selection": {"mode": "delta_gated", "ran": ran},
+        "panel_selection": {"mode": mode, "ran": ran},
     }
     history = [entry(1, findings=[f], ran=["tests"]), broken]
     assert summaries(collect(current(3, ran=[]), history)["suggestions"]) == [f["summary"]]
@@ -394,19 +395,39 @@ def test_a_malformed_provenance_list_preserves_the_finding(field):
     assert summaries(collect(current(2), [broken])["suggestions"]) == [f["summary"]]
 
 
-@pytest.mark.parametrize("field", ["reviewer_errors", "shallow_review"])
+@pytest.mark.parametrize(
+    ("field", "evidence"),
+    [
+        ("reviewer_errors", 7),
+        ("reviewer_errors", [{}]),
+        ("shallow_review", 7),
+        ("shallow_review", [None]),
+    ],
+)
 @pytest.mark.parametrize(("current_iteration", "ran"), [(2, ["tests"]), (3, [])])
-def test_unreadable_review_evidence_cannot_withdraw_a_finding(field, current_iteration, ran):
+def test_unreadable_review_evidence_cannot_withdraw_a_finding(
+    field, evidence, current_iteration, ran
+):
     f = finding()
-    history = [entry(1, findings=[f]), entry(2, **{field: 7})]
+    history = [entry(1, findings=[f]), entry(2, **{field: evidence})]
     current_result = current(current_iteration, ran=ran)
     assert summaries(collect(current_result, history)["suggestions"]) == [f["summary"]]
 
 
-def test_a_malformed_owner_list_leaves_the_finding_open():
-    f = {**finding(), "source_reviewers": 7}
+@pytest.mark.parametrize("owners", [7, ["tests", None]])
+def test_a_malformed_owner_list_leaves_the_finding_open(owners):
+    f = {**finding(), "source_reviewers": owners}
     history = [entry(1, findings=[f]), entry(2, ran=["tests"])]
     assert summaries(collect(current(3), history)["suggestions"]) == [f["summary"]]
+
+
+def test_a_partial_re_raise_cannot_establish_unknown_ownership():
+    f = finding()
+    history = [
+        entry(1, findings=[dict(f, source_reviewers=["tests", None])]),
+        entry(2, findings=[f]),
+    ]
+    assert summaries(collect(current(3, ran=["tests"]), history)["suggestions"]) == [f["summary"]]
 
 
 def test_malformed_history_entry_does_not_lose_the_rest():
@@ -526,6 +547,19 @@ def test_cli_emits_the_open_sets(state_file):
     assert len(json.loads(proc.stdout)["suggestions"]) == 1
 
 
+def test_cli_does_not_infer_a_completed_review_from_malformed_panel_names(state_file):
+    proc = run_cli(current(2, ran=["tests", None]), state_file)
+    assert proc.returncode == 0, proc.stderr
+    assert summaries(json.loads(proc.stdout)["suggestions"]) == [finding()["summary"]]
+
+
+def test_cli_accepts_schema_integral_lines(state_file):
+    f = dict(finding(), line=73.0, summary="missing input coverage")
+    proc = run_cli(current(2, suggestions=[f]), state_file)
+    assert proc.returncode == 0, proc.stderr
+    assert any(item.get("line") == 73 for item in json.loads(proc.stdout)["suggestions"])
+
+
 def test_cli_accepts_a_blocker_with_no_owner(state_file):
     # §4d.2 converts a failed CI check into a synthetic blocker; there is no
     # persona behind it. Rejecting one would cost Step 5 the whole open set on
@@ -546,6 +580,7 @@ def test_cli_accepts_a_blocker_with_no_owner(state_file):
         {"iteration": 2, "nits": [{"summary": "s", "source_reviewers": "tests"}]},
         {"iteration": 2, "blockers": [{"reviewer": "tests", "summary": "s", "line": True}]},
         {"iteration": 2, "deferred": 7},
+        {"iteration": 2, "deferred": [None]},
         {"iteration": 2, "panel_ran": "tests"},
         {"iteration": 2, "shallow_review": "tests"},
         {"iteration": 2, "reviewer_errors": {}},

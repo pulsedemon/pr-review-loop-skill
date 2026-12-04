@@ -3,7 +3,7 @@
 
 Owns all three promotion paths the skill uses:
 
-  - multi_source                   (distinct reviewers reach suggestion_promotion_threshold)
+  - multi_source                   (see docs/synthesis.md for the threshold and eligibility)
   - adversary_endorsed             (adversary co-signs a panel suggestion; SKILL.md §4d.0.5)
   - evidence_gated_solo_adversary  (solo adversary finding with verified evidence; §4d.0.5)
 
@@ -42,7 +42,7 @@ import os
 import sys
 from pathlib import Path
 
-from finding_contract import annotate_evidence_failure
+from finding_contract import annotate_evidence_failure, is_integral_line
 from finding_matcher import LINE_WINDOW
 from finding_matcher import is_match as _is_match
 from pr_loop_state import (
@@ -134,14 +134,7 @@ def _provenance(f: dict, promoted_by: str, reason: str) -> dict:
 
 
 def _coerce_line(value):
-    # bool is a subclass of int; reject it to match the existing `_require(..., int)`
-    # convention. finding_evidence comes from LLM JSON, so anything else (str, None,
-    # float) yields None and the caller handles it.
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    return None
+    return int(value) if is_integral_line(value) else None
 
 
 def _objected(finding_evidence: dict, demoted: list) -> bool:
@@ -271,6 +264,10 @@ def partition(findings, threshold, endorsement_promotion, solo_promotion, demote
             out["nits"].append(f)
             continue
 
+        if f.get("file") is None or f.get("line") is None:
+            out["suggestions"].append(f)
+            continue
+
         # path order matters: endorsement runs first so it wins over multi-source
         # and preserves promoted_by="adversary" attribution.
         if _adversary_endorsed_eligible(f, endorsement_promotion):
@@ -326,6 +323,8 @@ def main() -> int:
         _die("provide either 'findings' or 'panel_findings'+'adversary_findings', not both")
 
     _require(data, "suggestion_promotion_threshold", int)
+    if data["suggestion_promotion_threshold"] < 0:
+        _die("'suggestion_promotion_threshold' must be non-negative")
     _require(data, "adversary_promotion", bool)
     _require(data, "adversary_solo_promotion", bool)
     _require(data, "demoted", list)

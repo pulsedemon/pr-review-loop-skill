@@ -1157,6 +1157,16 @@ def test_append_history_entry_rejects_invalid_receipts_without_mutating_state(co
     assert json.dumps([state, entry], sort_keys=True) == original
 
 
+@pytest.mark.parametrize(
+    ("field", "value"), [("reviewer_errors", [{}]), ("shallow_review", [None])]
+)
+def test_append_history_entry_rejects_unattributed_review_evidence(field, value):
+    state = {"iteration": 0, "history": []}
+    with pytest.raises(StateValidationError, match=field):
+        append_history_entry(state=state, entry=make_history_entry(**{field: value}))
+    assert state == {"iteration": 0, "history": []}
+
+
 def test_append_history_entry_rejects_non_string_status() -> None:
     with pytest.raises(ValueError, match="status must be a string"):
         append_history_entry(
