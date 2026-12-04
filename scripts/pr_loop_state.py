@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
-from finding_contract import owners
+from finding_contract import classification_error, owners
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
@@ -581,8 +581,6 @@ def _objects(value: Any, label: str) -> list[dict[str, Any]]:
 
 
 def _fixed_item(record: dict[str, Any], iteration: Any, commit: Any) -> dict[str, Any]:
-    if not isinstance(record.get("summary"), str):
-        raise StateValidationError(f"history[{iteration}] fixed finding requires a string summary")
     item: dict[str, Any] = {"iteration": iteration, "commit": commit, "summary": record["summary"]}
     for key in ("file", "line", "detail", "suggested_fix"):
         if key in record:
@@ -603,7 +601,11 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
     for entry in _objects(state.get("history"), "state.json field 'history'"):
         iteration = entry.get("iteration")
         validate_history_field("iteration", iteration, "history entry iteration")
-        findings = _objects(entry.get("findings"), f"history[{iteration}].findings")
+        label = f"history[{iteration}].findings"
+        findings = _list(entry.get("findings"), label)
+        for index, finding in enumerate(findings):
+            if reason := classification_error(finding):
+                raise StateValidationError(f"{label}[{index}]: {reason}")
         if "demoted" in entry:
             validate_history_field("demoted", entry["demoted"], f"history[{iteration}].demoted")
             out["demoted"].extend({"iteration": iteration, **record} for record in entry["demoted"])
