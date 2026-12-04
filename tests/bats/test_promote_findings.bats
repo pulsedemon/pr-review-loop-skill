@@ -578,26 +578,50 @@ PY
 }
 
 @test "adversary re-synthesis retains panel notes alongside recomputed promotions" {
+  bats_require_minimum_version 1.5.0
   make_tmp_repo
   mkdir -p .git/pr-loop
   echo '{"history":[],"adversary_promotion":true,"adversary_solo_promotion":false,"suggestion_promotion_threshold":0}' > .git/pr-loop/state.json
   local command
   command=$(awk '/^## §4d.0.5 / { section=1 } section && /^```bash$/ { code=1; next } code && /^```$/ { exit } code' "${REPO_ROOT}/docs/adversary.md")
   export SKILL_ROOT="$REPO_ROOT" demoted='[]'
-  export panel_addressed='["declined: no location: verified",{"summary":"old promotion"}]'
+  export panel_addressed='["declined: no location: verified",{"file":"b.py","line":8,"summary":"old promotion","promoted_from":"suggestion","promoted_by":"multi-persona","source_reviewers":["tests","correctness"]}]'
   export panel_findings='[{"file":"a.py","line":7,"severity":"suggestion","scope":"in_scope","summary":"wrong result","detail":"returns zero","source_reviewers":["tests"]}]'
   export adversary_findings
   adversary_findings=$(jq '.[0].source_reviewers = ["adversary"]' <<<"$panel_findings")
   run bash -c "$command"
   [[ "$status" -eq 0 ]]
+  [[ -n "$output" ]]
   jq -e '.addressed | length == 2
     and any(. == "declined: no location: verified")
     and any(.[] | objects; .summary == "wrong result" and .promotion_reason == "adversary_endorsed")' <<<"$output"
 
-  panel_addressed=$(jq -n --argjson notes "$panel_addressed" '{addressed:$notes}')
+  panel_addressed='[]'
   run bash -c "$command"
+  [[ "$status" -eq 0 ]]
+  [[ -n "$output" ]]
+  jq -e '.addressed | length == 1 and .[0].promotion_reason == "adversary_endorsed"' <<<"$output"
+
+  assert_rejected_notes() {
+    panel_addressed=$1
+    run --separate-stderr bash -c "$command"
+    [[ "$status" -eq 2 ]]
+    [[ -z "$output" ]]
+    [[ "$stderr" == "pr_loop_state: $2"* ]]
+    [[ "$stderr" != *Traceback* ]]
+  }
+  assert_rejected_notes '[["declined"]]' 'addressed[0]:'
+  assert_rejected_notes '["declined",{}]' 'addressed[1]:'
+  assert_rejected_notes '{}' 'addressed:'
+  export PYTHONINTMAXSTRDIGITS=4300
+  assert_rejected_notes "$(printf '[%04500d]' 1 | tr 0 9)" 'failed to parse addressed JSON'
+
+  panel_addressed='[]'
+  panel_findings='{}'
+  run --separate-stderr bash -c "$command"
   [[ "$status" -ne 0 ]]
-  [[ "$output" == *"panel_addressed must be an array"* ]]
+  [[ -z "$output" ]]
+  [[ "$stderr" == *panel_findings* ]]
 }
 
 @test "solo-adversary gate passes when objection is in a different file" {
