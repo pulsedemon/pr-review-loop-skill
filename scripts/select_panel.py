@@ -27,7 +27,7 @@ from finding_contract import classification_error, is_open_blocker, promoted_key
 REQUIRED = ("panel", "iteration", "delta_gate", "delta_gate_min_candidates")
 
 
-def _full(panel: list) -> dict:
+def full_panel_selection(panel: list) -> dict:
     return {
         "mode": "full",
         "ran": list(panel),
@@ -74,14 +74,14 @@ def _open_blocker_personas(prev_history: dict, panel: list) -> list:
 def select(data: dict) -> dict:
     panel = data["panel"]
     if data["iteration"] <= 1 or not data["delta_gate"]:
-        return _full(panel)
+        return full_panel_selection(panel)
 
     prev_history = data.get("prev_history")
     if not _usable_prev_history(prev_history):
         # The carryover contract is safety-critical: if the caller fails to pass a
         # usable history[N-1] entry, run the full panel rather than risk skipping
         # a persona that still owns an open blocker.
-        return _full(panel)
+        return full_panel_selection(panel)
 
     carryover = _open_blocker_personas(prev_history, panel)
     carry_set = set(carryover)

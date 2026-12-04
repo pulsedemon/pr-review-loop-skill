@@ -13,8 +13,8 @@ setup() {
 EOF
   TERMINAL_STATUS=REVIEW_INCOMPLETE run bash "${SCRIPTS}/write_terminal_metric.sh"
   [[ "$status" -eq 0 ]]
-  jq -e '.status == "review_incomplete" and (.completed_at | type == "string")' .git/pr-loop/state.json
-  jq -e '.terminal_status == "REVIEW_INCOMPLETE"' .git/pr-loop/metrics.jsonl
+  jq -es 'length == 1 and .[0].status == "review_incomplete" and (.[0].completed_at | type == "string")' .git/pr-loop/state.json
+  jq -es 'length == 1 and .[0].terminal_status == "REVIEW_INCOMPLETE"' .git/pr-loop/metrics.jsonl
   jq -e '.properties.status.enum | index("review_incomplete") != null' "${REPO_ROOT}/templates/state.schema.json"
 }
 
@@ -63,12 +63,14 @@ EOF
   cat > "${BATS_TEST_TMPDIR}/initial-state.json" <<'EOF'
 {"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"status":"running","history":[]}
 EOF
-  for terminal in EXTERNAL_PUSH MAX_ITERATIONS SCOPE_SPLIT_RECOMMENDED SETUP_ERROR; do
+  local count=0
+  for terminal in EXTERNAL_PUSH MAX_ITERATIONS SCOPE_SPLIT_RECOMMENDED SETUP_ERROR REVIEW_INCOMPLETE; do
     cp "${BATS_TEST_TMPDIR}/initial-state.json" .git/pr-loop/state.json
     TERMINAL_STATUS="$terminal" run bash "${BATS_TEST_TMPDIR}/skill/scripts/write_terminal_metric.sh"
     [[ "$status" -eq 0 ]]
-    jq -e --arg expected "$terminal" '.status == ($expected | ascii_downcase) and (.completed_at | type == "string")' .git/pr-loop/state.json
-    tail -1 .git/pr-loop/metrics.jsonl | jq -e --arg expected "$terminal" '.terminal_status == $expected'
+    jq -es --arg expected "$terminal" 'length == 1 and .[0].status == ($expected | ascii_downcase) and (.[0].completed_at | type == "string")' .git/pr-loop/state.json
+    count=$((count + 1))
+    jq -es --arg expected "$terminal" --argjson count "$count" 'length == $count and .[-1].terminal_status == $expected' .git/pr-loop/metrics.jsonl
   done
 }
 

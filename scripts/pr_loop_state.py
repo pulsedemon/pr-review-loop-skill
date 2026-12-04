@@ -13,11 +13,13 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
 from finding_contract import classification_error, owners
 from jsonschema import Draft202012Validator
 from jsonschema import exceptions as schema_errors
+from select_panel import full_panel_selection
 
 # jsonschema before 4.18 exposes its own resolver error without the referencing package.
 if "RefResolutionError" in vars(schema_errors):
@@ -49,7 +51,13 @@ _STATUS_ENUM = "/properties/status/enum"
 _HISTORY_PROPERTIES = "/properties/history/items/properties"
 _PANEL_SELECTION = f"{_HISTORY_PROPERTIES}/panel_selection"
 _PRE_SCHEMA_TERMINAL_STATUSES = frozenset(
-    {"setup_error", "external_push", "max_iterations", "scope_split_recommended"}
+    {
+        "setup_error",
+        "external_push",
+        "max_iterations",
+        "scope_split_recommended",
+        "review_incomplete",
+    }
 )
 REQUIRED_META_KEYS = (
     "url",
@@ -84,8 +92,13 @@ def _schema_at(pointer: str) -> Any:
     node = _schema_at("")
     try:
         for key in pointer.split("/")[1:]:
-            node = node[key]
-    except (KeyError, TypeError) as exc:
+            key = key.replace("~1", "/").replace("~0", "~")
+            node = (
+                node[int(key)]
+                if isinstance(node, list) and key.isascii() and key.isdecimal()
+                else node[key]
+            )
+    except (IndexError, KeyError, TypeError, ValueError) as exc:
         raise StateValidationError(f"{STATE_SCHEMA_PATH}: cannot read {pointer} ({exc})") from exc
     return node
 
@@ -254,9 +267,9 @@ def _validate_panel_selection(panel_selection: Any) -> None:
 
     required = _schema_strings_at(f"{_PANEL_SELECTION}/required")
     properties = _schema_at(f"{_PANEL_SELECTION}/properties")
-    if "mode" not in required or set(required) != set(properties):
+    if set(required) != set(properties) or set(required) != set(full_panel_selection([])):
         raise StateValidationError(
-            f"{STATE_SCHEMA_PATH}: panel_selection.required must include mode and match properties"
+            f"{STATE_SCHEMA_PATH}: panel_selection.required and properties must match panel output"
         )
     for field in required:
         if field not in panel_selection:
@@ -282,12 +295,29 @@ def _validate_panel_selection(panel_selection: Any) -> None:
             raise StateValidationError(f"panel_selection.{field} must be a list of strings")
 
 
+def _check_history_item_references(field_schema: Any) -> None:
+    """check provenance references even when an empty list skips item validation."""
+    item_schema = (
+        field_schema.get("items", field_schema) if isinstance(field_schema, dict) else None
+    )
+    alternatives = item_schema.get("oneOf", []) if isinstance(item_schema, dict) else []
+    for alternative in alternatives:
+        reference = alternative.get("$ref", "") if isinstance(alternative, dict) else ""
+        if reference.startswith("#/"):
+            target = _schema_at(unquote(reference[1:]))
+            if not isinstance(target, (dict, bool)):
+                raise StateValidationError(
+                    f"{STATE_SCHEMA_PATH}: schema reference {reference!r} must point to a schema"
+                )
+
+
 def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
     schema = _schema_at("")
     pointer = f"{_HISTORY_PROPERTIES}/{field}"
     if item:
         pointer += "/items"
     field_schema = _schema_at(pointer)
+    _check_history_item_references(field_schema)
     # validate against the root so the field's $ref into $defs resolves
     validator = Draft202012Validator(schema).evolve(schema=field_schema)
     try:
@@ -875,7 +905,7 @@ def build_terminal_metric(
     try:
         terminal = set(_schema_strings_at(_STATUS_ENUM)) - {"running"}
     except StateValidationError:
-        # fetch_pr and setup failures can terminate before the schema is available.
+        # early exits must still be recorded if the schema cannot load.
         if status not in _PRE_SCHEMA_TERMINAL_STATUSES:
             raise
     else:

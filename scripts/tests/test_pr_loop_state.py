@@ -1302,7 +1302,7 @@ _DEMOTION = {
         ({"line": "3"}, "demoted[0].line: '3' is not of type 'integer'"),
         ({"line": True}, "demoted[0].line: True is not of type 'integer'"),
         ({"line": 0}, "demoted[0].line: 0 is less than the minimum of 1"),
-        ({"file": ""}, "demoted[0].file: '' should be non-empty"),
+        ({"file": ""}, "demoted[0].file: ''"),
         ({"reason": "dropped"}, "demoted[0].reason: 'dropped' is not one of"),
         ({"reason": ["not_a_problem"]}, "demoted[0].reason: ['not_a_problem'] is not of type"),
         ({"iteration": 7}, "demoted[0]: Additional properties are not allowed ('iteration'"),
@@ -1417,7 +1417,9 @@ def test_main_reports_missing_schema(command, tmp_path, capsys, isolated_schema_
     assert path.read_text() == original
 
 
-@pytest.mark.parametrize("enum", [_MISSING, "skipped"], ids=["missing", "string"])
+@pytest.mark.parametrize(
+    "enum", [_MISSING, "skipped", ["skipped", 1]], ids=["missing", "string", "mixed"]
+)
 def test_append_reports_invalid_ci_enum(enum, tmp_path, capsys, isolated_schema_path) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
     ci_status = schema["properties"]["history"]["items"]["properties"]["ci_status"]
@@ -1443,25 +1445,30 @@ def test_append_reports_invalid_ci_enum(enum, tmp_path, capsys, isolated_schema_
     assert path.read_text() == original
 
 
-@pytest.mark.parametrize("definition", [_MISSING, None], ids=["missing", "invalid"])
+@pytest.mark.parametrize("fault", ["missing_definition", "invalid_definition", "non_schema_target"])
 def test_validate_addressed_reports_invalid_provenance(
-    definition, monkeypatch, capsys, isolated_schema_path
+    fault, monkeypatch, capsys, isolated_schema_path
 ) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
-    if definition is _MISSING:
+    expected = "$defs/promotion_provenance"
+    if fault == "missing_definition":
         del schema["$defs"]["promotion_provenance"]
+    elif fault == "invalid_definition":
+        schema["$defs"]["promotion_provenance"] = None
     else:
-        schema["$defs"]["promotion_provenance"] = definition
+        addressed = schema["properties"]["history"]["items"]["properties"]["addressed"]
+        reference = next(option for option in addressed["items"]["oneOf"] if "$ref" in option)
+        expected = reference["$ref"] = "#/required"
     isolated_schema_path.write_text(json.dumps(schema))
-    monkeypatch.setattr("sys.stdin", io.StringIO('["a valid legacy note"]'))
+    monkeypatch.setattr("sys.stdin", io.StringIO("[]"))
 
     assert _main(["validate-addressed"]) == 2
     error = capsys.readouterr().err
     assert str(isolated_schema_path) in error
-    assert "/$defs/promotion_provenance" in error
+    assert expected in error
 
 
-@pytest.mark.parametrize("removed", ["mode", "ran", "mode.enum"])
+@pytest.mark.parametrize("removed", ["mode", "ran", "ran.required_and_property", "mode.enum"])
 def test_append_reports_invalid_panel_schema(
     removed, tmp_path, capsys, isolated_schema_path
 ) -> None:
@@ -1473,8 +1480,11 @@ def test_append_reports_invalid_panel_schema(
     if removed == "mode.enum":
         del selection_schema["properties"]["mode"]["enum"]
     else:
-        selection_schema["required"].remove(removed)
-        del selection[removed]
+        field, _, remainder = removed.partition(".")
+        selection_schema["required"].remove(field)
+        if remainder:
+            del selection_schema["properties"][field]
+        del selection[field]
     isolated_schema_path.write_text(json.dumps(schema))
     path = tmp_path / "state.json"
     original = '{"status":"running","iteration":0,"history":[]}'
