@@ -237,18 +237,17 @@ only_correctness_relevant() {
   [ "$(jq -c '.open_blocker_carryover' <<<"$out")" = '["correctness"]' ]
 }
 
-@test "a blocker with no scope still carries its persona over" {
-  # Malformed history fails open toward rerunning: only an explicit
-  # out_of_scope drops an owner.
-  local prev input out
-  prev='{"findings":[
-    {"reviewer":"security","severity":"blocker","file":"a.py","line":1,"summary":"sql injection"}
-  ]}'
-  input=$(jq -nc --argjson p "$PANEL" --argjson h "$prev" --argjson g "$(only_correctness_relevant)" \
-    '{panel:$p, iteration:3, delta_gate:true, delta_gate_min_candidates:4,
-      prev_history:$h, gate_results:$g}')
-  out=$(select_panel "$input")
-  [ "$(jq -c '.open_blocker_carryover' <<<"$out")" = '["security"]' ]
+@test "unusable findings run the full panel despite negative gate verdicts" {
+  local malformed input out
+  for malformed in '{"severity":"blocker"}' '{"scope":"in_scope","severity":"unknown"}'; do
+    input=$(jq -nc --argjson p "$PANEL" --argjson bad "$malformed" --argjson prev "$PREV_WITH_BLOCKER" '
+      {panel:$p, iteration:3, delta_gate:true, delta_gate_min_candidates:1,
+       prev_history:{findings:($prev.findings + [({reviewer:"security",summary:"broken"} + $bad)])},
+       gate_results:[$p[] | {reviewer:.,relevant:false}]}')
+    out=$(select_panel "$input")
+    jq -e --argjson p "$PANEL" '. == {mode:"full",ran:$p,skipped:[],gate_relevant:[],
+      gate_fail_open:[],open_blocker_carryover:[]}' <<<"$out"
+  done
 }
 
 @test "below the candidate cap, all candidates run without a gate" {

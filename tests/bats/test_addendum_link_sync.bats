@@ -201,27 +201,14 @@ _resolve_link() {
   done
 }
 
-@test "addendums: SKILL.md §4b hands panel-history output to the panel as loop_history" {
-  # The addendum's rules assume the input arrives. A link check passes with the
-  # §4b sentence gone, and personas would then re-raise settled findings.
-  # pr_loop_state.py is not executable, so the invocation must keep python3.
-  local section
-  section=$(awk '
-    /^#### 4b\. / { capturing = 1; next }
-    capturing && /^#### / { capturing = 0 }
-    capturing { print }
-  ' "${REPO_ROOT}/SKILL.md")
-  local bullet
-  bullet=$(grep -F -- '- Its persona prompt from `reviewers/<name>.md`, plus `loop_history` from `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>`' <<<"$section") || {
-    echo "SKILL.md §4b's panel input list no longer passes loop_history from"
-    echo "python3 \"\$SKILL_ROOT/scripts/pr_loop_state.py\" panel-history"
-    return 1
-  }
-  # a failed read must stop the run, not dispatch a panel without its history
-  [[ "$bullet" == *'; if it exits nonzero, surface its stderr and exit `SETUP_ERROR` before dispatch'* ]] || {
-    echo "SKILL.md §4b no longer routes a failed panel-history read to SETUP_ERROR"
-    return 1
-  }
+@test "addendums: history is checked before gates and delivered to the panel" {
+  local skill="${REPO_ROOT}/SKILL.md" prepass handoff
+  prepass=$(sed -n '/^#### 4a\. /,/^#### 4a\.1\. /p' "$skill" |
+    sed -n '/^- PR comments for the panel: .*comments-phase entry decision/,$p' |
+    grep -F 'python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>')
+  [[ "$prepass" == *'`loop_history`'*'surface stderr and exit `SETUP_ERROR` before dispatching any gate or panel reviewer'* ]] || return 1
+  handoff=$(sed -n '/^#### 4b\. /,/^#### 4c\. /p' "$skill" | grep -F 'persona prompt from')
+  [[ "$handoff" == *'`loop_history` computed in §4a, including on a forced full sweep'* ]]
 }
 
 @test "addendums: the adversary links neither panel-only addendum" {

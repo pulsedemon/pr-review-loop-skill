@@ -22,7 +22,7 @@
 import json
 import sys
 
-from finding_contract import is_open_blocker, promoted_keys
+from finding_contract import classification_error, is_open_blocker, promoted_keys
 
 REQUIRED = ("panel", "iteration", "delta_gate", "delta_gate_min_candidates")
 
@@ -39,26 +39,26 @@ def _full(panel: list) -> dict:
 
 
 def _usable_prev_history(prev_history: dict | None) -> bool:
-    return isinstance(prev_history, dict) and isinstance(prev_history.get("findings"), list)
+    return (
+        isinstance(prev_history, dict)
+        and isinstance(prev_history.get("findings"), list)
+        and all(classification_error(f) is None for f in prev_history["findings"])
+    )
 
 
-def _open_blocker_personas(prev_history: dict | None, panel: list) -> list:
+def _open_blocker_personas(prev_history: dict, panel: list) -> list:
     """Personas that owned an open (not deferred) blocker in history[N-1].
 
     Owners are `source_reviewers` plus the singular `reviewer` that
     templates/state.schema.json requires on a persisted finding. Read both so
     a blocker never loses an owner: a blocker cannot vanish via skipping.
     """
-    if not _usable_prev_history(prev_history):
-        return []
     promoted = promoted_keys(prev_history)
     if promoted is None:
         return list(panel)
     panel_set = set(panel)
     out = []
-    for finding in prev_history.get("findings") or []:
-        if not isinstance(finding, dict):
-            continue
+    for finding in prev_history["findings"]:
         if not is_open_blocker(finding, promoted):
             continue
         owners = list(finding.get("source_reviewers") or [])

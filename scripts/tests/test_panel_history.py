@@ -5,7 +5,21 @@ from __future__ import annotations
 import json
 
 import pytest
-from pr_loop_state import _main, panel_history  # type: ignore[import-not-found]
+from pr_loop_state import (  # type: ignore[import-not-found]
+    StateValidationError,
+    _main,
+    panel_history,
+)
+
+FAILED_EVIDENCE = {
+    "file": "a.py",
+    "line": 1,
+    "summary": "unverified",
+    "promoted_by": "adversary",
+    "promoted_from": "suggestion",
+    "source_reviewers": ["adversary"],
+    "promotion_reason": "evidence_verification_failed",
+}
 
 
 def _finding(severity: str, file: str, line: int, summary: str, **extra) -> dict:
@@ -201,7 +215,6 @@ def test_required_fix_takes_rationale_only_from_a_unique_matching_finding() -> N
 
 
 def test_an_iteration_without_a_commit_still_passes_its_decisions_through() -> None:
-    failed_evidence = {"summary": "unverified", "promotion_reason": "evidence_verification_failed"}
     demotion = _demotion("a.py", 3, "unchecked input", "security", "not_a_problem")
     state = {
         "history": [
@@ -209,7 +222,7 @@ def test_an_iteration_without_a_commit_still_passes_its_decisions_through() -> N
                 2,
                 committed=False,
                 addressed=["declined: no reentry, jsdoc added"],
-                deferred=["`z.py:3`: second instance", failed_evidence],
+                deferred=["`z.py:3`: second instance", FAILED_EVIDENCE],
                 demoted=[demotion],
             )
         ]
@@ -220,21 +233,13 @@ def test_an_iteration_without_a_commit_still_passes_its_decisions_through() -> N
     assert history["notes"] == [{"iteration": 2, "note": "declined: no reentry, jsdoc added"}]
     assert history["deferred"] == [
         {"iteration": 2, "entry": "`z.py:3`: second instance"},
-        {"iteration": 2, "entry": failed_evidence},
+        {"iteration": 2, "entry": FAILED_EVIDENCE},
     ]
     assert history["demoted"] == [{"iteration": 2, **demotion}]
 
 
 def test_legacy_failed_evidence_in_addressed_remains_deferred() -> None:
-    record = {
-        "file": "a.py",
-        "line": 1,
-        "summary": "unverified",
-        "promoted_by": "adversary",
-        "promoted_from": "suggestion",
-        "source_reviewers": ["adversary"],
-        "promotion_reason": "evidence_verification_failed",
-    }
+    record = FAILED_EVIDENCE
     history = panel_history({"history": [_entry(1, addressed=[record, "declined: old"])]})
 
     assert history["fixed"] == []
@@ -301,10 +306,10 @@ def _stored(**entry) -> dict:
         (_stored(head_sha_before="a"), "head_sha_after must be a non-empty string"),
         (
             {"history": [_entry(1, findings=[{"severity": "blocker", "scope": "in_scope"}])]},
-            "fixed finding requires a string summary",
+            "history[1].findings[0]: summary",
         ),
         (_stored(findings=None), "history[1].findings must be a list"),
-        (_stored(findings=[None]), "history[1].findings entries must be objects"),
+        (_stored(findings=[None]), "history[1].findings[0]: expected an object"),
         (_stored(addressed=[None]), "history[1].addressed[0]"),
         (_stored(addressed=None), "history[1].addressed must be a list"),
         (_stored(deferred=None), "history[1].deferred must be a list"),
@@ -317,4 +322,55 @@ def test_main_panel_history_reports_malformed_history(
     state_path.write_text(json.dumps(state))
 
     assert _main(["panel-history", "--state", str(state_path)]) == 2
-    assert message in capsys.readouterr().err
+    captured = capsys.readouterr()
+    assert message in captured.err
+    assert captured.out == ""
+
+
+@pytest.mark.parametrize("entry_flags", [{}, {"committed": False}, {"tests_regressed": True}])
+def test_missing_scope_reports_index_before_filtering(tmp_path, capsys, entry_flags):
+    valid = _finding("blocker", "a", 1, "first")
+    malformed = _finding("blocker", "b", 2, "second")
+    del malformed["scope"]
+    state = {"history": [_entry(3, findings=[valid, malformed], **entry_flags)]}
+    path = tmp_path / "state.json"
+    path.write_text(json.dumps(state))
+
+    assert _main(["panel-history", "--state", str(path)]) == 2
+    captured = capsys.readouterr()
+    assert "history[3].findings[1]: missing or invalid scope" in captured.err
+    assert captured.out == ""
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("line", None),
+        ("line", False),
+        ("line", 1.5),
+        ("file", None),
+        ("source_reviewers", "tests"),
+        ("source_reviewers", [[]]),
+        ("source_reviewers", [" "]),
+        ("reviewer", None),
+        ("reviewer", ""),
+    ],
+)
+def test_invalid_classification_field_is_identified(field, value):
+    finding = _finding("blocker", "a", 1, "first", reviewer="tests")
+    finding[field] = value
+    with pytest.raises(StateValidationError, match=rf"findings\[0\].*{field}"):
+        panel_history({"history": [_entry(1, findings=[finding])]})
+
+
+def test_source_only_owner_and_integral_number_survive_history():
+    finding = {
+        "severity": "blocker",
+        "scope": "in_scope",
+        "summary": "first",
+        "line": 1.0,
+        "source_reviewers": ["tests"],
+    }
+    assert panel_history({"history": [_entry(1, findings=[finding])]})["fixed"] == [
+        {"iteration": 1, "commit": "sha1", "summary": "first", "line": 1, "reviewers": ["tests"]}
+    ]
