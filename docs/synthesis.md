@@ -56,7 +56,7 @@ Multi-source counting is **per-iteration**: `promote_findings.py` counts `source
 
 ## Demotion recording
 
-When the synthesizer drops a finding as not-a-problem or demotes a `blocker` to `suggestion`/`nit`, it MUST append a record to this iteration's `demoted[]` (a finding without `file` and `line` cannot form one; record that drop as a plain-string `addressed` note instead):
+When the synthesizer drops a finding as not-a-problem or demotes a `blocker` to `suggestion`/`nit`, it MUST append a record to this iteration's `demoted[]` (a finding without `file` and `line` cannot form one; record that drop in `addressed` as a `declined: <summary>: <reason>` string instead, which later panels treat as settled):
 
 ```json
 {"file": "src/a.ts", "line": 42, "summary": "unchecked json.loads", "reviewer": "security", "reason": "not_a_problem", "note": "input is controlled by caller"}
