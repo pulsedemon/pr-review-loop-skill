@@ -1,8 +1,8 @@
 """Shared checks for persisted findings and promotion records.
 
-The exit checker discards an entry with an invalid finding. The summary collector
-skips that finding. Panel selection runs the full panel when it cannot classify
-the previous findings or read their promotion records.
+The exit checker excludes an entry with an invalid finding from blocker matching.
+The summary collector skips that finding. Panel selection runs the full panel when
+it cannot classify the previous findings or read their promotion records.
 """
 
 import re
@@ -56,7 +56,10 @@ def owners(f: dict) -> set[str]:
     An empty set means "owner unknown", which callers must treat as "nothing can
     speak for this finding" rather than as "nobody owns it".
     """
-    sources = {r for r in f.get("source_reviewers") or [] if isinstance(r, str)}
+    source_reviewers = f.get("source_reviewers")
+    if source_reviewers is not None and not isinstance(source_reviewers, list):
+        return set()
+    sources = {r for r in source_reviewers or [] if isinstance(r, str)}
     if sources:
         return sources
     reviewer = f.get("reviewer")
@@ -133,8 +136,13 @@ def promoted_keys(entry: dict) -> set[tuple] | None:
 
     promotions retain suggestion severity, so readers need the provenance.
     """
+    addressed = entry.get("addressed")
+    if addressed is None:
+        return set()
+    if not isinstance(addressed, list):
+        return None
     keys = set()
-    for record in entry.get("addressed") or []:
+    for record in addressed:
         if not isinstance(record, dict) or record.get("promoted_from") != "suggestion":
             continue
         if not well_formed_promotion(record):

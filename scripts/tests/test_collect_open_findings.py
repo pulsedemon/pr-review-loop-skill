@@ -356,9 +356,14 @@ def test_an_absent_panel_selection_settles_nothing():
     assert summaries(collect(current(3, ran=[]), history)["suggestions"]) == [f["summary"]]
 
 
-def test_a_malformed_ran_list_names_nobody():
+@pytest.mark.parametrize("ran", [7, {"tests": True}])
+def test_a_malformed_ran_list_names_nobody(ran):
     f = finding()
-    broken = {"iteration": 2, "findings": [], "panel_selection": {"mode": "delta_gated", "ran": {}}}
+    broken = {
+        "iteration": 2,
+        "findings": [],
+        "panel_selection": {"mode": "delta_gated", "ran": ran},
+    }
     history = [entry(1, findings=[f], ran=["tests"]), broken]
     assert summaries(collect(current(3, ran=[]), history)["suggestions"]) == [f["summary"]]
 
@@ -380,6 +385,28 @@ def test_a_malformed_provenance_record_settles_nothing_rather_than_the_entry():
     e = entry(1, findings=[f], ran=["tests"])
     e["addressed"] = [{"promoted_from": "suggestion", "summary": None}]
     assert summaries(collect(current(2, ran=[]), [e])["suggestions"]) == [f["summary"]]
+
+
+@pytest.mark.parametrize("field", ["addressed", "deferred"])
+def test_a_malformed_provenance_list_preserves_the_finding(field):
+    f = finding()
+    broken = entry(1, findings=[f], **{field: 7})
+    assert summaries(collect(current(2), [broken])["suggestions"]) == [f["summary"]]
+
+
+@pytest.mark.parametrize("field", ["reviewer_errors", "shallow_review"])
+@pytest.mark.parametrize(("current_iteration", "ran"), [(2, ["tests"]), (3, [])])
+def test_unreadable_review_evidence_cannot_withdraw_a_finding(field, current_iteration, ran):
+    f = finding()
+    history = [entry(1, findings=[f]), entry(2, **{field: 7})]
+    current_result = current(current_iteration, ran=ran)
+    assert summaries(collect(current_result, history)["suggestions"]) == [f["summary"]]
+
+
+def test_a_malformed_owner_list_leaves_the_finding_open():
+    f = {**finding(), "source_reviewers": 7}
+    history = [entry(1, findings=[f]), entry(2, ran=["tests"])]
+    assert summaries(collect(current(3), history)["suggestions"]) == [f["summary"]]
 
 
 def test_malformed_history_entry_does_not_lose_the_rest():
@@ -518,6 +545,7 @@ def test_cli_accepts_a_blocker_with_no_owner(state_file):
         {"iteration": 2, "suggestions": [{"reviewer": "tests"}]},
         {"iteration": 2, "nits": [{"summary": "s", "source_reviewers": "tests"}]},
         {"iteration": 2, "blockers": [{"reviewer": "tests", "summary": "s", "line": True}]},
+        {"iteration": 2, "deferred": 7},
         {"iteration": 2, "panel_ran": "tests"},
         {"iteration": 2, "shallow_review": "tests"},
         {"iteration": 2, "reviewer_errors": {}},

@@ -3,7 +3,7 @@
 
 Owns all three promotion paths the skill uses:
 
-  - multi_source                   (agreement reaches suggestion_promotion_threshold)
+  - multi_source                   (distinct reviewers reach suggestion_promotion_threshold)
   - adversary_endorsed             (adversary co-signs a panel suggestion; SKILL.md §4d.0.5)
   - evidence_gated_solo_adversary  (solo adversary finding with verified evidence; §4d.0.5)
 

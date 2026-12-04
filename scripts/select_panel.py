@@ -94,10 +94,15 @@ def select(data: dict) -> dict:
         # Below the cap: the gate is not worth running; every persona runs.
         ran = list(panel)
     else:
+        gate_results = data.get("gate_results")
+        if not isinstance(gate_results, list):
+            gate_results = []
         verdicts = {
             g["reviewer"]: g["relevant"]
-            for g in data.get("gate_results") or []
-            if isinstance(g, dict) and "reviewer" in g and "relevant" in g
+            for g in gate_results
+            if isinstance(g, dict)
+            and isinstance(g.get("reviewer"), str)
+            and isinstance(g.get("relevant"), bool)
         }
         ran = list(carryover)
         for c in candidates:

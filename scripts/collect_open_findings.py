@@ -26,8 +26,8 @@
 #                                  listed under Outstanding blockers and must
 #                                  not also render as an open suggestion.
 #   findings: [finding]|null,      raw current findings, including out_of_scope
-#   deferred: [str|record]|null,   current deferrals settle failed-evidence
-#                                  suggestions by their source key
+#   deferred: [str|record]|null,   current deferrals. Failed-evidence records
+#                                  settle suggestions by their source key.
 #   panel_ran: [str]|null,         personas §4a.1 selected this iteration
 #   reviewer_errors: [obj]|null,   of those, the ones whose output failed
 #   shallow_review: [str]|null,    validation or came back shallow: selected,
@@ -119,7 +119,10 @@ def _settled(entry: dict) -> set[tuple]:
     """
     keys = set()
     for field in ("addressed", "deferred"):
-        for record in entry.get(field) or []:
+        records = entry.get(field)
+        if not isinstance(records, list):
+            continue
+        for record in records:
             if not isinstance(record, dict) or not _settles(record, field):
                 continue
             keys.add((record.get("file"), record.get("line"), base_summary(record["summary"])))
@@ -184,25 +187,29 @@ def _ran(entry: dict) -> tuple[set[str], bool]:
     if isinstance(selection, dict):
         if selection.get("mode") == "full":
             full = True
-        for name in selection.get("ran") or []:
-            if isinstance(name, str):
-                ran.add(name)
+        names = selection.get("ran")
+        if isinstance(names, list):
+            ran.update(name for name in names if isinstance(name, str))
     if isinstance(entry.get(ADVERSARY), dict):
         ran.add(ADVERSARY)
     return ran, full
 
 
-def _no_verdict(entry: dict) -> set[str]:
-    """Personas that were selected but produced no usable review this iteration.
+def _no_verdict(entry: dict) -> set[str] | None:
+    """return personas without a usable verdict, or None for unreadable review evidence.
 
     legacy `shallow_blocker` and `adversary_shallow_giveup` records cannot
     settle earlier findings even when `adversary` is populated.
     """
+    errors = entry.get("reviewer_errors")
+    shallow = entry.get("shallow_review")
+    if any(records is not None and not isinstance(records, list) for records in (errors, shallow)):
+        return None
     names = set()
-    for record in entry.get("reviewer_errors") or []:
+    for record in errors or []:
         if isinstance(record, dict) and isinstance(record.get("reviewer"), str):
             names.add(record["reviewer"])
-    for name in entry.get("shallow_review") or []:
+    for name in shallow or []:
         if isinstance(name, str):
             names.add(name)
     adversary = entry.get(ADVERSARY)
@@ -233,7 +240,8 @@ def _owners_ran(item: dict, rnd: dict) -> bool:
 
 
 def _owner_ran(reviewer: str, rnd: dict) -> bool:
-    if reviewer in rnd["no_verdict"]:
+    no_verdict = rnd["no_verdict"]
+    if no_verdict is None or reviewer in no_verdict:
         # Checked ahead of full_panel: a sweep that ran every persona still did
         # not get a verdict out of this one.
         return False
@@ -320,7 +328,10 @@ def _rounds(history: list, current: dict) -> list[dict]:
     existing["candidates"] += kept
     existing["ran"] |= current["ran"]
     existing["full_panel"] = existing["full_panel"] or current["full_panel"]
-    existing["no_verdict"] |= current["no_verdict"]
+    if existing["no_verdict"] is None or current["no_verdict"] is None:
+        existing["no_verdict"] = None
+    else:
+        existing["no_verdict"] |= current["no_verdict"]
     return rounds
 
 
@@ -565,7 +576,7 @@ def main(argv: list[str] | None = None) -> int:
         error = _validate_findings(data, key, needs_owner=False)
         if error:
             return _fail(error)
-    for key in ("panel_ran", "shallow_review", "reviewer_errors"):
+    for key in ("deferred", "panel_ran", "shallow_review", "reviewer_errors"):
         if data.get(key) is not None and not isinstance(data[key], list):
             return _fail(f"{key} must be a list or null")
     if data.get(ADVERSARY) is not None and not isinstance(data[ADVERSARY], dict):

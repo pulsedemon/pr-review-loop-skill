@@ -250,6 +250,27 @@ only_correctness_relevant() {
   done
 }
 
+@test "malformed addressed history keeps all possible blocker owners" {
+  local input out
+  input=$(jq -nc --argjson p "$PANEL" --argjson prev "$PREV_WITH_BLOCKER" '
+    {panel:$p, iteration:3, delta_gate:true, delta_gate_min_candidates:1,
+     prev_history:($prev + {addressed:7}),
+     gate_results:[$p[] | {reviewer:., relevant:false}]}')
+  out=$(select_panel "$input")
+  jq -e --argjson p "$PANEL" '.ran == $p and .skipped == [] and .open_blocker_carryover == $p' <<<"$out"
+}
+
+@test "unusable gate results leave candidates eligible" {
+  local bad input out
+  for bad in 7 '[{"reviewer":[],"relevant":false},{"reviewer":"tests","relevant":0}]'; do
+    input=$(jq -nc --argjson p "$PANEL" --argjson bad "$bad" '
+      {panel:$p, iteration:3, delta_gate:true, delta_gate_min_candidates:1,
+       prev_history:{findings:[]}, gate_results:$bad}')
+    out=$(select_panel "$input")
+    jq -e --argjson p "$PANEL" '.ran == $p and .skipped == [] and .gate_fail_open == $p' <<<"$out"
+  done
+}
+
 @test "below the candidate cap, all candidates run without a gate" {
   # No prior blockers => 11 candidates, but cap is 99, so the gate is skipped
   # and every candidate runs => full panel.

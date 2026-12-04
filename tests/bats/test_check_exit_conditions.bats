@@ -159,6 +159,18 @@ setup() {
   [[ "$(status_of "$output")" == "null" ]]
 }
 
+@test "malformed addressed history cannot establish a repeated blocker" {
+  local current addressed
+  current=$(blocker "src/db.ts" 88 "$SQL")
+  for addressed in 7 '{}'; do
+    write_state "$STATE" "$(jq -nc --argjson b "$current" --argjson a "$addressed" \
+      '[{iteration:1,findings:[$b],addressed:$a}]')"
+    run check_exit "$(jq -nc --argjson b "$current" '{blockers:[$b]}')" "$STATE"
+    [[ "$status" -eq 0 ]]
+    [[ "$(status_of "$output")" == "null" ]]
+  done
+}
+
 @test "a blocker with a non-integer line exits 2" {
   # is_match coerces with int(), so "88" would match line 88 and true would
   # become line 1.
