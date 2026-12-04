@@ -23,7 +23,7 @@ from comment_context import (
     disposition_roots,
     reviewed_comments,
 )
-from finding_contract import is_open_blocker, promoted_keys, well_formed
+from finding_contract import is_open_blocker, located_fields_ok, promoted_keys, well_formed
 from finding_matcher import is_match_or_summary
 from flag_shallow_reviews import is_shallow
 from jsonschema.exceptions import SchemaError
@@ -354,13 +354,8 @@ def main(argv: list[str] | None = None) -> int:
             return _fail("every blocker must be an object")
         if not isinstance(finding.get("summary"), str):
             return _fail("every blocker needs a string 'summary'")
-        if finding.get("file") is not None and not isinstance(finding["file"], str):
-            return _fail("every blocker's 'file' must be a string")
-        # bool is an int subclass, and is_match coerces with int(), so `true`
-        # would silently become line 1.
-        line = finding.get("line")
-        if line is not None and (not isinstance(line, int) or isinstance(line, bool)):
-            return _fail("every blocker's 'line' must be an integer")
+        if not located_fields_ok(finding):
+            return _fail("every blocker's 'file'/'line' must be a string/integer")
     for check in data.get("ci_failed_checks") or []:
         if not isinstance(check, str):
             return _fail("every ci_failed_checks entry must be a string")

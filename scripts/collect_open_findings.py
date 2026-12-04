@@ -485,11 +485,8 @@ def _validate_findings(data: dict, key: str, *, needs_owner: bool = True) -> str
             return f"every {key} entry needs a string 'summary'"
         if needs_owner and not isinstance(finding.get("source_reviewers", []), list):
             return f"every {key} entry's 'source_reviewers' must be a list"
-        if finding.get("file") is not None and not isinstance(finding["file"], str):
-            return f"every {key} entry's 'file' must be a string"
-        line = finding.get("line")
-        if line is not None and (not isinstance(line, int) or isinstance(line, bool)):
-            return f"every {key} entry's 'line' must be an integer"
+        if not located_fields_ok(finding):
+            return f"every {key} entry's 'file'/'line' must be a string/integer"
     return None
 
 
