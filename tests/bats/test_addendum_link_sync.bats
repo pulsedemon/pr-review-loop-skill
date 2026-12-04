@@ -243,6 +243,26 @@ _resolve_link() {
   done
 }
 
+@test "addendums: loop-history addendum keeps its re-raise rules" {
+  local canonical="${REPO_ROOT}/reviewers/${LOOP_HISTORY_ADDENDUM}"
+  local phrase
+
+  # The links above pass with these rules edited out. Dropping the suggestions
+  # rule turns a quiet persona into a withdrawal in Step 5; dropping the fixed
+  # or Move B rules lets settled history hide a defect still at head.
+  for phrase in \
+    'A challenge requires new evidence' \
+    'still present at the current' \
+    'would undo an earlier fix' \
+    'Re-raise open in-scope suggestions and nits' \
+    'If your procedure includes Move B, run it'; do
+    grep -qF "$phrase" "$canonical" || {
+      echo "loop-history addendum no longer says '$phrase'"
+      return 1
+    }
+  done
+}
+
 @test "addendums: working-tree addendum keeps its prohibition and permission canaries" {
   local canonical="${REPO_ROOT}/reviewers/${WORKING_TREE_ADDENDUM}"
   local phrase

@@ -206,6 +206,7 @@ def test_plain_addressed_strings_and_deferred_entries_pass_through_verbatim() ->
         "history": [
             _entry(
                 2,
+                committed=False,
                 addressed=["declined: no reentry, jsdoc added"],
                 deferred=["`z.py:3`: second instance", failed_evidence],
             )
@@ -225,6 +226,34 @@ def test_empty_history_yields_empty_lists() -> None:
     assert panel_history({"history": []}) == {
         "demoted": [],
         "fixed": [],
+        "notes": [],
+        "deferred": [],
+    }
+
+
+def test_main_panel_history_prints_the_history_as_json(tmp_path, capsys) -> None:
+    demotion = _demotion("a.py", 3, "unchecked input", "security", "not_a_problem")
+    state = {
+        "history": [
+            _entry(1, findings=[_finding("blocker", "q.py", 10, "reentry")], demoted=[demotion])
+        ]
+    }
+    state_path = tmp_path / "state.json"
+    state_path.write_text(json.dumps(state))
+
+    assert _main(["panel-history", "--state", str(state_path)]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "demoted": [{"iteration": 1, **demotion}],
+        "fixed": [
+            {
+                "iteration": 1,
+                "commit": "sha1",
+                "file": "q.py",
+                "line": 10,
+                "summary": "reentry",
+                "reviewers": ["correctness"],
+            }
+        ],
         "notes": [],
         "deferred": [],
     }

@@ -561,6 +561,13 @@ PY
     "adversary_solo_promotion":true,"history":[{"demoted":null}]}' "${SCRIPTS}/promote_findings.py"
   [[ "$status" -eq 2 ]]
 
+  # a malformed record inside a later stored list stops synthesis and names its place
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+    _ "$adv" "$filter" "$(jq --argjson o "$objection" '.history = [{demoted:[]}, {demoted:[$o | .line = "40"]}]' <<<"$state_without")" \
+    "${SCRIPTS}/promote_findings.py"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"earlier_demoted[1][0].line"* ]]
+
   # a null or object history stops synthesis too, instead of reading as no earlier objections
   for history in null '{}'; do
     run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
