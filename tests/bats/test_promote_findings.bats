@@ -496,6 +496,39 @@ PY
   [[ "$(jq '.suggestions | length' <<<"$output")" -eq 2 ]]
 }
 
+@test "integral-float objections use the exact distance to integer evidence lines" {
+  cd "$BATS_TEST_TMPDIR"
+  printf 'symbol\n%.0s' {1..7} > source.txt
+  local huge_line line demoted_line input
+  huge_line=$(python3 -c 'print(10**400)')
+  for line in 6 7 "$huge_line" 1152921504606846982; do
+    demoted_line=1.0
+    if [[ "$line" == 1152921504606846982 ]]; then
+      # float subtraction rounds this six-line distance to zero
+      demoted_line=1152921504606846976.0
+    fi
+    input='{
+      "findings": [{
+        "reviewer":"adversary","severity":"suggestion","scope":"in_scope",
+        "file":"source.txt","line":1,"summary":"example","detail":"detail",
+        "source_reviewers":["adversary"],
+        "finding_evidence":{"file":"source.txt","line":'"$line"',"symbol":"symbol"}
+      }],
+      "suggestion_promotion_threshold":0,"adversary_promotion":false,"adversary_solo_promotion":true,
+      "demoted":[{"file":"source.txt","line":'"$demoted_line"',"summary":"example","reviewer":"tests","reason":"not_a_problem"}]
+    }'
+    run promote "$input"
+    [[ "$status" -eq 0 ]]
+    case "$line" in
+      6) jq -e '(.suggestions | length) == 1 and .blockers == []' <<<"$output" ;;
+      7) jq -e '(.blockers | length) == 1 and .addressed[0].promotion_reason == "evidence_gated_solo_adversary"' <<<"$output" ;;
+      *) jq -e '.blockers == [] and .addressed == [] and (.deferred | length) == 1
+           and .deferred[0].promotion_reason == "evidence_verification_failed"
+           and (.deferred[0].summary | contains("out of bounds"))' <<<"$output" ;;
+    esac
+  done
+}
+
 @test "an earlier_demoted object instead of a list of lists stops synthesis" {
   bats_require_minimum_version 1.5.0
   local input='{
