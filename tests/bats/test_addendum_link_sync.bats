@@ -256,6 +256,7 @@ _resolve_link() {
     'may be carried forward below `blocker`' \
     'still present at the current' \
     'the decline wins' \
+    'record does not outrank `fixed`' \
     'would undo an earlier fix' \
     'Re-raise open in-scope suggestions and nits' \
     'If your procedure includes Move B, run it'; do
