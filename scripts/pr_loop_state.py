@@ -584,7 +584,9 @@ def _fixed_item(
     record: dict[str, Any], iteration: Any, commit: Any, reviewers: set[str]
 ) -> dict[str, Any]:
     item: dict[str, Any] = {"iteration": iteration, "commit": commit, "summary": record["summary"]}
-    for key in ("file", "line", "detail", "suggested_fix"):
+    if record.get("reviewer") != "ci" and "detail" in record:
+        item["detail"] = record["detail"]
+    for key in ("file", "line", "suggested_fix"):
         if key in record:
             item[key] = record[key]
     if reviewers:

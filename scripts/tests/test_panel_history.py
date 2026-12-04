@@ -268,6 +268,33 @@ def test_empty_history_yields_empty_lists() -> None:
     }
 
 
+def test_panel_history_omits_generic_ci_log_detail(tmp_path, capsys) -> None:
+    ci = {
+        "reviewer": "ci",
+        "severity": "blocker",
+        "scope": "in_scope",
+        "summary": "unit failed",
+        "detail": "CI_HISTORY_MARKER",
+    }
+    sonar = _finding("blocker", "a.py", 2, "unused local", reviewer="ci/sonar", detail="rule S1481")
+    ordinary = _finding("blocker", "b.py", 3, "lost write", detail="write raced with flush")
+    state_path = tmp_path / "state.json"
+    state_path.write_text(json.dumps({"history": [_entry(1, findings=[ci, sonar, ordinary])]}))
+
+    assert _main(["panel-history", "--state", str(state_path)]) == 0
+    output = capsys.readouterr().out
+    assert "CI_HISTORY_MARKER" not in output
+    ci_item, sonar_item, ordinary_item = json.loads(output)["fixed"]
+    assert ci_item == {
+        "iteration": 1,
+        "commit": "sha1",
+        "summary": "unit failed",
+        "reviewers": ["ci"],
+    }
+    assert sonar_item["detail"] == "rule S1481"
+    assert ordinary_item["detail"] == "write raced with flush"
+
+
 def test_main_panel_history_prints_the_history_as_json(tmp_path, capsys) -> None:
     demotion = _demotion("a.py", 3, "unchecked input", "security", "not_a_problem")
     state = {
