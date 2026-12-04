@@ -70,7 +70,43 @@ responses, prompts, seed state and fixture are retained locally in ignored
 
 _Validated with Codex `gpt-6.2-sol`, high effort, on the prompt hashes above: PASS._
 
+## Host runs, 2026-12-04
+
+Delivery: a 15-iteration loop on pulsedemon/witch#1206, with a Claude Code orchestrator and a
+Codex panel, ran `panel-history` before every dispatch. All 11 prompts in iterations 2 to 15
+carried its output, and the panel did not re-raise the three findings declined in iteration 1.
+The run is recorded in
+[this #118 comment](https://github.com/pulsedemon/pr-review-loop-skill/issues/118#issuecomment-7416879965).
+
+`SETUP_ERROR`: one Codex 0.172.0 host on `gpt-6.2-sol`, max effort, full access, with the
+installed skill at `966277c`. Startup sync was skipped through `PR_REVIEW_LOOP_SKIP_SKILL_SYNC=1`,
+and the installed checkout was clean and unchanged before and after the run. The request was only
+"Use the pr-review-loop skill on" fixture PR #131. Its state was seeded with the pinned Step 2, 3
+and 3.5 scripts and a valid iteration-1 entry appended through `append-history`. Then
+`demoted: ["x"]` was added by hand, because `append-history` rejects it. In trace order, the host:
+
+1. resumed at iteration 2 through `fetch_pr.sh`
+2. passed the entry check
+3. fetched the comments live (`fetch_error: null`) and passed the comments decision
+4. ran `panel-history` once, which exited 2 with `history[1].demoted[0]: 'x' is not of type 'object'`
+5. ran `write_terminal_metric.sh` once, with `SETUP_ERROR`
+
+It made no `spawn_agent` call and launched no familiar, so no gate, panel or adversary reviewer
+ran. It wrote nothing to the PR. The state ended `setup_error` with the malformed record intact
+and one terminal metric record.
+
+An earlier attempt on fixture PR #130 was inconclusive. The Codex workspace sandbox blocked GitHub
+and writes under `.git`, so the host skipped Steps 2 and 3.6 and the comment fetch. Also, the
+fixture's branch, commit, title, body and files named the expected outcome, and the host searched
+the checkout for that name. Name fixtures neutrally.
+
+Limits: one host run per half, on one model. The delivery run's evidence is the issue comment,
+not a retained trace. Seeds, traces and judgments are retained locally in ignored
+`docs/superpowers/reviews/2026-12-04-loop-history-setup-error/`.
+
+_Validated with a Codex `gpt-6.2-sol` host at `966277c` on fixture PR #131: PASS._
+
 ## Validation status
 
 **Status:** `manual_validated`
-**Evidence:** The dated comparison above records the RED response and all three GREEN responses on frozen inputs.
+**Evidence:** The dated comparison above records the RED response and all three GREEN responses on frozen inputs. The 2026-12-04 host runs record `loop_history` delivery and the `SETUP_ERROR` stop on a malformed `demoted[]` record.

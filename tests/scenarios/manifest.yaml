@@ -207,4 +207,5 @@ scenarios:
     tier: manual_validated
     reason: a dated comparison records an error_handling reviewer raising a settled finding
       without loop_history and leaving it out in three runs with it, while still raising a real
-      control defect.
+      control defect. dated host runs record loop_history delivery and a SETUP_ERROR stop before
+      any reviewer launch on a malformed demoted record.
