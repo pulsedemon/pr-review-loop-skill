@@ -139,7 +139,7 @@ def _objected(finding_evidence: dict, demoted: list) -> bool:
     for d in demoted:
         if d.get("file") != target_file:
             continue
-        if abs(d["line"] - target_line) <= LINE_WINDOW:
+        if abs(int(d["line"]) - target_line) <= LINE_WINDOW:
             return True
     return False
 
