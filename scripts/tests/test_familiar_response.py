@@ -72,3 +72,14 @@ def test_cli_prints_object(tmp_path):
     result = subprocess.run([sys.executable, SCRIPT, report], capture_output=True, text=True)
     assert result.returncode == 0
     assert json.loads(result.stdout) == REVIEW
+
+
+def test_cli_skips_integer_decode_error_before_final_object(tmp_path, monkeypatch):
+    report = tmp_path / "report.md"
+    report.write_text('{"line":' + "1" * 641 + "}\n" + REVIEW_TEXT + "\n")
+    monkeypatch.setenv("PYTHONINTMAXSTRDIGITS", "640")
+
+    result = subprocess.run([sys.executable, SCRIPT, report], capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == REVIEW

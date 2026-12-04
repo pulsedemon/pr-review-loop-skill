@@ -125,7 +125,7 @@ def main() -> int:
     raw = sys.stdin.read()
     try:
         data = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         print(f"select_panel: stdin is not valid JSON ({exc})", file=sys.stderr)
         return 2
     if not isinstance(data, dict):

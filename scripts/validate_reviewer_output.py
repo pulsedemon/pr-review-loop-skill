@@ -47,7 +47,7 @@ def main() -> int:
 
     try:
         validator = load_validator()
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, SchemaError, ValueError) as e:
+    except (OSError, SchemaError, ValueError) as e:
         print(f"ERROR: invalid or unreadable reviewer schema: {e}", file=sys.stderr)
         return 1
 
@@ -57,7 +57,7 @@ def main() -> int:
         else:
             raw = sys.stdin.read()
         data = json.loads(raw)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:
         print(f"ERROR: invalid JSON or unreadable input: {e}", file=sys.stderr)
         return 1
 

@@ -300,7 +300,7 @@ def main() -> int:
     try:
         raw = sys.stdin.read()
         data = json.loads(raw)
-    except json.JSONDecodeError as e:
+    except ValueError as e:
         _die(f"invalid JSON on stdin: {e}")
 
     if not isinstance(data, dict):

@@ -34,7 +34,7 @@ def main() -> int:
     raw = sys.stdin.read()
     try:
         reviewers = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         print(f"flag_shallow_reviews: stdin is not valid JSON ({exc})", file=sys.stderr)
         return 2
     if not isinstance(reviewers, list):

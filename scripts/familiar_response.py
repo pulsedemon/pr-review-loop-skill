@@ -31,7 +31,7 @@ def last_object(text: str) -> dict | None:
         elif line.startswith("{") and fences % 2 == 0:
             try:
                 value, end = decoder.raw_decode(text, offset)
-            except json.JSONDecodeError:
+            except ValueError:
                 pass
             else:
                 if isinstance(value, dict) and _trailer_only(text[end:]):

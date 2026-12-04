@@ -59,14 +59,14 @@ EOF
   [[ "$(jq -r .iteration .git/pr-loop/state.json)" == "1" ]]
 }
 
-@test "write_terminal_metric completes pre-schema terminal decisions without the schema" {
+@test "write_terminal_metric records failed runs without the schema" {
   copy_skill_tree
   mv "${BATS_TEST_TMPDIR}/skill/templates/state.schema.json" "${BATS_TEST_TMPDIR}/disabled-schema.json"
   cat > "${BATS_TEST_TMPDIR}/initial-state.json" <<'EOF'
 {"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"status":"running","history":[]}
 EOF
   local count=0
-  for terminal in EXTERNAL_PUSH MAX_ITERATIONS SCOPE_SPLIT_RECOMMENDED SETUP_ERROR REVIEW_INCOMPLETE; do
+  for terminal in EXTERNAL_PUSH MAX_ITERATIONS SCOPE_SPLIT_RECOMMENDED SETUP_ERROR REVIEW_INCOMPLETE CI_STUCK NO_PROGRESS TESTS_REGRESSED; do
     cp "${BATS_TEST_TMPDIR}/initial-state.json" .git/pr-loop/state.json
     TERMINAL_STATUS="$terminal" run bash "${BATS_TEST_TMPDIR}/skill/scripts/write_terminal_metric.sh"
     [[ "$status" -eq 0 ]]

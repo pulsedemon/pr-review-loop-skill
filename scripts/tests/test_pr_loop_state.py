@@ -1445,8 +1445,20 @@ def test_append_reports_invalid_ci_enum(enum, tmp_path, capsys, isolated_schema_
     assert path.read_text() == original
 
 
+_NEGATIVE_SCHEMA_INDEX = "#/properties/history/items/properties/addressed/items/oneOf/-1"
+
+
 @pytest.mark.parametrize(
-    "fault", ["missing_definition", "invalid_definition", "non_schema_target", "missing_anchor"]
+    "fault",
+    [
+        "missing_definition",
+        "invalid_definition",
+        "non_schema_target",
+        "missing_anchor",
+        "nested_ref",
+        "negative_index",
+        "nonnumeric_index",
+    ],
 )
 def test_validate_addressed_reports_invalid_provenance(
     fault, monkeypatch, capsys, isolated_schema_path
@@ -1457,10 +1469,17 @@ def test_validate_addressed_reports_invalid_provenance(
         del schema["$defs"]["promotion_provenance"]
     elif fault == "invalid_definition":
         schema["$defs"]["promotion_provenance"] = None
+    elif fault == "nested_ref":
+        expected = schema["$defs"]["promotion_provenance"]["$ref"] = "#/$defs/missing"
     else:
         addressed = schema["properties"]["history"]["items"]["properties"]["addressed"]
         reference = next(option for option in addressed["items"]["oneOf"] if "$ref" in option)
-        expected = reference["$ref"] = "#missing" if fault == "missing_anchor" else "#/required"
+        expected = reference["$ref"] = {
+            "non_schema_target": "#/required",
+            "missing_anchor": "#missing",
+            "negative_index": _NEGATIVE_SCHEMA_INDEX,
+            "nonnumeric_index": "#/$defs/promotion_provenance/required/file",
+        }[fault]
     isolated_schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr("sys.stdin", io.StringIO("[]"))
 
@@ -1482,13 +1501,32 @@ def test_validate_addressed_resolves_named_provenance(monkeypatch, isolated_sche
     assert _main(["validate-addressed"]) == 0
 
 
+def test_validate_addressed_reports_reference_failure_during_validation(
+    tmp_path, monkeypatch, capsys, isolated_schema_path
+) -> None:
+    schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
+    addressed = schema["properties"]["history"]["items"]["properties"]["addressed"]
+    reference = next(option for option in addressed["items"]["oneOf"] if "$ref" in option)
+    reference["$ref"] = (tmp_path / "missing-schema.json").as_uri()
+    isolated_schema_path.write_text(json.dumps(schema))
+    monkeypatch.setattr("sys.stdin", io.StringIO('["a valid legacy note"]'))
+
+    assert _main(["validate-addressed"]) == 2
+    error = capsys.readouterr().err
+    assert str(isolated_schema_path) in error
+    assert "has an unresolved schema reference" in error
+
+
+@pytest.mark.parametrize(
+    "invalid_reference", ["#$defs/promotion_provenance", _NEGATIVE_SCHEMA_INDEX]
+)
 def test_append_rejects_unresolved_deferred_reference(
-    tmp_path, capsys, isolated_schema_path
+    invalid_reference, tmp_path, capsys, isolated_schema_path
 ) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
     deferred = schema["properties"]["history"]["items"]["properties"]["deferred"]
     reference = next(option for option in deferred["items"]["oneOf"] if "$ref" in option)
-    reference["$ref"] = "#$defs/promotion_provenance"
+    reference["$ref"] = invalid_reference
     isolated_schema_path.write_text(json.dumps(schema))
     path = tmp_path / "state.json"
     original = '{"status":"running","iteration":0,"history":[]}'
@@ -1497,7 +1535,7 @@ def test_append_rejects_unresolved_deferred_reference(
     entry = make_history_entry(deferred=[])
     args = ["append-history", "--state", str(path), "--input-json", json.dumps({"entry": entry})]
     assert _main(args) == 2
-    assert "#$defs/promotion_provenance" in capsys.readouterr().err
+    assert invalid_reference in capsys.readouterr().err
     assert path.read_text() == original
 
 
