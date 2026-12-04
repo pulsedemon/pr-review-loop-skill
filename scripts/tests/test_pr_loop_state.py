@@ -1868,7 +1868,9 @@ def test_new_promotion_records_reject_invalid_owners(
 ) -> None:
     record = {
         **_FAILED_EVIDENCE,
-        "promotion_reason": "adversary_endorsed",
+        "promotion_reason": "adversary_endorsed"
+        if field == "addressed"
+        else "evidence_verification_failed",
         "source_reviewers": ["tests", owner],
     }
     state_path = tmp_path / "state.json"
@@ -1906,6 +1908,14 @@ def test_new_promotion_records_reject_invalid_owners(
         assert replayed["deferred"] == [{"iteration": 1, "entry": record}]
 
 
+def test_successful_promotion_cannot_be_appended_as_a_deferral():
+    success = {**_FAILED_EVIDENCE, "promotion_reason": "evidence_gated_solo_adversary"}
+    state = {"iteration": 0, "history": []}
+    with pytest.raises(StateValidationError, match=r"deferred\[0\]"):
+        append_history_entry(state=state, entry=make_history_entry(deferred=[success]))
+    assert state == {"iteration": 0, "history": []}
+
+
 @pytest.mark.parametrize("field", ["addressed", "deferred"])
 def test_history_uses_the_declared_relative_resource(field, isolated_schema_path) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
@@ -1919,7 +1929,8 @@ def test_history_uses_the_declared_relative_resource(field, isolated_schema_path
     _provenance_reference(schema, field)["$ref"] = second["$id"]
     isolated_schema_path.write_text(json.dumps(schema))
     state = {"status": "running", "iteration": 0, "history": []}
-    record = {**_FAILED_EVIDENCE, "promotion_reason": "adversary_endorsed"}
+    reason = "adversary_endorsed" if field == "addressed" else "evidence_verification_failed"
+    record = {**_FAILED_EVIDENCE, "promotion_reason": reason}
     updated = append_history_entry(state=state, entry=make_history_entry(**{field: [record]}))
     assert updated["history"][0][field] == [record]
     del record["promotion_reason"]

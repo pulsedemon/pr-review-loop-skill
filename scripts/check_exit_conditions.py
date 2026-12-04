@@ -9,7 +9,7 @@ completion requires iteration, comments, current_head, remote_head, and a comple
 current review record in state.
 stdout contains terminal_status and reason, plus continue_full_panel on a
 nonterminal completion decision. --state selects the persisted state file.
-exit 0 emits a decision; exit 2 reports malformed input.
+exit 0 emits a decision. exit 2 reports malformed input or an unusable schema.
 """
 
 import argparse

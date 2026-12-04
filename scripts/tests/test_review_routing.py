@@ -11,6 +11,7 @@ import pytest
 from check_exit_conditions import main as check_exit
 from collect_open_findings import main as collect_findings
 from select_panel import select
+from validate_gate_output import main as validate_gate_cli
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 FINDING = {
@@ -75,7 +76,7 @@ def test_promoted_suggestion_owners_cannot_be_skipped_by_delta_gates():
     "schema_case", ["missing", "boolean", "empty", "optional", "empty_reason", "unresolved"]
 )
 def test_gate_result_cannot_skip_a_persona_when_its_schema_is_unusable(
-    monkeypatch, tmp_path, schema_case
+    monkeypatch, tmp_path, capsys, schema_case
 ):
     payload = {
         "panel": ["tests"],
@@ -104,6 +105,12 @@ def test_gate_result_cannot_skip_a_persona_when_its_schema_is_unusable(
     selected = select(payload)
     assert selected["ran"] == selected["gate_fail_open"] == ["tests"]
     assert selected["skipped"] == []
+    if schema_case == "unresolved":
+        monkeypatch.setattr(sys, "argv", ["validate_gate_output.py"])
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload["gate_results"][0])))
+        assert validate_gate_cli() == 2
+        output = capsys.readouterr()
+        assert output.out == "" and "cannot resolve response schema" in output.err
 
 
 def test_adversary_merge_preserves_distinct_findings_without_files():
@@ -158,7 +165,7 @@ def test_promotion_does_not_count_or_hide_a_same_location_nit(tmp_path):
     assert [item["summary"] for item in json.loads(summary.stdout)["nits"]] == [nit["summary"]]
 
 
-@pytest.mark.parametrize("missing_rule", [None, "findings", "addressed"])
+@pytest.mark.parametrize("missing_rule", [None, "findings", "addressed", True, False])
 def test_schema_failures_cannot_look_like_successful_history_checks(
     monkeypatch, tmp_path, capsys, missing_rule
 ):
@@ -188,7 +195,11 @@ def test_schema_failures_cannot_look_like_successful_history_checks(
     schema_path = tmp_path / "state.schema.json"
     if missing_rule is not None:
         schema = json.loads(pr_loop_state.STATE_SCHEMA_PATH.read_text())
-        del schema["properties"]["history"]["items"]["properties"][missing_rule]
+        history_properties = schema["properties"]["history"]["items"]["properties"]
+        if isinstance(missing_rule, bool):
+            history_properties["findings"]["items"] = missing_rule
+        else:
+            del history_properties[missing_rule]
         schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr(pr_loop_state, "STATE_SCHEMA_PATH", schema_path)
     pr_loop_state._load_state_schema.cache_clear()

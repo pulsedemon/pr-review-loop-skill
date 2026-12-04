@@ -226,14 +226,19 @@ def test_missing_fresh_head_is_a_cli_setup_error(
     assert f"completion requires {missing}" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("fault", ["unreadable", "regex_overflow"])
+@pytest.mark.parametrize("fault", ["unreadable", "regex_overflow", "unresolved", "boolean_items"])
 def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypatch, capsys):
     state_path = tmp_path / "state.json"
     state_path.write_text(json.dumps(reviewed_state()))
     schema_path = tmp_path / "reviewer-schema.json"
-    if fault == "regex_overflow":
+    if fault != "unreadable":
         schema = json.loads(validate_reviewer_output.SCHEMA_PATH.read_text())
-        schema["pattern"] = "a{18446744073709551616}"
+        if fault == "regex_overflow":
+            schema["pattern"] = "a{18446744073709551616}"
+        elif fault == "unresolved":
+            schema["properties"]["evidence"]["$ref"] = "#/$defs/missing"
+        else:
+            schema["properties"]["findings"]["items"] = True
         schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr(validate_reviewer_output, "SCHEMA_PATH", schema_path)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(completion_request())))
@@ -244,3 +249,7 @@ def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypat
     assert "invalid or unreadable reviewer schema" in captured.err
     if fault == "regex_overflow":
         assert "repetition number is too large" in captured.err
+    elif fault == "unresolved":
+        assert "cannot resolve response schema" in captured.err
+    elif fault == "boolean_items":
+        assert "must define a finding object" in captured.err

@@ -15,7 +15,7 @@ import collect_open_findings as cof
 import pytest
 from finding_contract import annotate_evidence_failure
 from pr_loop_state import append_history_entry
-from validate_reviewer_output import EXPECTED_SCHEMA_ID, load_validator
+from validate_reviewer_output import EXPECTED_SCHEMA_ID
 
 SCRIPT = Path(__file__).resolve().parents[1] / "collect_open_findings.py"
 _ADVERSARY_APPROVAL = {
@@ -497,20 +497,26 @@ def test_readable_findings_survive_alongside_an_unreadable_row():
 
 
 @pytest.mark.parametrize("ci_status", ["success", "skipped"])
-def test_an_earlier_approval_with_omitted_findings_cannot_withdraw_them(ci_status):
+def test_an_earlier_approval_with_omitted_findings_cannot_withdraw_them(ci_status, tmp_path):
     f = finding()
+    approval = {} if ci_status == "success" else {"adversary": _ADVERSARY_APPROVAL}
     history = [
         entry(1, findings=[f]),
         entry(
             2,
             ci_status=ci_status,
             head_sha_after="a" * 40,
-            adversary=_ADVERSARY_APPROVAL,
             reviewers_completed=["tests"],
+            **approval,
         ),
     ]
     assert summaries(collect(current(3), history)["suggestions"]) == [f["summary"]]
     assert collect(current(2), history)["suggestions"] == []
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({"history": history}))
+    resumed = run_cli({"iteration": 2}, state_file)
+    assert resumed.returncode == 0, resumed.stderr
+    assert summaries(json.loads(resumed.stdout)["suggestions"]) == [f["summary"]]
 
 
 @pytest.mark.parametrize("field", ["file", "line"])
@@ -1218,8 +1224,31 @@ def test_unusable_adversary_schema_preserves_the_open_finding(monkeypatch, tmp_p
             schema["properties"]["evidence"]["$ref"] = "#/$defs/missing"
         schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr("validate_reviewer_output.SCHEMA_PATH", schema_path)
-    monkeypatch.setattr(cof, "_adversary_validator", load_validator)
-    assert summaries(collect(payload, history)["suggestions"]) == [f["summary"]]
+    cof._adversary_validator.cache_clear()
+    try:
+        assert summaries(collect(payload, history)["suggestions"]) == [f["summary"]]
+    finally:
+        cof._adversary_validator.cache_clear()
+
+
+def test_review_history_reuses_an_unavailable_adversary_schema(monkeypatch):
+    reads = 0
+
+    def unavailable_schema():
+        nonlocal reads
+        reads += 1
+        raise FileNotFoundError("reviewer schema unavailable")
+
+    f = finding(reviewer="adversary")
+    history = [entry(1, findings=[f]), entry(2, adversary=_ADVERSARY_APPROVAL)]
+    monkeypatch.setattr(cof, "load_validator", unavailable_schema)
+    cof._adversary_validator.cache_clear()
+    try:
+        result = collect(current(3, adversary=_ADVERSARY_APPROVAL), history)
+        assert summaries(result["suggestions"]) == [f["summary"]]
+        assert reads == 1
+    finally:
+        cof._adversary_validator.cache_clear()
 
 
 def test_a_valid_adversary_comment_can_withdraw_an_earlier_finding():

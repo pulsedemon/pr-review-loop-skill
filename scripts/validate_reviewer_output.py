@@ -70,6 +70,10 @@ def load_validator() -> Draft202012Validator:
     require_response_fields(
         schema, {"reviewer": "string", "verdict": "string", "findings": "array"}
     )
+    finding = schema["properties"]["findings"].get("items")
+    if not isinstance(finding, dict):
+        raise ValueError("schema must define a finding object")
+    require_response_fields(finding, {"severity": "string", "scope": "string", "summary": "string"})
     evidence = schema["properties"].get("evidence")
     if not isinstance(evidence, dict) or evidence.get("type") != "object":
         raise ValueError("schema must define evidence as an object")

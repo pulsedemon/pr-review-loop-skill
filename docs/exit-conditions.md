@@ -20,7 +20,7 @@ the comparison output is `{"terminal_status": "NO_PROGRESS"|"CI_STUCK"|null,
 `REVIEW_INCOMPLETE`, or `EXTERNAL_PUSH`. comments returns
 `disposition_root_ids` and `continue_full_panel`; completion includes
 `continue_full_panel` when no terminal status applies. a `null` status means no
-exit fires. exit code 2 is reserved for malformed input. the key matches the
+exit fires. exit code 2 reports malformed input or an unusable schema. the key matches the
 `TERMINAL_STATUS` that `scripts/write_terminal_metric.sh` consumes, so the
 value passes straight through to Step 5.
 

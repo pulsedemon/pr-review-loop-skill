@@ -91,7 +91,14 @@ from validate_reviewer_output import has_read_evidence, load_validator, response
 
 OPEN_SEVERITIES = ("suggestion", "nit")
 ADVERSARY = "adversary"
-_adversary_validator = cache(load_validator)
+
+
+@cache
+def _adversary_validator():
+    try:
+        return load_validator()
+    except (OSError, SchemaError, ValueError):
+        return None
 
 
 def _settles(record: dict, field: str) -> bool:
@@ -118,11 +125,8 @@ def _settled(entry: dict) -> set[tuple]:
     addressed[] is a suggestion or nit §4e fixed; its finding keeps its severity
     the same way.
 
-    Keys, not the matcher: `_provenance` and §4e's `fixed_from` record copy
-    `file`/`line`/`summary` off the finding verbatim, so exact equality is
-    exhaustive here, and the §4c window is not an equivalence relation, so a
-    fuzzy check would let one promotion retire a *different* finding within
-    five lines of it, which would then render in no section at all.
+    match the file, numeric line, base summary and original severity exactly.
+    a fuzzy match could retire a different finding within the matcher window.
 
     The deferred record's summary is annotated with the verification failure
     before it is parked, so the key is built from the summary the finding itself
@@ -198,10 +202,12 @@ def _adversary_reviewed(entry: dict) -> bool:
     response = {"reviewer": ADVERSARY, **adversary}
     if not isinstance(response.pop("shallow_blocker", False), bool):
         return False
+    validator = _adversary_validator()
+    if validator is None:
+        return False
     try:
-        validator = _adversary_validator()
         error = next(response_errors(validator, response), None)
-    except (OSError, SchemaError, ValueError):
+    except ValueError:
         return False
     if response["reviewer"] != ADVERSARY or error is not None:
         return False
@@ -331,7 +337,9 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
             and entry.get("head_sha_before") == entry.get("head_sha_after")
             and (entry.get("ci_status") == "success" or isinstance(entry.get(ADVERSARY), dict))
         )
-        if empty_approval and iteration != current["iteration"]:
+        if empty_approval and (
+            iteration != current["iteration"] or not current["partitions_available"]
+        ):
             readable = False
         rounds.append(
             {
@@ -591,6 +599,9 @@ def _current_round(data: dict) -> dict:
         ran.add(ADVERSARY)
     return {
         "iteration": data["iteration"],
+        "partitions_available": all(
+            isinstance(data.get(key), list) for key in ("suggestions", "nits", "blockers")
+        ),
         # blockers and deferrals settle earlier items without entering the open sets.
         "findings": [*blockers, *deferred, *suggestions, *nits],
         "candidates": [*suggestions, *nits],

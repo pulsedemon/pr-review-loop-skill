@@ -444,6 +444,10 @@ def adversary_gave_up(entry: dict) -> bool:
 def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
     schema = _load_state_schema()
     pointer = f"{_HISTORY_PROPERTIES}/{field}"
+    if field == "findings":
+        finding_rule = schema.locations.get(f"{pointer}/items")
+        if finding_rule is not None and not isinstance(finding_rule.value, dict):
+            raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {pointer}/items must be a schema object")
     if item:
         pointer += "/items"
     location = schema.locations.get(pointer)
