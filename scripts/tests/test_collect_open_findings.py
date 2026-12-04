@@ -763,6 +763,31 @@ def test_cli_rejects_malformed_input(payload, state_file):
     assert "collect_open_findings:" in proc.stderr
 
 
+@pytest.mark.parametrize(
+    ("field", "invalid"),
+    [
+        ("promotion_reason", "evidence_gated_solo_adversary"),
+        ("promoted_by", "multi-persona"),
+        ("source_reviewers", ["adversary", "tests"]),
+    ],
+)
+def test_live_deferrals_require_failed_adversary_evidence(state_file, field, invalid):
+    f = finding()
+    record = {key: f[key] for key in ("file", "line", "summary")} | {
+        "promoted_from": "suggestion",
+        "promoted_by": "adversary",
+        "promotion_reason": "evidence_verification_failed",
+        "source_reviewers": ["adversary"],
+    }
+    valid = run_cli(current(2, deferred=[record]), state_file)
+    assert valid.returncode == 0, valid.stderr
+    assert json.loads(valid.stdout)["suggestions"] == []
+    rejected = run_cli(current(2, deferred=[record | {field: invalid}]), state_file)
+    assert rejected.returncode == 2
+    assert rejected.stdout == ""
+    assert "expected a failed adversary evidence check" in rejected.stderr
+
+
 def test_cli_rejects_a_missing_state_file(tmp_path):
     proc = run_cli(current(2), tmp_path / "nope.json")
     assert proc.returncode == 2

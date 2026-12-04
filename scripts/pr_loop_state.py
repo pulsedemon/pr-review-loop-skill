@@ -533,29 +533,37 @@ def promotion_source_reviewers_error(sources: Any) -> str | None:
     return None
 
 
+def _validate_promotion_sources(record: dict, label: str) -> None:
+    if error := promotion_source_reviewers_error(record["source_reviewers"]):
+        raise StateValidationError(f"{label}: {error}")
+
+
 def validate_current_deferrals(records: Any) -> None:
     validate_history_field("deferred", records, "deferred")
     for index, record in enumerate(records):
         if isinstance(record, str):
             continue
+        label = f"deferred[{index}]"
+        _validate_promotion_sources(record, label)
         reason = record.get("promotion_reason", "evidence_verification_failed")
-        if record["promoted_by"] != "adversary" or reason != "evidence_verification_failed":
-            raise StateValidationError(
-                f"deferred[{index}]: expected a failed adversary evidence check"
-            )
+        if (
+            record["promoted_by"] != "adversary"
+            or reason != "evidence_verification_failed"
+            or record["source_reviewers"] != ["adversary"]
+        ):
+            raise StateValidationError(f"{label}: expected a failed adversary evidence check")
 
 
 def _validate_new_history_field(field: str, records: Any) -> None:
     if field == "deferred":
         validate_current_deferrals(records)
-    else:
-        validate_history_field(field, records, field)
-    if field not in {"addressed", "deferred"} or not isinstance(records, list):
+        return
+    validate_history_field(field, records, field)
+    if field != "addressed" or not isinstance(records, list):
         return
     for index, record in enumerate(records):
         if isinstance(record, dict) and "source_reviewers" in record:
-            if error := promotion_source_reviewers_error(record["source_reviewers"]):
-                raise StateValidationError(f"{field}[{index}]: {error}")
+            _validate_promotion_sources(record, f"{field}[{index}]")
 
 
 def _validate_non_negative_int(value: Any, label: str) -> None:

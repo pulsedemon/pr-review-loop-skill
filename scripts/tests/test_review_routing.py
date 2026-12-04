@@ -231,6 +231,7 @@ def test_schema_failures_cannot_look_like_successful_history_checks(
         output = capsys.readouterr()
         assert not output.out and "state.schema.json" in output.err
         if missing_rule == "deferred_items":
+            state_file.write_text(json.dumps({"history": []}))
             monkeypatch.setattr(
                 sys, "stdin", io.StringIO(json.dumps({"iteration": 2, "deferred": [deferral]}))
             )

@@ -1910,7 +1910,11 @@ def test_new_promotion_records_reject_invalid_owners(
 
 @pytest.mark.parametrize(
     "promotion",
-    [{"promotion_reason": "evidence_gated_solo_adversary"}, {"promoted_by": "multi-persona"}],
+    [
+        {"promotion_reason": "evidence_gated_solo_adversary"},
+        {"promoted_by": "multi-persona"},
+        {"source_reviewers": ["adversary", "tests"]},
+    ],
 )
 def test_new_deferrals_require_an_adversary_evidence_failure(promotion):
     record = {**_FAILED_EVIDENCE, **promotion}

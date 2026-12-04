@@ -108,12 +108,10 @@ Compares the current blocker set against `history[-1]` and `history[-2]`, each *
 [`synthesis.md`](synthesis.md)) plus one fallback. Reviewers reword the same finding between runs, so
 string equality lets a stuck loop keep going.
 
-The fallback exists because `findings[]` makes `file` and `line` independently optional while §4c
-handles their absence in two different and equally wrong ways: a missing `line` is rejected outright,
-so a CI-derived blocker carrying `file` and no `line` never matches its own repeat; and two absent
-`file` values compare *equal*, so unlocated findings would match on fuzzy overlap. When either side
-is unlocated the comparison instead falls back to exact equality of normalized summaries
-(lowercased, tokenized, stop-words dropped).
+Synthesis requires both `file` and `line` before calling `is_match`. The helper compares two absent
+`file` values as equal when both lines are present. The lookback checks the locations first, then
+compares normalized summaries by exact equality when either side lacks a location. This also lets
+CI-derived blockers without a line match a repeat.
 
 Four details in that fallback are load-bearing:
 
