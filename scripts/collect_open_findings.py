@@ -55,7 +55,7 @@
 #
 # exit codes:
 #   0: emitted the open sets
-#   2: usage / malformed input
+#   2: usage, malformed input, or an unusable state schema.
 #
 # Matching rule: docs/synthesis.md.
 
@@ -84,6 +84,7 @@ from pr_loop_state import (
     adversary_gave_up,
     load_state,
     valid_panel_reviewers,
+    validate_current_deferrals,
     validate_history_field,
     validate_panel_selection,
 )
@@ -652,7 +653,7 @@ def main(argv: list[str] | None = None) -> int:
             return _fail(f"{key} must be a list or null")
     try:
         if data.get("deferred") is not None:
-            validate_history_field("deferred", data["deferred"], "deferred")
+            validate_current_deferrals(data["deferred"])
     except StateValidationError as e:
         return _fail(str(e))
     if data.get(ADVERSARY) is not None and not isinstance(data[ADVERSARY], dict):

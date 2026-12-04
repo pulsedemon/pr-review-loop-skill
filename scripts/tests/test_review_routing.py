@@ -165,7 +165,19 @@ def test_promotion_does_not_count_or_hide_a_same_location_nit(tmp_path):
     assert [item["summary"] for item in json.loads(summary.stdout)["nits"]] == [nit["summary"]]
 
 
-@pytest.mark.parametrize("missing_rule", [None, "findings", "addressed", True, False])
+@pytest.mark.parametrize(
+    "missing_rule",
+    [
+        None,
+        "findings",
+        "addressed",
+        True,
+        False,
+        "findings_items",
+        "addressed_items",
+        "deferred_items",
+    ],
+)
 def test_schema_failures_cannot_look_like_successful_history_checks(
     monkeypatch, tmp_path, capsys, missing_rule
 ):
@@ -175,6 +187,12 @@ def test_schema_failures_cannot_look_like_successful_history_checks(
         "line": FINDING["line"],
         "summary": FINDING["summary"],
         "fixed_from": "suggestion",
+    }
+    deferral = {key: FINDING[key] for key in ("file", "line", "summary")} | {
+        "promoted_from": "suggestion",
+        "promoted_by": "adversary",
+        "source_reviewers": ["adversary"],
+        "promotion_reason": "evidence_verification_failed",
     }
     state_file = tmp_path / "state.json"
     state_file.write_text(
@@ -187,6 +205,7 @@ def test_schema_failures_cannot_look_like_successful_history_checks(
                         "iteration": 1,
                         "findings": [FINDING, blocker],
                         "addressed": [fixed],
+                        "deferred": [deferral],
                     }
                 ],
             }
@@ -198,6 +217,8 @@ def test_schema_failures_cannot_look_like_successful_history_checks(
         history_properties = schema["properties"]["history"]["items"]["properties"]
         if isinstance(missing_rule, bool):
             history_properties["findings"]["items"] = missing_rule
+        elif missing_rule.endswith("_items"):
+            del history_properties[missing_rule.removesuffix("_items")]["items"]
         else:
             del history_properties[missing_rule]
         schema_path.write_text(json.dumps(schema))
@@ -209,10 +230,29 @@ def test_schema_failures_cannot_look_like_successful_history_checks(
         assert collect_findings(args) == 2
         output = capsys.readouterr()
         assert not output.out and "state.schema.json" in output.err
-        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"blockers": [blocker]})))
-        assert check_exit(args) == 2
+        if missing_rule == "deferred_items":
+            monkeypatch.setattr(
+                sys, "stdin", io.StringIO(json.dumps({"iteration": 2, "deferred": [deferral]}))
+            )
+            assert collect_findings(args) == 2
+        else:
+            monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"blockers": [blocker]})))
+            assert check_exit(args) == 2
         output = capsys.readouterr()
         assert not output.out and "state.schema.json" in output.err
+        with pytest.raises(pr_loop_state.StateSchemaError):
+            pr_loop_state.append_history_entry(
+                state={"iteration": 0, "history": []},
+                entry={
+                    "head_sha_before": "head",
+                    "head_sha_after": "head",
+                    "ci_status": "skipped",
+                    "panel_selection": pr_loop_state.full_panel_selection(["tests"]),
+                    "findings": [FINDING],
+                    "addressed": [fixed],
+                    "deferred": [deferral],
+                },
+            )
     finally:
         pr_loop_state._load_state_schema.cache_clear()
 

@@ -444,9 +444,11 @@ def adversary_gave_up(entry: dict) -> bool:
 def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
     schema = _load_state_schema()
     pointer = f"{_HISTORY_PROPERTIES}/{field}"
-    if field == "findings":
-        finding_rule = schema.locations.get(f"{pointer}/items")
-        if finding_rule is not None and not isinstance(finding_rule.value, dict):
+    if field in ("findings", "addressed", "deferred"):
+        item_rule = schema.locations.get(f"{pointer}/items")
+        if item_rule is None:
+            raise StateSchemaError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}/items")
+        if not isinstance(item_rule.value, dict):
             raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {pointer}/items must be a schema object")
     if item:
         pointer += "/items"
@@ -531,8 +533,23 @@ def promotion_source_reviewers_error(sources: Any) -> str | None:
     return None
 
 
+def validate_current_deferrals(records: Any) -> None:
+    validate_history_field("deferred", records, "deferred")
+    for index, record in enumerate(records):
+        if isinstance(record, str):
+            continue
+        reason = record.get("promotion_reason", "evidence_verification_failed")
+        if record["promoted_by"] != "adversary" or reason != "evidence_verification_failed":
+            raise StateValidationError(
+                f"deferred[{index}]: expected a failed adversary evidence check"
+            )
+
+
 def _validate_new_history_field(field: str, records: Any) -> None:
-    validate_history_field(field, records, field)
+    if field == "deferred":
+        validate_current_deferrals(records)
+    else:
+        validate_history_field(field, records, field)
     if field not in {"addressed", "deferred"} or not isinstance(records, list):
         return
     for index, record in enumerate(records):

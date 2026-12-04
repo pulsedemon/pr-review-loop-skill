@@ -1908,11 +1908,15 @@ def test_new_promotion_records_reject_invalid_owners(
         assert replayed["deferred"] == [{"iteration": 1, "entry": record}]
 
 
-def test_successful_promotion_cannot_be_appended_as_a_deferral():
-    success = {**_FAILED_EVIDENCE, "promotion_reason": "evidence_gated_solo_adversary"}
+@pytest.mark.parametrize(
+    "promotion",
+    [{"promotion_reason": "evidence_gated_solo_adversary"}, {"promoted_by": "multi-persona"}],
+)
+def test_new_deferrals_require_an_adversary_evidence_failure(promotion):
+    record = {**_FAILED_EVIDENCE, **promotion}
     state = {"iteration": 0, "history": []}
     with pytest.raises(StateValidationError, match=r"deferred\[0\]"):
-        append_history_entry(state=state, entry=make_history_entry(deferred=[success]))
+        append_history_entry(state=state, entry=make_history_entry(deferred=[record]))
     assert state == {"iteration": 0, "history": []}
 
 

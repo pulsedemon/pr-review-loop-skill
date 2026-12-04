@@ -324,10 +324,7 @@
             "items": {
               "oneOf": [
                 { "type": "string" },
-                {
-                  "$ref": "#/$defs/promotion_provenance",
-                  "properties": { "promotion_reason": { "const": "evidence_verification_failed" } }
-                }
+                { "$ref": "#/$defs/promotion_provenance" }
               ]
             }
           },

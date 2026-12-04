@@ -253,3 +253,29 @@ def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypat
         assert "cannot resolve response schema" in captured.err
     elif fault == "boolean_items":
         assert "must define a finding object" in captured.err
+
+
+def test_reviewer_cli_rejects_a_schema_that_makes_finding_summary_optional(
+    tmp_path, monkeypatch, capsys
+):
+    schema = json.loads(validate_reviewer_output.SCHEMA_PATH.read_text())
+    schema["properties"]["findings"]["items"]["required"].remove("summary")
+    schema_path = tmp_path / "reviewer-schema.json"
+    schema_path.write_text(json.dumps(schema))
+    monkeypatch.setattr(validate_reviewer_output, "SCHEMA_PATH", schema_path)
+    monkeypatch.setattr("sys.argv", ["validate_reviewer_output.py"])
+    response = {
+        "reviewer": "tests",
+        "verdict": "comment",
+        "findings": [
+            {
+                "severity": "suggestion",
+                "scope": "out_of_scope",
+            }
+        ],
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(response)))
+    assert validate_reviewer_output.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "schema must require 'summary'" in captured.err
