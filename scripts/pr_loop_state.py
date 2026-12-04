@@ -443,7 +443,7 @@ def append_history_entry(
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
     _validate_panel_selection(entry["panel_selection"])
-    for field in ("demoted", "addressed"):
+    for field in ("demoted", "addressed", "deferred"):
         if field in entry:
             validate_history_field(field, entry[field], field)
     if "reviewers_completed" in entry:
@@ -629,10 +629,9 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
             else:
                 validate_history_field("addressed", value, label, item=True)
                 fixed_records.append(value)
-        out["deferred"].extend(
-            {"iteration": iteration, "entry": d}
-            for d in _list(entry.get("deferred", []), f"history[{iteration}].deferred")
-        )
+        if "deferred" in entry:
+            validate_history_field("deferred", entry["deferred"], f"history[{iteration}].deferred")
+            out["deferred"].extend({"iteration": iteration, "entry": d} for d in entry["deferred"])
 
         _validate_heads(entry)
         commit = entry["head_sha_after"]
