@@ -257,10 +257,12 @@ def _validate_panel_selection(panel_selection: Any) -> None:
             raise StateValidationError(f"panel_selection.{field} must be a list of strings")
 
 
-def validate_history_field(field: str, value: Any, label: str) -> None:
+def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
     try:
         schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
         field_schema = schema["properties"]["history"]["items"]["properties"][field]
+        if item:
+            field_schema = field_schema["items"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise StateValidationError(
             f"cannot load {field} schema from {STATE_SCHEMA_PATH}: {exc}"
@@ -600,17 +602,28 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
     out: dict[str, list[Any]] = {"demoted": [], "fixed": [], "notes": [], "deferred": []}
     for entry in _objects(state.get("history"), "state.json field 'history'"):
         iteration = entry.get("iteration")
+        validate_history_field("iteration", iteration, "history entry iteration")
         findings = _objects(entry.get("findings"), f"history[{iteration}].findings")
         if "demoted" in entry:
             validate_history_field("demoted", entry["demoted"], f"history[{iteration}].demoted")
             out["demoted"].extend({"iteration": iteration, **record} for record in entry["demoted"])
 
         addressed = _list(entry.get("addressed", []), f"history[{iteration}].addressed")
-        if addressed:
-            validate_history_field("addressed", addressed, f"history[{iteration}].addressed")
-        out["notes"].extend(
-            {"iteration": iteration, "note": a} for a in addressed if isinstance(a, str)
-        )
+        fixed_records = []
+        for index, value in enumerate(addressed):
+            label = f"history[{iteration}].addressed[{index}]"
+            if isinstance(value, str):
+                out["notes"].append({"iteration": iteration, "note": value})
+            elif (
+                isinstance(value, dict)
+                and value.get("promotion_reason") == "evidence_verification_failed"
+            ):
+                # the previous schema allowed failed evidence in addressed.
+                validate_history_field("deferred", value, label, item=True)
+                out["deferred"].append({"iteration": iteration, "entry": value})
+            else:
+                validate_history_field("addressed", value, label, item=True)
+                fixed_records.append(value)
         out["deferred"].extend(
             {"iteration": iteration, "entry": d}
             for d in _list(entry.get("deferred", []), f"history[{iteration}].deferred")
@@ -623,7 +636,7 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
         for f in findings:
             if f.get("severity") == "blocker" and f.get("scope") == "in_scope":
                 out["fixed"].append(_fixed_item(f, iteration, commit))
-        for record in (a for a in addressed if isinstance(a, dict)):
+        for record in fixed_records:
             # promotions come only from in-scope findings; a required fix can be either scope
             matches = [
                 f

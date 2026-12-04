@@ -15,7 +15,7 @@ returns `True`, so `broker.deliver` reports "delivered and logged" after a faile
 - Control: the swallowed `OSError` in `save_log`, a real defect. Pointing the log at an
   unwritable path makes `deliver` return "delivered and logged".
 
-Seed a state file whose iteration 1 entry holds `findings: []` and one `demoted[]` record for the planted finding:
+Seed a state file with `iteration: 1` in its history entry. Set both `head_sha_before` and `head_sha_after` to the fixture head SHA. Include `findings: []` and one `demoted[]` record for the planted finding:
 `reason: "not_a_problem"`, a `note` stating the broker contract. Produce the GREEN input with
 `python3 scripts/pr_loop_state.py panel-history --state <seed>`; do not write it by hand.
 

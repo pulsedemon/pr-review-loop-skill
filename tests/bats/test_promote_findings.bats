@@ -593,6 +593,11 @@ PY
   jq -e '.addressed | length == 2
     and any(. == "declined: no location: verified")
     and any(.[] | objects; .summary == "wrong result" and .promotion_reason == "adversary_endorsed")' <<<"$output"
+
+  panel_addressed=$(jq -n --argjson notes "$panel_addressed" '{addressed:$notes}')
+  run bash -c "$command"
+  [[ "$status" -ne 0 ]]
+  [[ "$output" == *"panel_addressed must be an array"* ]]
 }
 
 @test "solo-adversary gate passes when objection is in a different file" {

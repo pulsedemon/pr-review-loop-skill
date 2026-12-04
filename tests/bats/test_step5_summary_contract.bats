@@ -72,6 +72,13 @@ load test_helper
   grep -qF 'last_ci_status.json' "${REPO_ROOT}/docs/step5-summary.md"
 }
 
+@test "the commit step requires validation of the final addressed array" {
+  local section
+  section=$(sed -n '/^#### 4g\. Commit$/,/^#### 4h\. Push$/p' "${REPO_ROOT}/SKILL.md")
+  [[ "$section" == *'Validate the final `addressed` array before committing'*'templates/commit_message.md'* ]]
+  grep -Fq 'python3 "$SKILL_ROOT/scripts/pr_loop_state.py" validate-addressed' "${REPO_ROOT}/templates/commit_message.md"
+}
+
 @test "the no-commit approval rule requires recording decline notes" {
   # later panels read decline notes through loop_history; an approval entry that
   # drops them lets a declined finding come back if feedback reopens the panel.

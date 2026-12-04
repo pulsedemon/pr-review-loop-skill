@@ -225,6 +225,23 @@ def test_an_iteration_without_a_commit_still_passes_its_decisions_through() -> N
     assert history["demoted"] == [{"iteration": 2, **demotion}]
 
 
+def test_legacy_failed_evidence_in_addressed_remains_deferred() -> None:
+    record = {
+        "file": "a.py",
+        "line": 1,
+        "summary": "unverified",
+        "promoted_by": "adversary",
+        "promoted_from": "suggestion",
+        "source_reviewers": ["adversary"],
+        "promotion_reason": "evidence_verification_failed",
+    }
+    history = panel_history({"history": [_entry(1, addressed=[record, "declined: old"])]})
+
+    assert history["fixed"] == []
+    assert history["deferred"] == [{"iteration": 1, "entry": record}]
+    assert history["notes"] == [{"iteration": 1, "note": "declined: old"}]
+
+
 def test_empty_history_yields_empty_lists() -> None:
     assert panel_history({"history": []}) == {
         "demoted": [],
@@ -278,6 +295,7 @@ def _stored(**entry) -> dict:
         ),
         ({"history": None}, "'history' must be a list"),
         ({}, "'history' must be a list"),
+        ({"history": [{**_entry(1), "iteration": None}]}, "history entry iteration"),
         ({"history": [None]}, "'history' entries must be objects"),
         (_stored(head_sha_after="b"), "head_sha_before must be a non-empty string"),
         (_stored(head_sha_before="a"), "head_sha_after must be a non-empty string"),

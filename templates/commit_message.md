@@ -6,6 +6,10 @@ review findings", "round <N>", and any other subject that names the review pass
 instead of the change are banned. A year from now `git log` is read by someone
 debugging the code, not someone reconstructing the loop that produced it.
 
+## Before committing
+
+Pipe the final `addressed` array into `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" validate-addressed`. Correct invalid records and repeat the check before committing or pushing. A schema load failure exits `SETUP_ERROR`.
+
 ## Format
 
 ```

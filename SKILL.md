@@ -255,9 +255,7 @@ Exit-code handling:
 
 #### 4g. Commit
 
-Before committing, pipe the final `addressed` array into `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" validate-addressed`. Correct invalid records and repeat the check before committing or pushing. A schema load failure exits `SETUP_ERROR`.
-
-Use the format in `templates/commit_message.md`. One commit per iteration summarizing what it addressed.
+Validate the final `addressed` array before committing as described in [the commit format](templates/commit_message.md). Use that format for one commit per iteration.
 
 #### 4h. Push
 
