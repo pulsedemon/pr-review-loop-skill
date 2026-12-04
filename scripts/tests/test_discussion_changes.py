@@ -166,6 +166,8 @@ def test_transport_metadata_line_movement_and_order_do_not_change_discussion():
     second = comment("reply-2", "second reply")
     before_snapshot = envelope()
     before_snapshot["review_threads"] = [thread(replies=[first, second])]
+    before_snapshot["issue_comments"].append(comment("issue-2", "second issue"))
+    before_snapshot["reviews"].append({**comment("review-2", "second review"), "state": "APPROVED"})
     after_snapshot = copy.deepcopy(before_snapshot)
     after_snapshot["fetched_at"] = "2026-09-11T00:00:00Z"
     current_thread = after_snapshot["review_threads"][0]
