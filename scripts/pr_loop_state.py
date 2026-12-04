@@ -10,10 +10,11 @@ import os
 import re
 import sys
 import tempfile
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, urldefrag, urljoin
 
 from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
 from finding_contract import classification_error, owners
@@ -21,15 +22,11 @@ from jsonschema import Draft202012Validator
 from jsonschema import exceptions as schema_errors
 from select_panel import full_panel_selection
 
-# jsonschema before 4.18 exposes its own resolver without the referencing package.
-_LEGACY_SCHEMA_RESOLVER = "RefResolutionError" in vars(schema_errors)
-if _LEGACY_SCHEMA_RESOLVER:
-    from jsonschema import RefResolver
+# jsonschema before 4.18 exposes its own resolver error without referencing.
+if "RefResolutionError" in vars(schema_errors):
     from jsonschema.exceptions import RefResolutionError as SchemaReferenceError
 else:
-    from referencing import Registry
     from referencing.exceptions import Unresolvable as SchemaReferenceError
-    from referencing.jsonschema import DRAFT202012
 
 STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
 
@@ -80,53 +77,80 @@ class StateValidationError(ValueError):
     """Raised when state.json content is missing or malformed."""
 
 
-def _schema_node_at(node: Any, pointer: str) -> Any:
-    for token in pointer.split("/")[1:]:
-        token = token.replace("~1", "/").replace("~0", "~")
-        if isinstance(node, list):
-            if not re.fullmatch(r"0|[1-9][0-9]*", token):
-                raise ValueError(f"invalid array index {token!r}")
-            node = node[int(token)]
-        else:
-            node = node[token]
-    return node
+_SCHEMA_MAPS = ("$defs", "definitions", "dependentSchemas", "patternProperties", "properties")
+_SCHEMA_ARRAYS = ("allOf", "anyOf", "oneOf", "prefixItems")
+_SCHEMA_VALUES = (
+    "additionalProperties",
+    "contains",
+    "contentSchema",
+    "else",
+    "if",
+    "items",
+    "not",
+    "propertyNames",
+    "then",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+)
+
+
+def _schema_locations(schema: Any) -> Iterator[tuple[str, str, Any]]:
+    """walk schema-bearing keywords, leaving annotation data untouched."""
+    pending = [("", "", schema)]
+    while pending:
+        pointer, base_uri, node = pending.pop()
+        if isinstance(node, dict) and "$id" in node:
+            base_uri = urldefrag(urljoin(base_uri, node["$id"]))[0]
+        yield pointer, base_uri, node
+        if not isinstance(node, dict):
+            continue
+        for keyword in _SCHEMA_VALUES:
+            if keyword in node:
+                pending.append((f"{pointer}/{keyword}", base_uri, node[keyword]))
+        for keyword in _SCHEMA_ARRAYS:
+            for index, child in enumerate(node.get(keyword, [])):
+                pending.append((f"{pointer}/{keyword}/{index}", base_uri, child))
+        for keyword in _SCHEMA_MAPS:
+            for name, child in node.get(keyword, {}).items():
+                escaped = name.replace("~", "~0").replace("/", "~1")
+                pending.append((f"{pointer}/{keyword}/{escaped}", base_uri, child))
 
 
 def _check_local_schema_references(schema: Any) -> None:
-    """check the installed document's local targets before validating any state."""
-    pending = [schema]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, list):
-            pending.extend(node)
+    """check references between resources in the installed state schema."""
+    locations = set()
+    resources = {}
+    anchors = set()
+    references = []
+    for pointer, base_uri, node in _schema_locations(schema):
+        locations.add(pointer)
+        if not pointer or isinstance(node, dict) and "$id" in node:
+            resources[base_uri] = pointer
         if not isinstance(node, dict):
             continue
-        pending.extend(node.values())
-        reference = node.get("$ref")
-        if not isinstance(reference, str) or not reference.startswith("#"):
+        for keyword in ("$anchor", "$dynamicAnchor"):
+            if keyword in node:
+                anchors.add((base_uri, node[keyword]))
+        for keyword in ("$ref", "$dynamicRef"):
+            if keyword in node:
+                references.append((base_uri, node[keyword]))
+
+    for base_uri, reference in references:
+        if reference.startswith("#"):
+            uri = base_uri
+            fragment = reference[1:]
+        else:
+            uri, fragment = urldefrag(urljoin(base_uri, reference))
+        if uri not in resources:
             continue
-        fragment = reference[1:]
-        try:
-            if fragment.startswith("/"):
-                target = _schema_node_at(schema, unquote(fragment))
-            elif _LEGACY_SCHEMA_RESOLVER:
-                target = RefResolver.from_schema(schema).resolve_fragment(schema, fragment)
-                # the legacy resolver can mistake a missing anchor for a pointer.
-                if fragment and (
-                    not isinstance(target, dict)
-                    or fragment not in (target.get("$anchor"), target.get("$dynamicAnchor"))
-                ):
-                    raise SchemaReferenceError(reference)
-            else:
-                resolver = Registry().resolver_with_root(DRAFT202012.create_resource(schema))
-                target = resolver.lookup(reference).contents
-        except (SchemaReferenceError, LookupError, TypeError, ValueError) as exc:
+        fragment = unquote(fragment)
+        if fragment and not fragment.startswith("/"):
+            declared = (uri, fragment) in anchors
+        else:
+            declared = resources[uri] + fragment in locations
+        if not declared:
             raise StateValidationError(
                 f"{STATE_SCHEMA_PATH}: unresolved schema reference {reference!r}"
-            ) from exc
-        if not isinstance(target, (dict, bool)):
-            raise StateValidationError(
-                f"{STATE_SCHEMA_PATH}: schema reference {reference!r} must point to a schema"
             )
 
 
@@ -149,9 +173,11 @@ def _schema_at(pointer: str) -> Any:
         return schema
     node = _schema_at("")
     try:
-        return _schema_node_at(node, pointer)
-    except (LookupError, TypeError, ValueError) as exc:
+        for key in pointer.split("/")[1:]:
+            node = node[key]
+    except (KeyError, TypeError) as exc:
         raise StateValidationError(f"{STATE_SCHEMA_PATH}: cannot read {pointer} ({exc})") from exc
+    return node
 
 
 def _schema_strings_at(pointer: str) -> list[str]:
@@ -360,6 +386,10 @@ def validate_history_field(field: str, value: Any, label: str, *, item: bool = F
         reference = getattr(exc, "ref", None) or str(exc)
         raise StateValidationError(
             f"{STATE_SCHEMA_PATH}: {pointer} has an unresolved schema reference {reference!r}"
+        ) from exc
+    except RecursionError as exc:
+        raise StateValidationError(
+            f"{STATE_SCHEMA_PATH}: {pointer} exceeds schema recursion limit"
         ) from exc
     if error is not None:
         path = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path)
