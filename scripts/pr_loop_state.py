@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import functools
 import json
 import os
 import re
@@ -265,16 +264,12 @@ def validate_demoted(demoted: Any, label: str = "demoted") -> None:
     so a bad location cannot silently miss the ±5-line window and bad metadata never reaches
     a panel prompt.
     """
-    error = best_match(_demoted_validator().iter_errors(demoted))
+    schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
+    demoted_schema = schema["properties"]["history"]["items"]["properties"]["demoted"]
+    error = best_match(Draft202012Validator(demoted_schema).iter_errors(demoted))
     if error is not None:
         path = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path)
         raise StateValidationError(f"{label}{path}: {error.message}")
-
-
-@functools.cache
-def _demoted_validator() -> Draft202012Validator:
-    schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
-    return Draft202012Validator(schema["properties"]["history"]["items"]["properties"]["demoted"])
 
 
 def _validate_non_negative_int(value: Any, label: str) -> None:
@@ -565,10 +560,16 @@ def resume_decision(
     }
 
 
+def _list(value: Any, label: str) -> list[Any]:
+    """Reject null: read as empty, it would hide the panel's earlier decisions."""
+    if not isinstance(value, list):
+        raise StateValidationError(f"{label} must be a list")
+    return value
+
+
 def _objects(value: Any, label: str) -> list[dict[str, Any]]:
-    """A required list; a missing or null one would read as no history at all."""
-    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
-        raise StateValidationError(f"{label} must be a list of objects")
+    if not all(isinstance(item, dict) for item in _list(value, label)):
+        raise StateValidationError(f"{label} entries must be objects")
     return value
 
 
@@ -597,13 +598,13 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
             validate_demoted(entry["demoted"], f"history[{iteration}].demoted")
             out["demoted"].extend({"iteration": iteration, **record} for record in entry["demoted"])
 
-        addressed = _optional_list(entry.get("addressed"), f"history[{iteration}].addressed")
+        addressed = _list(entry.get("addressed", []), f"history[{iteration}].addressed")
         out["notes"].extend(
             {"iteration": iteration, "note": a} for a in addressed if isinstance(a, str)
         )
         out["deferred"].extend(
             {"iteration": iteration, "entry": d}
-            for d in _optional_list(entry.get("deferred"), f"history[{iteration}].deferred")
+            for d in _list(entry.get("deferred", []), f"history[{iteration}].deferred")
         )
 
         commit = entry.get("head_sha_after")

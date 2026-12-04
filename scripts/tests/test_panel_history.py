@@ -242,9 +242,11 @@ def _stored(**entry) -> dict:
             ),
             "history[1].demoted[0]: Additional properties are not allowed ('iteration'",
         ),
-        ({"history": None}, "'history' must be a list of objects"),
-        ({}, "'history' must be a list of objects"),
-        (_stored(findings=None), "history[1].findings must be a list of objects"),
+        ({"history": None}, "'history' must be a list"),
+        ({}, "'history' must be a list"),
+        (_stored(findings=None), "history[1].findings must be a list"),
+        (_stored(addressed=None), "history[1].addressed must be a list"),
+        (_stored(deferred=None), "history[1].deferred must be a list"),
     ],
 )
 def test_main_panel_history_reports_malformed_history(
