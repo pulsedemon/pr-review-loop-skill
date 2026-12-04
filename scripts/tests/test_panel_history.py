@@ -168,6 +168,8 @@ def test_required_fix_takes_rationale_only_from_a_unique_matching_finding() -> N
     fixed_nit = _finding(
         "nit", "n.py", 2, "typo in log", detail="says recieve", reviewer="comments"
     )
+    # same summary at another line: matching must use the location too
+    other_line = _finding("nit", "n.py", 9, "typo in log", detail="says adress", reviewer="tests")
     in_scope = _finding("suggestion", "s.py", 4, "rename flag", detail="in scope")
     out_of_scope = _finding(
         "suggestion", "s.py", 4, "rename flag", detail="out of scope", scope="out_of_scope"
@@ -176,7 +178,7 @@ def test_required_fix_takes_rationale_only_from_a_unique_matching_finding() -> N
         "history": [
             _entry(
                 1,
-                findings=[fixed_nit, in_scope, out_of_scope],
+                findings=[fixed_nit, other_line, in_scope, out_of_scope],
                 addressed=[
                     {"file": "n.py", "line": 2, "summary": "typo in log", "fixed_from": "nit"},
                     {
