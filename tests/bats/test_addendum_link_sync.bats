@@ -218,7 +218,7 @@ _resolve_link() {
     return 1
   }
   # a failed read must stop the run, not dispatch a panel without its history
-  [[ "$bullet" == *'exit `SETUP_ERROR` before dispatch'* ]] || {
+  [[ "$bullet" == *'; if it exits nonzero, surface its stderr and exit `SETUP_ERROR` before dispatch'* ]] || {
     echo "SKILL.md §4b no longer routes a failed panel-history read to SETUP_ERROR"
     return 1
   }
