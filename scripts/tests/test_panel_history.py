@@ -25,6 +25,7 @@ def _entry(iteration: int, *, committed: bool = True, **fields) -> dict:
         "iteration": iteration,
         "head_sha_before": f"sha{iteration - 1}",
         "head_sha_after": f"sha{iteration}" if committed else f"sha{iteration - 1}",
+        "findings": [],
         **fields,
     }
 
@@ -227,21 +228,30 @@ def test_empty_history_yields_empty_lists() -> None:
     }
 
 
+def _stored(**entry) -> dict:
+    return {"history": [{"iteration": 1, "findings": [], **entry}]}
+
+
 @pytest.mark.parametrize(
-    ("demoted", "message"),
+    ("state", "message"),
     [
-        (["x"], "history[1].demoted[0]: 'x' is not of type 'object'"),
+        (_stored(demoted=["x"]), "history[1].demoted[0]: 'x' is not of type 'object'"),
         (
-            [{**_demotion("a.py", 3, "s", "security", "not_a_problem"), "iteration": 99}],
+            _stored(
+                demoted=[{**_demotion("a.py", 3, "s", "security", "not_a_problem"), "iteration": 9}]
+            ),
             "history[1].demoted[0]: Additional properties are not allowed ('iteration'",
         ),
+        ({"history": None}, "'history' must be a list of objects"),
+        ({}, "'history' must be a list of objects"),
+        (_stored(findings=None), "history[1].findings must be a list of objects"),
     ],
 )
 def test_main_panel_history_reports_malformed_history(
-    tmp_path, capsys, demoted: list, message: str
+    tmp_path, capsys, state: dict, message: str
 ) -> None:
     state_path = tmp_path / "state.json"
-    state_path.write_text(json.dumps({"history": [{"iteration": 1, "demoted": demoted}]}))
+    state_path.write_text(json.dumps(state))
 
     assert _main(["panel-history", "--state", str(state_path)]) == 2
     assert message in capsys.readouterr().err

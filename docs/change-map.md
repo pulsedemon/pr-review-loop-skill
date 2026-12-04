@@ -172,8 +172,8 @@ dependent surfaces and caveats. Edits not listed here are routed by the
   plus `bash tests/run.sh` (which also runs `state_init.sh`'s
   runtime cross-check of `ADVERSARY_CAP` against both schema maxima, and
   the prose-home drift guard).
-- *Caveat:* nothing validates `state.json` against the schema; the host
-  enforces the cap at the §4d gate in `SKILL.md`. Where the literal may
+- *Caveat:* no validator checks the counters against the schema `maximum`;
+  the host enforces the cap at the §4d gate in `SKILL.md`. Where the literal may
   appear is listed in [`docs/adversary.md`](adversary.md#cap-source-of-truth).
 - **See:** [`docs/adversary.md`](adversary.md), [`docs/generators.md`](generators.md)
 

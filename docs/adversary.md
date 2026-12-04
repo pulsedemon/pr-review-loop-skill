@@ -38,7 +38,7 @@ a fresh valid final adversary response.
 The cap is 2.
 <!-- regen:adversary-caps:end -->
 
-The cap value is generator-managed: edit `cap` in `manifests/adversary-caps.yaml`, then run `scripts/regen.sh`; the docstring of `scripts/regen_adversary_caps.py` lists the surfaces it writes. Nothing validates `state.json` against `templates/state.schema.json`: the host enforces the cap at the §4d gate in `SKILL.md`, and the schema `maximum` records it. Shell scripts refer to `ADVERSARY_CAP`, and Markdown surfaces (`SKILL.md`, `CLAUDE.md`) refer to "the cap" or "its cap." Frozen historical specs under `docs/superpowers/` and the recall-harness report at `tools/recall-harness/REPORT.md` may still name the literal: they are excluded from the drift guard by design. Manual test fixtures under `tests/scenarios/` may name the literal directly because they encode specific cap-boundary expectations. At runtime, `state_init.sh` cross-checks `ADVERSARY_CAP` against the schema `maximum` for both counter fields and prints both values to stderr on mismatch (exit 6). The drift guard in `tests/run.sh` enforces the canonical-home rule for contract prose.
+The cap value is generator-managed: edit `cap` in `manifests/adversary-caps.yaml`, then run `scripts/regen.sh`; the docstring of `scripts/regen_adversary_caps.py` lists the surfaces it writes. No validator checks the counter fields against their schema `maximum`: the host enforces the cap at the §4d gate in `SKILL.md`, and the schema `maximum` records it. Shell scripts refer to `ADVERSARY_CAP`, and Markdown surfaces (`SKILL.md`, `CLAUDE.md`) refer to "the cap" or "its cap." Frozen historical specs under `docs/superpowers/` and the recall-harness report at `tools/recall-harness/REPORT.md` may still name the literal: they are excluded from the drift guard by design. Manual test fixtures under `tests/scenarios/` may name the literal directly because they encode specific cap-boundary expectations. At runtime, `state_init.sh` cross-checks `ADVERSARY_CAP` against the schema `maximum` for both counter fields and prints both values to stderr on mismatch (exit 6). The drift guard in `tests/run.sh` enforces the canonical-home rule for contract prose.
 
 ## Forced-path counter
 
@@ -64,7 +64,7 @@ Only runs when §4d.0 returned findings. Invoke `scripts/promote_findings.py` on
 
 ```bash
 jq --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjson dem "$demoted" \
-  '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, earlier_demoted:[.history[]? | select(has("demoted")) | .demoted]}' \
+  '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, earlier_demoted:[.history[] | select(has("demoted")) | .demoted]}' \
   "$(git rev-parse --git-dir)/pr-loop/state.json" \
   | python3 "$SKILL_ROOT/scripts/promote_findings.py"
 ```

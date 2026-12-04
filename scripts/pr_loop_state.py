@@ -566,10 +566,10 @@ def resume_decision(
 
 
 def _objects(value: Any, label: str) -> list[dict[str, Any]]:
-    items = _optional_list(value, label)
-    if not all(isinstance(item, dict) for item in items):
-        raise StateValidationError(f"{label} entries must be objects")
-    return items
+    """A required list; a missing or null one would read as no history at all."""
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise StateValidationError(f"{label} must be a list of objects")
+    return value
 
 
 def _fixed_item(record: dict[str, Any], iteration: Any, commit: Any) -> dict[str, Any]:

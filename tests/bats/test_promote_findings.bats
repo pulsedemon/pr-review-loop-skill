@@ -560,6 +560,11 @@ PY
     _ "$adv" "$filter" '{"suggestion_promotion_threshold":0,"adversary_promotion":false,
     "adversary_solo_promotion":true,"history":[{"demoted":null}]}' "${SCRIPTS}/promote_findings.py"
   [[ "$status" -eq 2 ]]
+
+  # a null history stops synthesis too, instead of reading as no earlier objections
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+    _ "$adv" "$filter" "$(jq '.history = null' <<<"$state_without")" "${SCRIPTS}/promote_findings.py"
+  [[ "$status" -eq 2 ]]
 }
 
 @test "solo-adversary gate passes when objection is in a different file" {
