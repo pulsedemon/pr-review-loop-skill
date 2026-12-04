@@ -62,6 +62,7 @@
 import argparse
 import json
 import sys
+from functools import cache
 from pathlib import Path
 
 from finding_contract import (
@@ -78,14 +79,17 @@ from pr_loop_state import (
     APPROVER_LIST,
     StateValidationError,
     addressed_record_field,
+    adversary_gave_up,
     load_state,
+    valid_panel_reviewers,
     validate_history_field,
     validate_panel_selection,
 )
-from validate_reviewer_output import load_validator
+from validate_reviewer_output import has_read_evidence, load_validator
 
 OPEN_SEVERITIES = ("suggestion", "nit")
 ADVERSARY = "adversary"
+_adversary_validator = cache(load_validator)
 
 
 def _settles(record: dict, field: str) -> bool:
@@ -178,14 +182,14 @@ def _adversary_reviewed(entry: dict) -> bool:
     if not isinstance(response.pop("shallow_blocker", False), bool):
         return False
     try:
-        validator = load_validator()
+        validator = _adversary_validator()
     except (OSError, SchemaError, ValueError):
         return False
-    return (
-        response["reviewer"] == ADVERSARY
-        and validator.is_valid(response)
-        and (response["verdict"] == "approve" or bool(response["findings"]))
-    )
+    if response["reviewer"] != ADVERSARY or not validator.is_valid(response):
+        return False
+    if response["verdict"] == "approve":
+        return has_read_evidence(response)
+    return bool(response["findings"])
 
 
 def _ran(entry: dict, panel: set[str]) -> set[str]:
@@ -194,7 +198,7 @@ def _ran(entry: dict, panel: set[str]) -> set[str]:
     ran: set[str] = set()
     if "reviewers_completed" in entry:
         completed = entry["reviewers_completed"]
-        if not source_reviewers_error(completed):
+        if valid_panel_reviewers(completed):
             ran.update(completed)
     elif entry.get("forced_full_sweep") is True:
         ran.update(panel)
@@ -235,7 +239,7 @@ def _no_verdict(entry: dict, *, nullable: bool = False) -> set[str] | None:
         names.add(name)
     adversary = entry.get(ADVERSARY)
     shallow_adversary = isinstance(adversary, dict) and adversary.get("shallow_blocker") is True
-    if shallow_adversary or entry.get("adversary_shallow_giveup") is True:
+    if shallow_adversary or adversary_gave_up(entry):
         names.add(ADVERSARY)
     return names
 
@@ -594,7 +598,7 @@ def main(argv: list[str] | None = None) -> int:
         error = _validate_findings(data, key, needs_owner=False)
         if error:
             return _fail(error)
-    for key in ("deferred", "panel_ran", "shallow_review", "reviewer_errors"):
+    for key in ("panel_ran", "shallow_review", "reviewer_errors"):
         if data.get(key) is not None and not isinstance(data[key], list):
             return _fail(f"{key} must be a list or null")
     try:
@@ -618,7 +622,7 @@ def main(argv: list[str] | None = None) -> int:
         history = []
 
     configured_panel = state.get("approvers_required_list", APPROVER_LIST)
-    panel = set() if source_reviewers_error(configured_panel) else set(configured_panel)
+    panel = set(configured_panel) if valid_panel_reviewers(configured_panel) else set()
     json.dump(collect(_current_round(data), history, panel), sys.stdout)
     sys.stdout.write("\n")
     return 0

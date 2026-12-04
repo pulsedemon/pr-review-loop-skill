@@ -422,8 +422,20 @@ def validate_panel_selection(panel_selection: Any) -> None:
         if field == "mode":
             continue
         value = panel_selection[field]
-        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        if source_reviewers_error(value):
             raise StateValidationError(f"panel_selection.{field} must be a list of strings")
+
+
+def valid_panel_reviewers(names: Any) -> bool:
+    if source_reviewers_error(names):
+        return False
+    unique = set(names)
+    return len(names) == len(unique) and unique.issubset(APPROVER_LIST)
+
+
+def adversary_gave_up(entry: dict) -> bool:
+    """prevent review completion when the legacy flag is set or unreadable."""
+    return entry.get("adversary_shallow_giveup", False) is not False
 
 
 def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
@@ -669,15 +681,8 @@ def append_history_entry(
     for field in ("demoted", "addressed", "deferred", "reviewer_errors", "shallow_review"):
         if field in entry:
             _validate_new_history_field(field, entry[field])
-    if "reviewers_completed" in entry:
-        reviewers_completed = entry["reviewers_completed"]
-        if (
-            not isinstance(reviewers_completed, list)
-            or any(not isinstance(name, str) or not name.strip() for name in reviewers_completed)
-            or len(reviewers_completed) != len(set(reviewers_completed))
-            or not set(reviewers_completed).issubset(APPROVER_LIST)
-        ):
-            raise StateValidationError("reviewers_completed must contain unique panel names")
+    if "reviewers_completed" in entry and not valid_panel_reviewers(entry["reviewers_completed"]):
+        raise StateValidationError("reviewers_completed must contain unique panel names")
 
     if has_reviewed_comments:
         current_comments = comment_projection(entry["human_comments"])

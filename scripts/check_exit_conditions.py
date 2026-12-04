@@ -25,16 +25,17 @@ from comment_context import (
 )
 from finding_contract import is_open_blocker, located_fields_ok, well_formed
 from finding_matcher import is_match_or_summary
-from flag_shallow_reviews import is_shallow
 from jsonschema.exceptions import SchemaError
 from pr_loop_state import (
     APPROVER_LIST,
     StateValidationError,
+    adversary_gave_up,
     load_state,
     promotion_sources,
+    valid_panel_reviewers,
     validate_comment_ledger,
 )
-from validate_reviewer_output import load_validator
+from validate_reviewer_output import has_read_evidence, load_validator
 
 LOOKBACK = 2
 
@@ -147,13 +148,7 @@ def _check_ci_stuck(failed: list[str], history: list[dict]) -> str | None:
 
 def _review_completion_reason(state: dict) -> str | None:
     required = state.get("approvers_required_list", APPROVER_LIST)
-    if (
-        not isinstance(required, list)
-        or not required
-        or any(not isinstance(name, str) or not name for name in required)
-        or len(required) != len(set(required))
-        or not set(required).issubset(APPROVER_LIST)
-    ):
+    if not valid_panel_reviewers(required) or not required:
         raise StateValidationError("invalid approvers_required_list")
 
     history = state.get("history")
@@ -173,12 +168,7 @@ def _review_completion_reason(state: dict) -> str | None:
         return "current head requires review"
 
     completed = entry.get("reviewers_completed")
-    if (
-        not isinstance(completed, list)
-        or any(not isinstance(name, str) or not name for name in completed)
-        or len(completed) != len(set(completed))
-        or set(completed) != set(required)
-    ):
+    if not valid_panel_reviewers(completed) or set(completed) != set(required):
         return "required panel reviews did not complete"
     reviewer_errors = entry.get("reviewer_errors", [])
     if not isinstance(reviewer_errors, list) or reviewer_errors:
@@ -197,12 +187,9 @@ def _review_completion_reason(state: dict) -> str | None:
         return "final adversary identity mismatch"
     if not adversary["findings"] and adversary["verdict"] != "approve":
         return "final adversary returned no findings without approval"
-    if is_shallow(adversary) or (
-        adversary["verdict"] == "approve"
-        and not any(path.strip() for path in adversary["evidence"]["files_read"])
-    ):
+    if adversary["verdict"] == "approve" and not has_read_evidence(adversary):
         return "final adversary approval lacks read evidence"
-    if entry.get("adversary_shallow_giveup"):
+    if adversary_gave_up(entry):
         return "final adversary review did not complete"
     return None
 

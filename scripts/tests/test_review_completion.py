@@ -66,6 +66,7 @@ def test_missing_or_duplicate_receipts_cannot_replace_a_required_review(receipt)
         ({"adversary_error": "offline"}, "final adversary review failed"),
         ({"adversary": None}, "missing or invalid final adversary response"),
         ({"adversary_shallow_giveup": True}, "final adversary review did not complete"),
+        ({"adversary_shallow_giveup": None}, "final adversary review did not complete"),
     ],
 )
 def test_stale_or_failed_reviews_cannot_finish(change, reason):

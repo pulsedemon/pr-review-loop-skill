@@ -1158,11 +1158,15 @@ def test_append_history_entry_rejects_invalid_receipts_without_mutating_state(co
 
 
 @pytest.mark.parametrize(
-    ("field", "value"), [("reviewer_errors", [{}]), ("shallow_review", [None])]
+    ("field", "value", "diagnostic"),
+    [
+        ("reviewer_errors", [{"error": "timed out"}], "'reviewer' is a required property"),
+        ("shallow_review", [None], "shallow_review"),
+    ],
 )
-def test_append_history_entry_rejects_unattributed_review_evidence(field, value):
+def test_append_history_entry_rejects_unattributed_review_evidence(field, value, diagnostic):
     state = {"iteration": 0, "history": []}
-    with pytest.raises(StateValidationError, match=field):
+    with pytest.raises(StateValidationError, match=diagnostic):
         append_history_entry(state=state, entry=make_history_entry(**{field: value}))
     assert state == {"iteration": 0, "history": []}
 

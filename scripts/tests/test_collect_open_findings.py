@@ -16,6 +16,11 @@ import pytest
 from finding_contract import annotate_evidence_failure
 
 SCRIPT = Path(__file__).resolve().parents[1] / "collect_open_findings.py"
+_ADVERSARY_APPROVAL = {
+    "verdict": "approve",
+    "findings": [],
+    "evidence": {"files_read": ["src/a.py"]},
+}
 
 
 def finding(reviewer="tests", severity="suggestion", *, file="src/a.py", line=10, summary=None):
@@ -240,7 +245,7 @@ def test_an_adversary_re_run_that_drops_it_resolves_it():
     f = finding(reviewer="adversary")
     history = [
         entry(1, findings=[f], ran=["tests"], adversary={"verdict": "comment"}),
-        entry(2, findings=[], ran=["tests"], adversary={"verdict": "approve", "findings": []}),
+        entry(2, findings=[], ran=["tests"], adversary=_ADVERSARY_APPROVAL),
     ]
     assert collect(current(3, ran=[]), history)["suggestions"] == []
 
@@ -357,16 +362,16 @@ def test_an_absent_panel_selection_settles_nothing():
 
 
 @pytest.mark.parametrize("mode", ["delta_gated", "full"])
-@pytest.mark.parametrize("ran", [7, {"tests": True}, ["tests", None]])
+@pytest.mark.parametrize("ran", [7, {"tests": True}, ["tests", None], ["tests", " "]])
 def test_a_malformed_ran_list_names_nobody(mode, ran):
     f = finding()
-    broken = {
-        "iteration": 2,
-        "findings": [],
-        "panel_selection": {"mode": mode, "ran": ran},
-    }
-    history = [entry(1, findings=[f], ran=["tests"]), broken]
-    assert summaries(collect(current(3, ran=[]), history)["suggestions"]) == [f["summary"]]
+    initial = entry(1, findings=[f])
+    later = entry(2, mode=mode)
+    if mode == "delta_gated":
+        later["panel_selection"]["skipped"] = ["security"]
+    assert collect(current(3), [initial, later])["suggestions"] == []
+    later["panel_selection"]["ran"] = ran
+    assert summaries(collect(current(3), [initial, later])["suggestions"]) == [f["summary"]]
 
 
 def test_an_errored_adversary_did_not_look_again():
@@ -427,6 +432,13 @@ def test_persisted_receipts_cannot_be_widened_by_the_current_selection():
     history = [entry(1, findings=[f]), entry(2, mode="full", reviewers_completed=["security"])]
     result = collect(current(2, ran=["tests"], full_sweep=True), history)
     assert summaries(result["suggestions"]) == [f["summary"]]
+
+
+@pytest.mark.parametrize("receipts", [["tests", "tests"], ["tests", "unknown"]])
+def test_malformed_receipts_cannot_withdraw_an_open_finding(receipts):
+    f = finding()
+    history = [entry(1, findings=[f]), entry(2, mode="full", reviewers_completed=receipts)]
+    assert summaries(collect(current(3), history)["suggestions"]) == [f["summary"]]
 
 
 def test_legacy_full_mode_covers_only_reviewers_named_in_the_selection():
@@ -720,9 +732,9 @@ def test_this_iterations_errored_and_shallow_personas_did_not_look():
 @pytest.mark.parametrize(
     "shallow_state",
     [
-        pytest.param({"adversary": {"verdict": "approve", "shallow_blocker": True}}, id="blocker"),
+        pytest.param({"adversary": dict(_ADVERSARY_APPROVAL, shallow_blocker=True)}, id="blocker"),
         pytest.param(
-            {"adversary": {"verdict": "approve"}, "adversary_shallow_giveup": True}, id="giveup"
+            {"adversary": _ADVERSARY_APPROVAL, "adversary_shallow_giveup": True}, id="giveup"
         ),
     ],
 )
@@ -1044,11 +1056,44 @@ def test_an_adversary_that_ran_this_iteration_can_settle_its_own_finding():
         entry(1, findings=[f], ran=["tests"], adversary={"verdict": "comment", "findings": []})
     ]
     assert len(collect(current(2, ran=["tests"]), history)["suggestions"]) == 1
-    ran_again = current(2, ran=["tests"], adversary={"verdict": "approve", "findings": []})
+    ran_again = current(2, ran=["tests"], adversary=_ADVERSARY_APPROVAL)
     assert collect(ran_again, history)["suggestions"] == []
     shallow = current(
         2,
         ran=["tests"],
-        adversary={"verdict": "approve", "findings": [], "shallow_blocker": True},
+        adversary=dict(_ADVERSARY_APPROVAL, shallow_blocker=True),
     )
     assert len(collect(shallow, history)["suggestions"]) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"adversary": {"verdict": "approve", "findings": []}},
+        {"adversary": dict(_ADVERSARY_APPROVAL, evidence={"files_read": []})},
+        {"adversary": dict(_ADVERSARY_APPROVAL, evidence={"files_read": [" "]})},
+        {"adversary": _ADVERSARY_APPROVAL, "adversary_shallow_giveup": "true"},
+    ],
+)
+def test_unusable_adversary_approval_cannot_withdraw_a_finding(change):
+    f = finding(reviewer="adversary")
+    initial = entry(1, findings=[f])
+    assert summaries(collect(current(2, **change), [initial])["suggestions"]) == [f["summary"]]
+    result = collect(current(3), [initial, entry(2, **change)])
+    assert summaries(result["suggestions"]) == [f["summary"]]
+
+
+def test_forced_sweep_cannot_take_the_adversarys_place(tmp_path):
+    f = finding(reviewer="adversary")
+    state_file = tmp_path / "state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "approvers_required_list": ["tests", "adversary"],
+                "history": [entry(1, findings=[f])],
+            }
+        )
+    )
+    proc = run_cli(current(2, full_sweep=True), state_file)
+    assert proc.returncode == 0, proc.stderr
+    assert summaries(json.loads(proc.stdout)["suggestions"]) == [f["summary"]]

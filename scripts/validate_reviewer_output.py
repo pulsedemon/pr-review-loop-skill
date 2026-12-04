@@ -26,6 +26,10 @@ EXPECTED_SCHEMA_VERSION = "0.1.0"
 EXPECTED_SCHEMA_ID = f"{EXPECTED_SCHEMA_ID_PREFIX}{EXPECTED_SCHEMA_VERSION}.json"
 
 
+def has_read_evidence(reviewer: dict) -> bool:
+    return any(path.strip() for path in reviewer.get("evidence", {}).get("files_read", []))
+
+
 def load_validator() -> Draft202012Validator:
     schema = json.loads(SCHEMA_PATH.read_text())
     try:

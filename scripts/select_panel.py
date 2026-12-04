@@ -48,11 +48,13 @@ def _usable_prev_history(prev_history: dict | None) -> bool:
 
 def _open_blocker_personas(prev_history: dict, panel: list) -> list | None:
     """include owners from the finding and its promotion, or signal unreadable history."""
-    from pr_loop_state import promotion_sources
+    promoted = {}
+    if prev_history.get("addressed", []) != []:
+        from pr_loop_state import promotion_sources
 
-    promoted = promotion_sources(prev_history)
-    if promoted is None:
-        return None
+        promoted = promotion_sources(prev_history)
+        if promoted is None:
+            return None
     panel_set = set(panel)
     out = []
     for finding in prev_history["findings"]:
