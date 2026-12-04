@@ -387,15 +387,11 @@ def apply_pr_scope_update(
 ) -> dict[str, Any]:
     """Return a copy of state with the Step 3.5 pr_scope block updated."""
 
-    if not isinstance(state, dict):
-        raise StateValidationError("state must be an object")
     _validate_optional_status(status)
     updated = json_deep_copy(state)
     if pr_scope is None:
         updated.pop("pr_scope", None)
     else:
-        if not isinstance(pr_scope, dict):
-            raise StateValidationError("pr_scope update must be an object or null")
         _validate_pr_scope_update(pr_scope)
         updated["pr_scope"] = json_deep_copy(pr_scope)
     if status is not None:
@@ -419,10 +415,6 @@ def append_history_entry(
 ) -> dict[str, Any]:
     """Append one history[] entry and advance the top-level iteration counter."""
 
-    if not isinstance(state, dict):
-        raise StateValidationError("state must be an object")
-    if not isinstance(entry, dict):
-        raise StateValidationError("history entry must be an object")
     ledger = state.get("comment_ledger", [])
     has_reviewed_comments = "human_comments" in entry and not state.get("dry_run", False)
     if comment_updates is not None or has_reviewed_comments:
@@ -443,7 +435,7 @@ def append_history_entry(
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
     _validate_panel_selection(entry["panel_selection"])
-    for field in ("demoted", "addressed"):
+    for field in ("demoted", "addressed", "deferred"):
         if field in entry:
             validate_history_field(field, entry[field], field)
     if "reviewers_completed" in entry:
@@ -629,10 +621,9 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
             else:
                 validate_history_field("addressed", value, label, item=True)
                 fixed_records.append(value)
-        out["deferred"].extend(
-            {"iteration": iteration, "entry": d}
-            for d in _list(entry.get("deferred", []), f"history[{iteration}].deferred")
-        )
+        if "deferred" in entry:
+            validate_history_field("deferred", entry["deferred"], f"history[{iteration}].deferred")
+            out["deferred"].extend({"iteration": iteration, "entry": d} for d in entry["deferred"])
 
         _validate_heads(entry)
         commit = entry["head_sha_after"]

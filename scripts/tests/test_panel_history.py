@@ -351,7 +351,21 @@ def _stored(**entry) -> dict:
         (_stored(findings=[None]), "history[1].findings[0]: expected an object"),
         (_stored(addressed=[None]), "history[1].addressed[0]"),
         (_stored(addressed=None), "history[1].addressed must be a list"),
-        (_stored(deferred=None), "history[1].deferred must be a list"),
+        (_stored(deferred=None), "history[1].deferred: None is not of type 'array'"),
+        (
+            {
+                "history": [
+                    _entry(
+                        2,
+                        committed=False,
+                        deferred=[
+                            {"summary": "x", "promotion_reason": "evidence_verification_failed"}
+                        ],
+                    )
+                ]
+            },
+            "history[2].deferred[0]: {'summary': 'x',",
+        ),
     ],
 )
 def test_main_panel_history_reports_malformed_history(

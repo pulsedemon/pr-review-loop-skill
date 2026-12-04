@@ -1323,17 +1323,38 @@ def test_append_rejects_an_invalid_addressed_record() -> None:
         )
 
 
+_FAILED_EVIDENCE = {
+    "file": "a.py",
+    "line": 1,
+    "summary": "unverified [evidence_verification_failed: file not found]",
+    "promoted_by": "adversary",
+    "promoted_from": "suggestion",
+    "source_reviewers": ["adversary"],
+    "promotion_reason": "evidence_verification_failed",
+}
+
+
+def test_append_rejects_a_deferred_record_missing_provenance() -> None:
+    record = {"summary": "unverified", "promotion_reason": "evidence_verification_failed"}
+    with pytest.raises(StateValidationError, match=r"deferred\[1\]"):
+        append_history_entry(
+            state={"status": "running", "iteration": 0, "history": []},
+            entry=make_history_entry(deferred=["`z.py:3`: second instance", record]),
+        )
+
+
+def test_append_keeps_deferred_notes_and_failed_evidence() -> None:
+    deferred = ["`z.py:3`: second instance", _FAILED_EVIDENCE]
+    updated = append_history_entry(
+        state={"status": "running", "iteration": 0, "history": []},
+        entry=make_history_entry(deferred=deferred),
+    )
+
+    assert updated["history"][-1]["deferred"] == deferred
+
+
 def test_precommit_check_accepts_notes_and_rejects_failed_promotions(monkeypatch, capsys) -> None:
-    record = {
-        "file": "a.py",
-        "line": 1,
-        "summary": "unverified",
-        "promoted_by": "adversary",
-        "promoted_from": "suggestion",
-        "source_reviewers": ["adversary"],
-        "promotion_reason": "evidence_verification_failed",
-    }
-    for records, code in [(["declined: stale: removed"], 0), ([record], 2)]:
+    for records, code in [(["declined: stale: removed"], 0), ([_FAILED_EVIDENCE], 2)]:
         monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(records)))
         assert _main(["validate-addressed"]) == code
     assert "addressed[0]" in capsys.readouterr().err
