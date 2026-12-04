@@ -40,10 +40,9 @@ def main() -> int:
         print(f"validate_gate_output: schema is malformed ({exc})", file=sys.stderr)
         return 2
 
-    raw = sys.stdin.read()
     try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
+        data = json.load(sys.stdin)
+    except ValueError as exc:
         print(f"validate_gate_output: stdin is not valid JSON ({exc})", file=sys.stderr)
         return 2
 

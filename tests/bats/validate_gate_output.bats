@@ -75,6 +75,13 @@ PY
   [ "$status" -eq 2 ]
 }
 
+@test "gate response integer decode limit exits 2 with a JSON diagnostic" {
+  oversized=$(python3 -c 'print("{\"reviewer\":\"tests\",\"relevant\":true,\"reason\":" + "1" * 641 + "}")')
+  PYTHONINTMAXSTRDIGITS=640 run validate "$oversized"
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"stdin is not valid JSON"*"641 digits"* ]]
+}
+
 @test "missing reviewer field fails" {
   run validate '{"relevant":true,"reason":"x"}'
   [ "$status" -eq 2 ]

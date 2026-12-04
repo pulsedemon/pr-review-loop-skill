@@ -13,7 +13,9 @@ setup() {
 EOF
   TERMINAL_STATUS=REVIEW_INCOMPLETE run bash "${SCRIPTS}/write_terminal_metric.sh"
   [[ "$status" -eq 0 ]]
-  jq -es 'length == 1 and .[0].status == "review_incomplete" and (.[0].completed_at | type == "string")' .git/pr-loop/state.json
+  jq -es 'length == 1 and .[0].status == "review_incomplete"' .git/pr-loop/state.json
+  run python3 "${SCRIPTS}/pr_loop_state.py" completion-marker --state .git/pr-loop/state.json
+  [[ "$status" -eq 0 && "$output" == true ]]
   jq -es 'length == 1 and .[0].terminal_status == "REVIEW_INCOMPLETE"' .git/pr-loop/metrics.jsonl
   jq -e '.properties.status.enum | index("review_incomplete") != null' "${REPO_ROOT}/templates/state.schema.json"
 }
@@ -68,7 +70,9 @@ EOF
     cp "${BATS_TEST_TMPDIR}/initial-state.json" .git/pr-loop/state.json
     TERMINAL_STATUS="$terminal" run bash "${BATS_TEST_TMPDIR}/skill/scripts/write_terminal_metric.sh"
     [[ "$status" -eq 0 ]]
-    jq -es --arg expected "$terminal" 'length == 1 and .[0].status == ($expected | ascii_downcase) and (.[0].completed_at | type == "string")' .git/pr-loop/state.json
+    jq -es --arg expected "$terminal" 'length == 1 and .[0].status == ($expected | ascii_downcase)' .git/pr-loop/state.json
+    run python3 "${BATS_TEST_TMPDIR}/skill/scripts/pr_loop_state.py" completion-marker --state .git/pr-loop/state.json
+    [[ "$status" -eq 0 && "$output" == true ]]
     count=$((count + 1))
     jq -es --arg expected "$terminal" --argjson count "$count" 'length == $count and .[-1].terminal_status == $expected' .git/pr-loop/metrics.jsonl
   done
