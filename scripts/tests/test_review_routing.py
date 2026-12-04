@@ -67,7 +67,7 @@ def test_promoted_suggestion_owners_cannot_be_skipped_by_delta_gates():
     assert output["skipped"] == ["correctness"]
 
 
-@pytest.mark.parametrize("schema_body", [None, "true"])
+@pytest.mark.parametrize("schema_body", [None, "true", "{}"])
 def test_gate_result_cannot_skip_a_persona_when_its_schema_is_unusable(
     monkeypatch, tmp_path, schema_body
 ):

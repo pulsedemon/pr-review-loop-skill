@@ -377,9 +377,7 @@ def _validate_ci_status(ci_status: Any) -> None:
 
 
 def _validate_ci_failed_checks(entry: dict[str, Any]) -> None:
-    # Only a failure entry is constrained. CI_STUCK compares this visit's names
-    # against the most recent earlier failure entry, so a failure that records
-    # none lets a permanently-red check burn iterations unnoticed.
+    # a recorded failure needs usable names for CI_STUCK to compare.
     if entry.get("ci_status") != "failure":
         return
     checks = entry.get("ci_failed_checks")
@@ -478,11 +476,21 @@ def addressed_record_field(record: Any, label: str) -> str:
     return field
 
 
-def validate_persisted_findings(findings: Any) -> None:
-    validate_history_field("findings", findings, "findings")
-    for index, finding in enumerate(findings):
+def validate_persisted_findings(
+    findings: Any, label: str = "findings", *, allow_source_only: bool = False
+) -> None:
+    rows = _list(findings, label)
+    for index, finding in enumerate(rows):
         if reason := classification_error(finding):
-            raise StateValidationError(f"findings[{index}]: {reason}")
+            raise StateValidationError(f"{label}[{index}]: {reason}")
+    if allow_source_only:
+        rows = [
+            {"reviewer": finding["source_reviewers"][0], **finding}
+            if "reviewer" not in finding
+            else finding
+            for finding in rows
+        ]
+    validate_history_field("findings", rows, label)
 
 
 def promotion_sources(entry: dict) -> dict[tuple, set[str]] | None:
@@ -736,6 +744,7 @@ def append_history_entry(
             f"({next_iteration}, got '{explicit_iteration}')"
         )
     entry_copy["iteration"] = next_iteration
+    entry_copy["findings_recorded"] = True
     history.append(entry_copy)
     updated["iteration"] = next_iteration
     if status is not None:
@@ -848,9 +857,7 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
         validate_history_field("iteration", iteration, "history entry iteration")
         label = f"history[{iteration}].findings"
         findings = _list(entry.get("findings"), label)
-        for index, finding in enumerate(findings):
-            if reason := classification_error(finding):
-                raise StateValidationError(f"{label}[{index}]: {reason}")
+        validate_persisted_findings(findings, label, allow_source_only=True)
         if "demoted" in entry:
             validate_history_field("demoted", entry["demoted"], f"history[{iteration}].demoted")
             out["demoted"].extend({"iteration": iteration, **record} for record in entry["demoted"])

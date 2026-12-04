@@ -88,7 +88,7 @@ An item raised in iteration `i` stays open unless some later iteration settled i
 
 | What a later iteration did | Effect on the item |
 | --- | --- |
-| Re-raised it (matched per [the §4c rule](synthesis.md#matcher)) | Stays open with the newer file/line, still dated `first_seen_iteration: i` |
+| Re-raised it (matched per [the blocker lookback rule](exit-conditions.md#no_progress)) | Stays open with the newer file/line, still dated `first_seen_iteration: i` |
 | Re-raised it as a blocker, promoted it, or deferred it | Dropped: that section owns it now |
 | Fixed it: `addressed[]` holds its `fixed_from` record, which the raising iteration can also carry | Dropped; a later re-raise opens it again |
 | Ran its owning persona and did not re-raise it | Dropped: the owner looked again and let it go |
@@ -98,7 +98,7 @@ An item's owning personas are its `source_reviewers`, every one of them. Persist
 
 Owners **accumulate across sightings**, including those from earlier partial panels. If any sighting has unknown ownership, a later partial re-raise cannot establish all its owners. A legacy finding with only the singular `reviewer` is treated as that persona's alone. The adversary is not a panel persona. An adversary-owned finding requires a usable adversary review before its absence can withdraw it.
 
-State written before the §4d.1 approval entry recorded its findings carries `findings: []`. An earlier empty approval with no current partitions cannot establish that a finding was withdrawn. Passing the current iteration's number on stdin folds its partitions into the saved round. Use the saved review evidence for withdrawal decisions and the separate forced-sweep flag for a legacy round without receipts.
+New entries carry `findings_recorded`, so an empty saved approval can establish a withdrawal. An earlier empty legacy approval can represent omitted findings and leaves them open when its partitions are unavailable. Passing the current iteration's number on stdin folds its partitions into the saved round. The fold retains saved review evidence and honors a forced sweep for a legacy round without receipts.
 
 ### What this does not accumulate
 

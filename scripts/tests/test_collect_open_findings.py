@@ -14,7 +14,8 @@ from pathlib import Path
 import collect_open_findings as cof
 import pytest
 from finding_contract import annotate_evidence_failure
-from validate_reviewer_output import load_validator
+from pr_loop_state import append_history_entry
+from validate_reviewer_output import EXPECTED_SCHEMA_ID, load_validator
 
 SCRIPT = Path(__file__).resolve().parents[1] / "collect_open_findings.py"
 _ADVERSARY_APPROVAL = {
@@ -500,21 +501,55 @@ def test_an_earlier_approval_with_omitted_findings_cannot_withdraw_them(ci_statu
     f = finding()
     history = [
         entry(1, findings=[f]),
-        entry(2, ci_status=ci_status, head_sha_after="a" * 40, adversary=_ADVERSARY_APPROVAL),
+        entry(
+            2,
+            ci_status=ci_status,
+            head_sha_after="a" * 40,
+            adversary=_ADVERSARY_APPROVAL,
+            reviewers_completed=["tests"],
+        ),
     ]
     assert summaries(collect(current(3), history)["suggestions"]) == [f["summary"]]
     assert collect(current(2), history)["suggestions"] == []
 
 
 @pytest.mark.parametrize("field", ["file", "line"])
-def test_null_locations_are_usable_only_in_current_cli_findings(field):
+def test_null_locations_are_usable_only_in_current_cli_findings(field, tmp_path):
     f = finding()
     deferred = {**f, "scope": "out_of_scope", field: None}
     initial = entry(1, findings=[f])
-    assert summaries(
-        collect(current(3), [initial, entry(2, findings=[deferred])])["suggestions"]
-    ) == [f["summary"]]
-    assert collect(current(2, findings=[deferred]), [initial])["suggestions"] == []
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({"history": [initial, entry(2, findings=[deferred])]}))
+    saved = run_cli(current(3), state_file)
+    assert saved.returncode == 0, saved.stderr
+    assert summaries(json.loads(saved.stdout)["suggestions"]) == [f["summary"]]
+    state_file.write_text(json.dumps({"history": [initial]}))
+    incoming = run_cli(current(2, findings=[deferred]), state_file)
+    assert incoming.returncode == 0, incoming.stderr
+    assert json.loads(incoming.stdout)["suggestions"] == []
+
+
+def test_an_empty_result_written_by_append_remains_authoritative_on_resume(tmp_path):
+    f = finding()
+    state = append_history_entry(
+        state={"iteration": 1, "history": [entry(1, findings=[f])]},
+        entry=entry(2, ci_status="success", head_sha_after="a" * 40, reviewers_completed=["tests"]),
+    )
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps(state))
+    proc = run_cli(current(3), state_file)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["suggestions"] == []
+
+
+def test_saved_deferral_with_invalid_metadata_cannot_settle_a_suggestion():
+    f = finding()
+    deferred = dict(f, scope="out_of_scope", detail=None)
+    initial = entry(1, findings=[f])
+    history = [initial, entry(2, findings=[deferred], ran=["security"])]
+    assert summaries(collect(current(3), history)["suggestions"]) == [f["summary"]]
+    deferred["detail"] = "outside the required parser contract"
+    assert collect(current(3), history)["suggestions"] == []
 
 
 @pytest.mark.parametrize(
@@ -1157,7 +1192,7 @@ def test_forced_sweep_uses_only_a_valid_panel_roster(tmp_path, roster, remaining
     }
 
 
-@pytest.mark.parametrize("schema_body", [None, "true"])
+@pytest.mark.parametrize("schema_body", [None, "true", json.dumps({"$id": EXPECTED_SCHEMA_ID})])
 def test_unusable_adversary_schema_preserves_the_open_finding(monkeypatch, tmp_path, schema_body):
     f = finding(reviewer="adversary")
     history = [entry(1, findings=[f])]
@@ -1169,3 +1204,40 @@ def test_unusable_adversary_schema_preserves_the_open_finding(monkeypatch, tmp_p
     monkeypatch.setattr("validate_reviewer_output.SCHEMA_PATH", schema_path)
     monkeypatch.setattr(cof, "_adversary_validator", load_validator)
     assert summaries(collect(payload, history)["suggestions"]) == [f["summary"]]
+
+
+def test_a_valid_adversary_comment_can_withdraw_an_earlier_finding():
+    f = finding(reviewer="adversary")
+    replacement = finding(reviewer="adversary", file="src/b.py", summary="check the next token")
+    raw = {
+        key: value
+        for key, value in replacement.items()
+        if key not in {"reviewer", "source_reviewers"}
+    }
+    response = {"verdict": "comment", "findings": [{**raw, "detail": "cover a new input"}]}
+    history = [entry(1, findings=[f])]
+    result = collect(current(2, suggestions=[replacement], adversary=response), history)
+    assert summaries(result["suggestions"]) == [replacement["summary"]]
+
+
+@pytest.mark.parametrize(("configured", "remaining"), [("all", []), ("tests", ["security"])])
+def test_a_saved_forced_sweep_uses_the_legacy_roster(tmp_path, configured, remaining):
+    findings = {name: finding(reviewer=name) for name in ("tests", "security")}
+    state_file = tmp_path / "state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "approvers_required": configured,
+                "approvers_required_list": None,
+                "history": [
+                    entry(1, findings=list(findings.values())),
+                    entry(2, forced_full_sweep=True),
+                ],
+            }
+        )
+    )
+    proc = run_cli(current(3), state_file)
+    assert proc.returncode == 0, proc.stderr
+    assert summaries(json.loads(proc.stdout)["suggestions"]) == [
+        findings[name]["summary"] for name in remaining
+    ]

@@ -21,6 +21,7 @@ from pathlib import Path
 
 import jsonschema
 from jsonschema import Draft202012Validator
+from validate_reviewer_output import require_response_fields
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "reviewers" / "gate.schema.json"
 
@@ -36,6 +37,9 @@ def load_gate_validator() -> Draft202012Validator:
         Draft202012Validator.check_schema(schema)
     except (jsonschema.SchemaError, OverflowError) as exc:
         raise ValueError(f"schema is malformed ({exc})") from exc
+    require_response_fields(
+        schema, {"reviewer": "string", "relevant": "boolean", "reason": "string"}
+    )
     return Draft202012Validator(schema)
 
 

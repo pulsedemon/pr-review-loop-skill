@@ -66,13 +66,11 @@ def owners(f: dict) -> set[str]:
     return {reviewer} if isinstance(reviewer, str) and reviewer.strip() else set()
 
 
-def matchable_finding(f: dict, *, nullable_location: bool = False) -> bool:
-    """check summary matching fields while retaining findings with unknown owners."""
+def matchable_finding(f: dict) -> bool:
+    """check current summary input, where an explicit null location is allowed."""
     if not isinstance(f.get("summary"), str):
         return False
     if f.get("severity") not in SEVERITIES or f.get("scope") not in SCOPES:
-        return False
-    if not nullable_location and any(key in f and f[key] is None for key in ("file", "line")):
         return False
     return located_fields_ok(f)
 

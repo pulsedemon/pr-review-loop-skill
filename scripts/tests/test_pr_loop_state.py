@@ -1132,7 +1132,9 @@ def test_append_history_entry_appends_and_increments_iteration() -> None:
     )
 
     assert updated["iteration"] == 2
-    assert updated["history"] == [{**make_history_entry(), "iteration": 2}]
+    assert updated["history"] == [
+        {**make_history_entry(), "iteration": 2, "findings_recorded": True}
+    ]
 
 
 @pytest.mark.parametrize("completed", [[], ["tests"], _MISSING])
@@ -1193,6 +1195,19 @@ def test_append_history_entry_rejects_ownership_that_would_fail_replay(ownership
     with pytest.raises(StateValidationError, match=diagnostic):
         append_history_entry(state=state, entry=make_history_entry(findings=[finding | ownership]))
     assert state == {"iteration": 0, "history": []}
+
+
+@pytest.mark.parametrize("invalid", [{"detail": None}, {"suggested_fix": 5}])
+def test_panel_history_rejects_invalid_optional_finding_fields(invalid):
+    finding = {
+        "reviewer": "tests",
+        "scope": "in_scope",
+        "severity": "blocker",
+        "summary": "blank input",
+    }
+    record = make_history_entry(findings=[finding | invalid]) | {"iteration": 1}
+    with pytest.raises(StateValidationError, match=r"history\[1\]\.findings\[0\]"):
+        panel_history({"history": [record]})
 
 
 def test_append_history_entry_rejects_non_string_status() -> None:
@@ -2341,9 +2356,7 @@ def test_append_history_entry_persists_ci_failed_checks():
     ],
 )
 def test_append_history_entry_rejects_nameless_failure(checks: object, message: str) -> None:
-    """A failure entry with no names is the CI_STUCK miss: §4d.1 walks back to the
-    most recent failure entry, finds nothing recorded, and a permanently-red check
-    keeps burning iterations."""
+    """reject failure records that CI_STUCK would skip as unreadable."""
     entry = make_history_entry(ci_status="failure")
     if checks is not _MISSING:
         entry["ci_failed_checks"] = checks

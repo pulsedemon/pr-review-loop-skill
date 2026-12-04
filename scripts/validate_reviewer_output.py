@@ -30,6 +30,18 @@ def has_read_evidence(reviewer: dict) -> bool:
     return any(path.strip() for path in reviewer.get("evidence", {}).get("files_read", []))
 
 
+def require_response_fields(schema: dict, fields: dict[str, str]) -> None:
+    """check the fields callers access after a successful schema validation."""
+    properties = schema.get("properties", {})
+    required = set(schema.get("required", []))
+    if schema.get("type") != "object":
+        raise ValueError("schema must describe a response object")
+    for name, field_type in fields.items():
+        field = properties.get(name)
+        if name not in required or not isinstance(field, dict) or field.get("type") != field_type:
+            raise ValueError(f"schema must require {name!r} with type {field_type!r}")
+
+
 def load_validator() -> Draft202012Validator:
     schema = json.loads(SCHEMA_PATH.read_text())
     if not isinstance(schema, dict):
@@ -45,6 +57,9 @@ def load_validator() -> Draft202012Validator:
             f"{EXPECTED_SCHEMA_ID!r}; bumping schema version requires "
             f"updating EXPECTED_SCHEMA_VERSION in {Path(__file__).name}"
         )
+    require_response_fields(
+        schema, {"reviewer": "string", "verdict": "string", "findings": "array"}
+    )
     return Draft202012Validator(schema)
 
 

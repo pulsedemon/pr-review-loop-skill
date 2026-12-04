@@ -158,15 +158,27 @@ def _candidates(findings: list[dict], settled: set[tuple]) -> list[dict]:
     return out
 
 
-def _all_findings(entry: dict, *, nullable_location: bool = False) -> list[dict]:
+def _all_findings(entry: dict, *, current_input: bool = False) -> list[dict]:
     findings = entry.get("findings")
     if not isinstance(findings, list):
         return []
-    return [
-        f
-        for f in findings
-        if isinstance(f, dict) and matchable_finding(f, nullable_location=nullable_location)
-    ]
+    readable = []
+    for finding in findings:
+        if not isinstance(finding, dict):
+            continue
+        if current_input:
+            if not matchable_finding(finding):
+                continue
+        else:
+            # validate the matchable record independently of its ownership.
+            record = {**finding, "reviewer": APPROVER_LIST[0]}
+            record.pop("source_reviewers", None)
+            try:
+                validate_history_field("findings", record, "findings", item=True)
+            except StateValidationError:
+                continue
+        readable.append(finding)
+    return readable
 
 
 def _adversary_reviewed(entry: dict) -> bool:
@@ -303,6 +315,7 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
         # an earlier empty approval may be a legacy placeholder for omitted findings.
         empty_approval = (
             not findings
+            and entry.get("findings_recorded") is not True
             and entry.get("head_sha_before") == entry.get("head_sha_after")
             and (entry.get("ci_status") == "success" or isinstance(entry.get(ADVERSARY), dict))
         )
@@ -352,7 +365,7 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
     kept_ids = {id(f) for f in [*kept, *settlers]}
     existing["findings"] += [f for f in current["findings"] if id(f) in kept_ids]
     existing["candidates"] += kept
-    # use the saved selection for review evidence when folding in current partitions.
+    # keep saved review evidence when folding in current partitions.
     if current["full_sweep"] and not existing["has_receipts"]:
         existing["ran"] |= panel
     if existing["no_verdict"] is None or current["no_verdict"] is None:
@@ -547,7 +560,7 @@ def _current_round(data: dict) -> dict:
     nits = _partition(data.get("nits") or [], "nit")
     blockers = data.get("blockers") or []
     deferred = [
-        f for f in _all_findings(data, nullable_location=True) if f.get("scope") == "out_of_scope"
+        f for f in _all_findings(data, current_input=True) if f.get("scope") == "out_of_scope"
     ]
     deferred.extend(
         {**record, "summary": base_summary(record["summary"])}
