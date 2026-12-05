@@ -130,7 +130,11 @@ teardown() { rm -rf "$TMP"; }
 run_reply_artifact_lifecycle() {
   local iteration="$1"
   local completed=$((iteration - 1))
-  local state="$TMP/state-$iteration.json"
+  make_tmp_repo "$TMP/repo-$iteration"
+  mkdir -p .git/pr-loop
+  local state="$PWD/.git/pr-loop/state.json"
+  local recipe="$TMP/append-$iteration.sh"
+  read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## atomic append" >"$recipe"
   local state_before="$TMP/state-before-$iteration.json"
   local original="$TMP/original-$iteration.json"
   local final="$TMP/final-$iteration.json"
@@ -192,7 +196,11 @@ JSON
       adversary:{reviewer:"adversary",verdict:"approve",findings:[],evidence:{files_read:["fixture.py"]}},
       human_comments:$original[0]},comment_updates:[]}
   ' > "$packet"
-  run python3 "$SCRIPTS/pr_loop_state.py" append-history --state "$state" --input-json - < "$packet"
+  run env SKILL_ROOT="$REPO_ROOT" COMMENT_DIAGNOSTIC="$TMP/append.err" bash -ec '
+    ENTRY=$(jq -e .entry "$1")
+    COMMENT_UPDATES=$(jq -e .comment_updates "$1")
+    source "$2"
+  ' _ "$packet" "$recipe"
   [ "$status" -eq 2 ]
   cmp "$state_before" "$state"
 
@@ -200,7 +208,11 @@ JSON
     reason:"ordinary feedback remains open",replied_at:"2026-09-21T10:02:00Z"}]' \
     "$packet" > "$TMP/packet-next-$iteration.json"
   mv "$TMP/packet-next-$iteration.json" "$packet"
-  run python3 "$SCRIPTS/pr_loop_state.py" append-history --state "$state" --input-json - < "$packet"
+  run env SKILL_ROOT="$REPO_ROOT" COMMENT_DIAGNOSTIC="$TMP/append.err" bash -ec '
+    ENTRY=$(jq -e .entry "$1")
+    COMMENT_UPDATES=$(jq -e .comment_updates "$1")
+    source "$2"
+  ' _ "$packet" "$recipe"
   [ "$status" -eq 0 ]
   jq -e --argjson iteration "$iteration" --slurpfile original "$original" '
     .iteration == $iteration and
@@ -390,16 +402,37 @@ JSON
   [ ! -s "$MUTATION_LOG" ]
 }
 
-@test "both documented reply calls capture a missing gh setup failure" {
-  local heading recipe diagnostic="$TMP/reply.err"
-  rm "$FAKEBIN/gh"
+@test "both documented reply calls capture local setup failures" {
+  local heading recipe diagnostic="$TMP/reply.err" expected message
+  export GITHUB_CALLED="$TMP/gh-called"
   ln -s /bin/bash "$FAKEBIN/bash"
-  for heading in "### Read the existing reply" "### Send the disposition"; do
-    recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "$heading")
-    run env PATH="$FAKEBIN" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 ROOT_ID=10 \
-      BODY_FILE="$BODY" COMMENT_DIAGNOSTIC="$diagnostic" /bin/bash -c "$recipe"
-    [[ "$status" -eq 7 && -z "$output" ]]
-    grep -Fxq 'reply_pr_comments: gh CLI not installed' "$diagnostic"
+  ln -s "$(command -v cat)" "$FAKEBIN/cat"
+  ln -s "$(command -v head)" "$FAKEBIN/head"
+  cat >"$FAKEBIN/gh" <<'EOF'
+#!/bin/bash
+: >"$GITHUB_CALLED"
+exit 99
+EOF
+  cat >"$FAKEBIN/mktemp" <<'EOF'
+#!/bin/bash
+echo "could not allocate reply scratch" >&2
+exit 1
+EOF
+  chmod u+x "$FAKEBIN/gh" "$FAKEBIN/mktemp"
+  for expected in 2 7; do
+    if [[ "$expected" == 2 ]]; then
+      message='could not allocate reply scratch'
+    else
+      rm "$FAKEBIN/gh"
+      message='reply_pr_comments: gh CLI not installed'
+    fi
+    for heading in "### Read the existing reply" "### Send the disposition"; do
+      recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "$heading")
+      run env PATH="$FAKEBIN" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 ROOT_ID=10 \
+        BODY_FILE="$BODY" COMMENT_DIAGNOSTIC="$diagnostic" /bin/bash -c "$recipe"
+      [[ "$status" -eq "$expected" && -z "$output" ]]
+      [[ "$(cat "$diagnostic")" == "$message" && ! -e "$GITHUB_CALLED" ]]
+    done
   done
   [[ ! -s "$MUTATION_LOG" ]]
 }

@@ -44,11 +44,12 @@ MAX_EMPTY_POLLS=5
 START=$(date +%s)
 
 SUMMARY_FILE=""
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if CHECKOUT_PROBE=$(git rev-parse --show-toplevel 2>&1); then
   CHECK_GIT_DIR=$(git rev-parse --git-dir) || exit 3
   mkdir -p "${CHECK_GIT_DIR}/pr-loop" || exit 3
   SUMMARY_FILE="${CHECK_GIT_DIR}/pr-loop/last_ci_status.json"
 elif [[ ${#REPO_FLAG[@]} -eq 0 ]]; then
+  printf '%s\n' "$CHECKOUT_PROBE" >&2
   echo "ERROR: not inside a git repository and no --repo given." >&2
   exit 3
 fi

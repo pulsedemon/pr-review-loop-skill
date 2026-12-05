@@ -23,8 +23,7 @@
 #   0 - posted, updated, no-op (reply body is unchanged), or printed
 #   1 - authentication, reply scan, POST, or PATCH failed, or the thread has
 #       foreign or duplicate marker replies
-#   2 - usage error (missing or empty argument, missing body file, or body
-#       first line is not the reply marker)
+#   2 - local setup failure (invalid arguments, reply body, or scratch file)
 #   7 - gh missing (SETUP_ERROR)
 
 set -euo pipefail
@@ -74,7 +73,7 @@ if ! $PRINT_EXISTING; then
   BODY=$(cat "$BODY_FILE")
 fi
 
-ERR_FILE="$(mktemp)"
+ERR_FILE="$(mktemp)" || exit 2
 trap 'rm -f "$ERR_FILE"' EXIT
 
 if ! CURRENT_USER="$(gh api user --jq .login 2>"$ERR_FILE")" || [[ -z "$CURRENT_USER" ]]; then

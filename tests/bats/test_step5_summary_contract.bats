@@ -198,14 +198,22 @@ EOF
   grep -Fxq '} 2> "$COMPLETION_DIAGNOSTIC"' <<<"$completion"
 }
 
-@test "setup commands in steps 1 through 3 hand their diagnostics to Step 5" {
-  local startup fetch init
+@test "setup commands in steps 1 through 3 capture and route diagnostics" {
+  local startup fetch init startup_code init_code
+  local fetch_command='bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>'
   startup=$(_cached_section SKILL.md "### Step 1: Parse & validate inputs")
-  fetch=$(_cached_section SKILL.md "### Step 2: Verify repo + clean working tree; switch to PR branch")
+  startup_code=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "### Step 1: Parse & validate inputs")
+  fetch=$(read_markdown_section "${REPO_ROOT}/SKILL.md" \
+    "### Step 2: Verify repo + clean working tree; switch to PR branch" "$fetch_command")
   init=$(_cached_section SKILL.md "### Step 3: Initialize loop state")
+  init_code=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "### Step 3: Initialize loop state")
   grep -Fq 'Route a failed authentication or metadata command to `SETUP_ERROR` with its exit code and captured diagnostic.' <<<"$startup"
+  grep -Fxq 'gh auth status 2> <diagnostic_file> &&' <<<"$startup_code"
+  grep -Eq '^ *gh pr view .+ 2> <diagnostic_file>$' <<<"$startup_code"
+  grep -Fq "$fetch_command" <<<"$fetch"
   grep -Fq 'other nonzero exits route to `SETUP_ERROR` with their captured diagnostics.' <<<"$fetch"
   grep -Fq 'A nonzero initialization exit routes to `SETUP_ERROR` with its captured diagnostic.' <<<"$init"
+  grep -Fxq 'bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>' <<<"$init_code"
 }
 
 @test "the completion recipe captures failing lookups and checker diagnostics" {

@@ -149,7 +149,7 @@ EXISTING_REPLY=$(bash "$SKILL_ROOT/scripts/reply_pr_comments.sh" --print-existin
 it prints the current user's marker reply as `{id, body, html_url}`, or `null`
 when there is none, and writes nothing. exit 1 (failed authentication, fetch,
 or parse, or a foreign or duplicate marker reply) maps to `REVIEW_INCOMPLETE`;
-exits 2 and 7 map to `SETUP_ERROR`. on a fresh run, inspect the commit cited by
+exits 2 (local setup failure) and 7 (missing `gh`) map to `SETUP_ERROR`. on a fresh run, inspect the commit cited by
 an existing reply and current behavior. when the reply remains valid, reuse its
 exact body and SHA. do not replace a supported reply with an invented deferral
 when verification fails. exit `REVIEW_INCOMPLETE` instead.
@@ -167,7 +167,7 @@ bash "$SKILL_ROOT/scripts/reply_pr_comments.sh" \
 the helper independently authenticates and scans every REST page. it rejects
 foreign or duplicate marker replies. an absent marker is posted, a changed
 owned marker is patched, and an identical owned marker is a no-op. each exits
-0. exit 1 maps to `REVIEW_INCOMPLETE`. exit 2 for invalid usage and exit 7 for
+0. exit 1 maps to `REVIEW_INCOMPLETE`. exit 2 for local setup failure and exit 7 for
 missing `gh` map to `SETUP_ERROR`. the loop never resolves or reopens a thread.
 
 ## atomic append
@@ -195,8 +195,9 @@ root. the helper atomically appends `ENTRY`, advances the iteration, and upserts
 `write_iteration_metric.sh` only after this append, as specified in `SKILL.md`.
 
 on any disposition, reply, or append failure, do not advance the reviewed
-baseline. an incomplete-review record-only path omits `human_comments` because
-that snapshot was not dispositioned. a dry run performs no reply writes and
+baseline or receipt ledger. a failed append routes to `SETUP_ERROR` with its
+exit code and captured diagnostic. an incomplete-review record-only path
+omits `human_comments` because that snapshot was not dispositioned. a dry run performs no reply writes and
 cannot certify reply completion.
 
 ## SUCCESS gate (§4d.1)

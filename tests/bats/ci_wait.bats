@@ -27,6 +27,34 @@ setup() {
   [[ "$stderr" == *"last_ci_status.json"* ]]
 }
 
+@test "a failed summary directory setup stops before polling" {
+  export CI_POLL_LOG="${BATS_TEST_TMPDIR}/ci-poll"
+  stub_cmd gh ': >"$CI_POLL_LOG"; exit 99'
+  : >.git/pr-loop
+  run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 3 && "$output" == *".git/pr-loop"* && ! -e "$CI_POLL_LOG" ]]
+}
+
+@test "a failed stderr scratch allocation stops before polling" {
+  export CI_POLL_LOG="${BATS_TEST_TMPDIR}/ci-poll"
+  stub_cmd gh ': >"$CI_POLL_LOG"; exit 99'
+  stub_cmd mktemp 'echo "ci scratch file unavailable" >&2; exit 23'
+  run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 3 && "$output" == "ci scratch file unavailable" && ! -e "$CI_POLL_LOG" ]]
+}
+
+@test "a failed checkout probe preserves Git stderr and explicit repo mode" {
+  export CI_POLL_LOG="${BATS_TEST_TMPDIR}/ci-poll"
+  stub_cmd git 'echo "fatal: checkout ownership refused" >&2; exit 128'
+  stub_cmd gh ': >"$CI_POLL_LOG"; cat <<JSON
+[{"name":"build","state":"SUCCESS","bucket":"pass","link":""}]
+JSON'
+  run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 3 && "$output" == *"checkout ownership refused"* && ! -e "$CI_POLL_LOG" ]]
+  run bash "${SCRIPTS}/ci_wait.sh" --repo owner/repo 42 5 1
+  [[ "$status" -eq 0 && "$output" != *"checkout ownership refused"* && -e "$CI_POLL_LOG" ]]
+}
+
 @test "failed check alongside a pending check returns 1 (not a timeout)" {
   stub_cmd gh 'echo "[{\"name\":\"build\",\"state\":\"FAILURE\",\"bucket\":\"fail\",\"link\":\"https://x\"},{\"name\":\"lint\",\"state\":\"IN_PROGRESS\",\"bucket\":\"pending\",\"link\":\"\"}]"'
   run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
