@@ -517,9 +517,10 @@ def test_an_earlier_approval_with_omitted_findings_cannot_withdraw_them(ci_statu
     assert collect(current(2), history)["suggestions"] == []
     state_file = tmp_path / "state.json"
     state_file.write_text(json.dumps({"history": history}))
-    resumed = run_cli({"iteration": 2}, state_file)
-    assert resumed.returncode == 0, resumed.stderr
-    assert summaries(json.loads(resumed.stdout)["suggestions"]) == [f["summary"]]
+    for payload in ({"iteration": 2}, {"iteration": 2, "suggestions": [], "nits": []}):
+        resumed = run_cli(payload, state_file)
+        assert resumed.returncode == 0, resumed.stderr
+        assert summaries(json.loads(resumed.stdout)["suggestions"]) == [f["summary"]]
 
 
 @pytest.mark.parametrize("field", ["file", "line"])
@@ -563,13 +564,17 @@ def test_saved_deferral_with_invalid_metadata_cannot_settle_a_suggestion():
 
 @pytest.mark.parametrize(
     ("invalid", "diagnostic"),
-    [({"detail": None}, "findings[0].detail"), ({"severity": None}, "invalid severity")],
+    [
+        ({"detail": None}, "findings[0].detail"),
+        ({"severity": None}, "invalid severity"),
+        ({"scope": None}, "valid scope"),
+    ],
 )
 def test_live_deferral_with_invalid_metadata_is_rejected(tmp_path, invalid, diagnostic):
     original = finding()
     state_file = tmp_path / "state.json"
     state_file.write_text(json.dumps({"history": [entry(1, findings=[original])]}))
-    deferred = dict(original, scope="out_of_scope", **invalid)
+    deferred = original | {"scope": "out_of_scope"} | invalid
 
     result = run_cli(current(2, findings=[deferred], ran=["tests"]), state_file)
 
@@ -578,23 +583,35 @@ def test_live_deferral_with_invalid_metadata_is_rejected(tmp_path, invalid, diag
     assert diagnostic in result.stderr
 
 
-def test_missing_live_partitions_cannot_withdraw_an_earlier_suggestion(tmp_path):
-    original = finding()
-    nit = finding(severity="nit", file="src/other.py", summary="use the existing parser helper")
+@pytest.mark.parametrize("omitted", ["suggestions", "nits"])
+@pytest.mark.parametrize("saved_round", [False, True])
+def test_live_sweep_withdraws_only_findings_with_an_available_partition(
+    tmp_path, omitted, saved_round
+):
+    findings = {
+        "suggestions": finding(),
+        "nits": finding(
+            severity="nit", file="src/other.py", summary="use the existing parser helper"
+        ),
+    }
+    history = [entry(1, findings=findings.values())]
+    if saved_round:
+        history.append(entry(2, ran=["correctness"]))
     state_file = tmp_path / "state.json"
-    state_file.write_text(json.dumps({"history": [entry(1, findings=[original, nit])]}))
-    payload = current(2, ran=["tests"])
-    del payload["suggestions"]
+    state_file.write_text(json.dumps({"history": history}))
+    payload = current(2, full_sweep=True)
+    del payload[omitted]
 
     incomplete = run_cli(payload, state_file)
     assert incomplete.returncode == 0, incomplete.stderr
     output = json.loads(incomplete.stdout)
-    assert summaries(output["suggestions"]) == [original["summary"]]
-    assert output["nits"] == []
+    for partition, finding_row in findings.items():
+        expected = [finding_row["summary"]] if partition == omitted else []
+        assert summaries(output[partition]) == expected
 
-    complete = run_cli({**payload, "suggestions": []}, state_file)
+    complete = run_cli({**payload, omitted: []}, state_file)
     assert complete.returncode == 0, complete.stderr
-    assert json.loads(complete.stdout)["suggestions"] == []
+    assert json.loads(complete.stdout) == {"suggestions": [], "nits": [], "carried": 0}
 
 
 @pytest.mark.parametrize(
@@ -759,10 +776,20 @@ def test_cli_does_not_infer_a_completed_review_from_malformed_panel_names(state_
         ("shallow_review", [None]),
     ],
 )
-def test_cli_keeps_findings_when_current_review_evidence_is_unreadable(state_file, field, value):
+@pytest.mark.parametrize("saved_round", [False, True])
+def test_cli_keeps_findings_when_current_review_evidence_is_unreadable(
+    state_file, field, value, saved_round
+):
+    if saved_round:
+        state = json.loads(state_file.read_text())
+        state["history"].append(entry(2, reviewers_completed=["tests"]))
+        state_file.write_text(json.dumps(state))
     proc = run_cli(current(2, ran=["tests"], **{field: value}), state_file)
     assert proc.returncode == 0, proc.stderr
     assert summaries(json.loads(proc.stdout)["suggestions"]) == [finding()["summary"]]
+    control = run_cli(current(2, ran=["tests"]), state_file)
+    assert control.returncode == 0, control.stderr
+    assert json.loads(control.stdout)["suggestions"] == []
 
 
 def test_cli_accepts_schema_integral_lines(state_file):
@@ -1178,6 +1205,15 @@ def test_current_deferral_retires_a_skipped_owners_finding(tmp_path, evidence_fa
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"suggestions": [], "nits": [], "carried": 0}
+    if evidence_failure:
+        saved = append_history_entry(
+            state=json.loads(state.read_text()),
+            entry=entry(2, findings=[raw], deferred=partitions["deferred"]),
+        )
+        state.write_text(json.dumps(saved))
+        replayed = run_cli({**partitions, "iteration": 2, "findings": [raw]}, state)
+        assert replayed.returncode == 0, replayed.stderr
+        assert json.loads(replayed.stdout) == {"suggestions": [], "nits": [], "carried": 0}
 
 
 def test_a_persisted_deferral_and_its_current_copy_settle_only_one_finding():

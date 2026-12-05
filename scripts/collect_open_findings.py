@@ -21,10 +21,8 @@
 #                                  (or `reviewer`, on a persisted finding);
 #                                  without one the item is never settled by
 #                                  the owner test.
-#   blockers: [finding]|null,      supersession only, never rendered from
-#                                  here. A suggestion promoted to blocker is
-#                                  listed under Outstanding blockers and must
-#                                  not also render as an open suggestion.
+#   blockers: [finding]|null,      supersession and legacy approval handling.
+#                                  See docs/step5-summary.md.
 #   findings: [finding]|null,      raw current findings, including out_of_scope
 #   deferred: [str|record]|null,   current deferrals. Structured records match
 #                                  carried findings after stripping evidence notes.
@@ -66,6 +64,7 @@ from functools import cache
 from pathlib import Path
 
 from finding_contract import (
+    SCOPES,
     base_summary,
     finding_key,
     located_fields_ok,
@@ -293,14 +292,16 @@ def _owners_ran(item: dict, rnd: dict) -> bool:
     finding with a *narrower* list, and taking the newest instance's list would
     let that persona alone retire what the panel co-owns.
     """
-    if not item["owners"] or item["finding"]["severity"] in rnd.get("unavailable_severities", ()):
-        return False
-    return all(_owner_ran(name, rnd) for name in item["owners"])
-
-
-def _owner_ran(reviewer: str, rnd: dict) -> bool:
+    ran = rnd["ran"].get(item["finding"].get("severity"))
     no_verdict = rnd["no_verdict"]
-    return no_verdict is not None and reviewer not in no_verdict and reviewer in rnd["ran"]
+    owners = item["owners"]
+    return (
+        bool(owners)
+        and ran is not None
+        and no_verdict is not None
+        and owners <= ran
+        and owners.isdisjoint(no_verdict)
+    )
 
 
 def _unmatched(findings: list[dict], previous: list[dict], rnd: dict) -> list[dict]:
@@ -320,7 +321,10 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
     only record that iteration's panel produced anything at all.
     """
     if current["full_sweep"]:
-        current = {**current, "ran": current["ran"] | panel}
+        current = {
+            **current,
+            "ran": {severity: names | panel for severity, names in current["ran"].items()},
+        }
     rounds = []
     for entry in history:
         if not isinstance(entry, dict):
@@ -355,7 +359,7 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
                 "findings": findings,
                 "candidates": _candidates(findings, settled),
                 "settled": settled,
-                "ran": _ran(entry, panel),
+                "ran": dict.fromkeys(OPEN_SEVERITIES, _ran(entry, panel)),
                 "has_receipts": "reviewers_completed" in entry,
                 "no_verdict": _no_verdict(entry) if readable else None,
             }
@@ -395,7 +399,8 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
     existing["candidates"] += kept
     # keep saved review evidence when folding in current partitions.
     if current["full_sweep"] and not existing["has_receipts"]:
-        existing["ran"] |= panel
+        for severity in current["ran"]:
+            existing["ran"][severity] = existing["ran"][severity] | panel
     if existing["no_verdict"] is None or current["no_verdict"] is None:
         existing["no_verdict"] = None
     else:
@@ -564,6 +569,8 @@ def _validate_findings(data: dict, key: str, *, needs_owner: bool = True) -> str
             return f"every {key} entry must be an object"
         if not isinstance(finding.get("summary"), str):
             return f"every {key} entry needs a string 'summary'"
+        if key == "findings" and finding.get("scope") not in SCOPES:
+            return "every raw finding needs a valid scope"
         if needs_owner and not isinstance(finding.get("source_reviewers", []), list):
             return f"every {key} entry's 'source_reviewers' must be a list"
         if not located_fields_ok(finding):
@@ -614,22 +621,19 @@ def _current_round(data: dict) -> dict:
         # adversary can have reviewed this iteration. It is not a panel persona
         # and never appears in panel_ran.
         ran.add(ADVERSARY)
-    unavailable = {
-        severity for severity in OPEN_SEVERITIES if not isinstance(data.get(f"{severity}s"), list)
+    reviewed_partitions = {
+        severity: ran for severity in OPEN_SEVERITIES if isinstance(data.get(f"{severity}s"), list)
     }
     return {
         "iteration": data["iteration"],
-        "partitions_available": not unavailable and isinstance(data.get("blockers"), list),
-        "unavailable_severities": unavailable,
+        "partitions_available": len(reviewed_partitions) == len(OPEN_SEVERITIES)
+        and isinstance(data.get("blockers"), list),
         # blockers and deferrals settle earlier items without entering the open sets.
         "findings": [*blockers, *deferred, *suggestions, *nits],
         "candidates": [*suggestions, *nits],
-        "ran": ran,
+        "ran": reviewed_partitions,
         "full_sweep": data.get("forced_full_sweep") is True,
-        # Same rule the history path applies, over the same two fields: this
-        # iteration is not in history[] on any exit before §4i, so without them
-        # a persona that errored or reviewed shallowly would be read straight
-        # off panel_ran as having looked again.
+        # explicit null represents empty review diagnostics only on stdin.
         "no_verdict": _no_verdict(data, nullable=True),
     }
 
