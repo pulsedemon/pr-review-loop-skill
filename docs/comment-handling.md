@@ -150,7 +150,7 @@ EXISTING_REPLY=$(bash "$SKILL_ROOT/scripts/reply_pr_comments.sh" --print-existin
 
 it prints the current user's marker reply as `{id, body, html_url}`, or `null`
 when there is none, and writes nothing. exit 1 (failed authentication, fetch,
-or parse, or a foreign or duplicate marker reply) maps to `REVIEW_INCOMPLETE`;
+or parse, or duplicate owned marker replies) maps to `REVIEW_INCOMPLETE`;
 exits 2 (local setup failure) and 7 (missing `gh`) map to `SETUP_ERROR`. on a fresh run, inspect the commit cited by
 an existing reply and current behavior. when the reply remains valid, reuse its
 exact body and SHA. do not replace a supported reply with an invented deferral
@@ -166,9 +166,9 @@ bash "$SKILL_ROOT/scripts/reply_pr_comments.sh" \
   "$OWNER" "$REPO" "$PR_NUMBER" "$ROOT_ID" "$BODY_FILE" 2> "$COMMENT_DIAGNOSTIC"
 ```
 
-the helper independently authenticates and scans every REST page. it rejects
-foreign or duplicate marker replies. an absent marker is posted, a changed
-owned marker is patched, and an identical owned marker is a no-op. each exits
+the helper independently authenticates and scans every REST page. it considers
+only owned marker replies and rejects duplicates. an absent owned marker is
+posted, a changed one is patched, and an identical one is a no-op. each exits
 0. exit 1 maps to `REVIEW_INCOMPLETE`. exit 2 for local setup failure and exit 7 for
 missing `gh` map to `SETUP_ERROR`. the loop never resolves or reopens a thread.
 
@@ -211,8 +211,8 @@ cannot certify reply completion.
 after the final CI wait and successful §4i append, fetch a new complete comment
 envelope without writing it into `history[-1].human_comments`. then obtain both
 heads immediately before the completion call. use the [fetch envelope](#fetch-envelope)
-capture and exit rules for the final fetch. a failed head observation or
-completion checker returns `SETUP_ERROR`. set
+capture and exit rules for the final fetch. checker exit 15 ends locally.
+other failed head observations or checker errors return `SETUP_ERROR`. set
 `COMPLETION_DIAGNOSTIC` to a private temporary file and pass the captured
 diagnostic and exit code to Step 5.
 
@@ -257,8 +257,8 @@ inline dispositions in that summary come from the latest ledger values. see
 
 ## interruption safety
 
-if a remote reply succeeds before the local append, the old baseline remains.
-resume recomputes the same root, and the reply helper safely posts, patches, or
-no-ops before the atomic append. an unrecorded push is different: existing
-resume head validation returns `EXTERNAL_PUSH`. never guess, reset, or rebuild
-state from that commit.
+If a remote reply succeeds before the local append, the old baseline remains.
+Follow the [abandoned reservation procedure](resume.md#iteration-writes) first.
+Resume then recomputes the same root, and the reply helper posts, patches, or
+no-ops before the atomic append. An unrecorded push returns `EXTERNAL_PUSH`
+from resume head validation. Preserve the checkout and state for inspection.

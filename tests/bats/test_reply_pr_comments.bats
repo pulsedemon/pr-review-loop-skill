@@ -320,15 +320,16 @@ JSON
     "$REMOTE_COMMENTS"
 }
 
-@test "a foreign marker fails without editing or posting" {
+@test "a foreign marker does not prevent posting an owned reply" {
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [[{"id":10,"body":"root"},{"id":55,"user":{"login":"someone-else"},"body":"<!-- pr-review-loop-reply -->\nforeign","in_reply_to_id":10}]]
 JSON
-  cp "$REMOTE_COMMENTS" "$TMP/before.json"
   run bash "$SCRIPT" owner repo 1 10 "$BODY"
-  [ "$status" -eq 1 ]
-  [ ! -s "$MUTATION_LOG" ]
-  cmp "$TMP/before.json" "$REMOTE_COMMENTS"
+  [ "$status" -eq 0 ]
+  jq -e -s 'length == 1 and .[0].method == "POST" and
+    .[0].endpoint == "repos/owner/repo/pulls/1/comments/10/replies"' "$MUTATION_LOG"
+  jq -e 'any(.[][]; .id == 55 and .user.login == "someone-else" and
+    .body == "<!-- pr-review-loop-reply -->\nforeign")' "$REMOTE_COMMENTS"
 }
 
 @test "duplicate owned markers fail without editing or posting" {
@@ -499,13 +500,13 @@ JSON
   [ ! -s "$MUTATION_LOG" ]
 }
 
-@test "print-existing rejects a foreign marker reply" {
+@test "print-existing ignores a marker reply owned by another account" {
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [[{"id":10,"body":"root"},{"id":55,"user":{"login":"someone-else"},"body":"<!-- pr-review-loop-reply -->\nforeign","in_reply_to_id":10}]]
 JSON
   run bash "$SCRIPT" --print-existing owner repo 1 10
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"foreign or duplicate marker replies"* ]]
+  [ "$status" -eq 0 ]
+  [ "$output" = "null" ]
   [ ! -s "$MUTATION_LOG" ]
 }
 

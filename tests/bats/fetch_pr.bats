@@ -91,10 +91,11 @@ prepare_resume() {
 
 @test "exits 5 on origin mismatch" {
   stub_cmd gh 'echo "gh version 2.50.0 (2024-01-01)"; exit 0'
-  git remote add origin https://github.com/other/repo.git
+  git remote add origin https://fixture-user:fixture-password@github.com/other/repo.git
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 5 ]]
   [[ "$output" == *"does not match"* ]]
+  [[ "$output" != *"fixture-password"* ]]
 }
 
 @test "origin lookup reports the invalid refspec on an existing remote" {
@@ -332,7 +333,7 @@ prepare_resume() {
 @test "a pending summary saved during head lookup routes to recovery" {
   prepare_resume
   export FETCH_TEST_NEW_STATE="${BATS_TEST_TMPDIR}/pending.json"
-  jq '.pending_summary = {id: "intent", status: "NO_PROGRESS", body: "<!-- pr-review-loop-summary -->"}' \
+  jq '.pending_summary = {status: "NO_PROGRESS", body: "<!-- pr-review-loop-summary -->"}' \
     .git/pr-loop/state.json >"$FETCH_TEST_NEW_STATE"
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 16 ]]

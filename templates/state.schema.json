@@ -72,14 +72,13 @@
     },
     "force_full_panel": {
       "type": "boolean",
-      "description": "Set when a pending approval gives way to another review."
+      "description": "Review after summary recovery starts with the full panel."
     },
     "pending_summary": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "status"],
+      "required": ["status", "body"],
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
         "status": {
           "enum": ["SUCCESS", "MAX_ITERATIONS", "NO_PROGRESS", "TESTS_REGRESSED", "CI_STUCK", "EXTERNAL_PUSH", "SCOPE_SPLIT_RECOMMENDED"]
         },
@@ -108,7 +107,11 @@
           }
         }
       },
-      "dependentRequired": { "attempt": ["body"] }
+      "dependentSchemas": {
+        "attempt": {
+          "properties": { "replacement": { "required": ["body"] } }
+        }
+      }
     },
     "loop_started_at": { "type": "string", "format": "date-time" },
     "completed_at": {

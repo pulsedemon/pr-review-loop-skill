@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # write_terminal_metric.sh: complete the selected loop and append its rollup.
 #
-# Env: LOOP_IDENTITY, LOOP_ITERATION for the terminal decision, and TERMINAL_STATUS.
-# Exit 0 completes the selected loop or skips a stale or completed selection.
-# Exit 2 reports invalid input or state. An append failure leaves completion recorded.
+# Env: LOOP_IDENTITY and LOOP_ITERATION. TERMINAL_STATUS is required except with --recover.
+# See docs/step5-summary.md for publication exits and recovery actions.
 set -euo pipefail
 
 if [[ "${1:-}" != --recover && -z "${TERMINAL_STATUS:-}" ]]; then

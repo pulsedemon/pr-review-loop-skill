@@ -71,8 +71,10 @@ LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
   bash "$SKILL_ROOT/scripts/write_terminal_metric.sh" --recover
 ```
 
-- `action: "complete"` has already recorded the terminal result.
-- `action: "render"` supplies the retained identity, count, and `.state`.
+- `action: "complete"` has recorded the terminal result. For a local-only
+  result, report its `reason`.
+- For `action: "render"`, replace `LOOP_IDENTITY` and `LOOP_ITERATION` with
+  the returned `.identity` and `.iteration` before publication or another retry.
   Render `.state.pending_summary.replacement.status` from that snapshot. Use
   the replacement’s `reason` for the local diagnostic and its `ci` field for
   the failed or indeterminate CI statement when present. Save the exact `.state` as
@@ -84,7 +86,8 @@ LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
 
 Recovery checks checkout safety before replaying a terminal decision. For
 `SUCCESS`, it also checks current CI on the reviewed commit and reruns the
-completion gate. It updates the ready summary’s CI sentence from the same
+completion gate. A failed feedback fetch leaves the summary pending. It
+updates the ready summary’s CI sentence from the same
 observation that admits completion. When CI now fails, recovery starts a new
 review if budget remains or reports the budget exit with failed CI. New
 review work uses the normal CI failure handling.

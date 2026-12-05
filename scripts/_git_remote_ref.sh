@@ -12,3 +12,20 @@ remote_ref_sha() {
     }
   ' <<<"$rows"
 }
+
+github_origin_matches() {
+  local url="$1" expected="$2" path=""
+  local pattern='^(https?|ssh|git|git\+ssh|ssh\+git)://([^/@?#]+@)?github\.com/(.+)$'
+  # match the authority first; a suffix also accepts foreign hosts and paths.
+  if [[ "$url" == git@github.com:* ]]; then
+    path="${url#git@github.com:}"
+  elif [[ "$url" =~ $pattern ]]; then
+    path="${BASH_REMATCH[3]}"
+  fi
+  [[ "${path%.git}" == "$expected" ]]
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  origin=$(git remote get-url origin) || exit 2
+  github_origin_matches "$origin" "$1"
+fi

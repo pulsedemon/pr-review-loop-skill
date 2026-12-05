@@ -265,6 +265,13 @@ def _read_state(path: str | Path, *, missing_ok: bool) -> dict[str, Any] | None:
         raise StateValidationError(f"failed to parse state.json ({exc})") from exc
     if not isinstance(data, dict):
         raise StateValidationError("state.json top level must be an object")
+    if "pending_summary" in data:
+        validator = Draft202012Validator(_schema_at("/properties/pending_summary"))
+        try:
+            validator.validate(data["pending_summary"])
+        except schema_errors.ValidationError as exc:
+            field = ".".join(["pending_summary", *map(str, exc.absolute_path)])
+            raise StateValidationError(f"invalid {field}: {exc.message}") from exc
     return data
 
 
@@ -1618,7 +1625,7 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
             return 17
         replacement["body"] = body
     else:
-        state["pending_summary"] = {"id": uuid4().hex, "status": status, "body": body}
+        state["pending_summary"] = {"status": status, "body": body}
     state.pop("iteration_reservation", None)
     write_state_file(args.state, state)
     _publish_pending(args.state, state)
@@ -1750,7 +1757,7 @@ def _recovery_observation(state: dict[str, Any], allow_draft: bool, *, final: bo
         )
     if (
         final
-        and result.action == "wait"
+        and (result.action == "wait" or result.ci == "empty")
         and pending.get("replacement", {}).get("reason") == CI_TIMEOUT
     ):
         return Recovery("replace", "CI_STUCK", CI_TIMEOUT)
@@ -1795,7 +1802,7 @@ def _apply_summary_recovery(
     }
     if replacement is not None and replacement != previous:
         state["loop_id"] = uuid4().hex
-        pending.update(id=uuid4().hex, replacement=replacement)
+        pending["replacement"] = replacement
         write_state_file(args.state, state)
     if replacement is not None and "body" not in pending["replacement"]:
         return print_json(
@@ -1809,7 +1816,6 @@ def _apply_summary_recovery(
     if replacement is None and "replacement" in pending:
         state["loop_id"] = uuid4().hex
         pending.pop("replacement")
-        pending["id"] = uuid4().hex
         write_state_file(args.state, state)
     timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     metric = build_terminal_metric(state=state, terminal_status=status, timestamp=timestamp)
@@ -1818,12 +1824,12 @@ def _apply_summary_recovery(
         updated_body = with_ci_sentence(pending["body"], result.ci)
         if updated_body != pending["body"]:
             state["loop_id"] = uuid4().hex
-            pending.update(id=uuid4().hex, body=updated_body)
+            pending["body"] = updated_body
             write_state_file(args.state, state)
     if status in SUMMARY_STATUSES:
         _publish_pending(args.state, state)
     code = _finish_selected(args.state, state, status, timestamp, metric)
-    print_json({"action": "complete", "terminal_status": status})
+    print_json({"action": "complete", "terminal_status": status, "reason": result.reason})
     return code
 
 

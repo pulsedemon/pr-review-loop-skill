@@ -102,9 +102,9 @@ EOF
 @test "SKILL.md Step 5 pins the single marker-tagged summary comment rule" {
   local step5
   step5=$(_step5_section)
-  grep -Fq '`<!-- pr-review-loop-summary -->` on its first line' <<<"$step5"
-  grep -Fq 'Update the existing one across iterations' <<<"$step5"
-  grep -Fq 'never post multiple summary comments' <<<"$step5"
+  grep -Fq "The authenticated account's summary starts with" <<<"$step5"
+  grep -Fq '`<!-- pr-review-loop-summary -->`' <<<"$step5"
+  grep -Fq "Update that account's existing summary across runs" <<<"$step5"
 }
 
 @test "docs/step5-summary.md routes scope_split_recommended to split addendum" {
@@ -193,6 +193,7 @@ EOF
   grep -Fq 'at a different iteration, report locally. Use the returned `state` snapshot' <<<"$summary"
   local recipe
   recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Terminal metric write (mandatory)")
+  grep -Fq 'LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION"' <<<"$recipe"
   grep -Fq 'bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"' <<<"$recipe"
   grep -Fq -- '--summary-body "$SUMMARY_BODY" --summary-state "$SUMMARY_STATE"' <<<"$recipe"
   [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return.' ]]

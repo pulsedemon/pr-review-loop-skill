@@ -22,7 +22,7 @@
 # exit codes:
 #   0 - posted, updated, no-op (reply body is unchanged), or printed
 #   1 - authentication, reply scan, POST, or PATCH failed, or the thread has
-#       foreign or duplicate marker replies
+#       duplicate owned marker replies
 #   2 - local setup failure (invalid arguments, reply body, or scratch file)
 #   7 - gh missing (SETUP_ERROR)
 
@@ -104,14 +104,13 @@ if ! printf '%s' "$MARKERS" | jq -e 'all(.[]; (.user.login | type) == "string")'
 fi
 
 if ! OWNED="$(printf '%s' "$MARKERS" | jq -c --arg user "$CURRENT_USER" '[.[] | select(.user.login == $user)]' 2>"$ERR_FILE")" ||
-  ! MARKER_COUNT="$(printf '%s' "$MARKERS" | jq 'length' 2>"$ERR_FILE")" ||
   ! OWNED_COUNT="$(printf '%s' "$OWNED" | jq 'length' 2>"$ERR_FILE")"; then
   echo "reply_pr_comments: marker reply ownership parse failed: $(head -c 200 "$ERR_FILE")" >&2
   exit 1
 fi
 
-if [[ "$MARKER_COUNT" -ne "$OWNED_COUNT" ]] || [[ "$OWNED_COUNT" -gt 1 ]]; then
-  echo "reply_pr_comments: foreign or duplicate marker replies require inspection" >&2
+if [[ "$OWNED_COUNT" -gt 1 ]]; then
+  echo "reply_pr_comments: duplicate owned marker replies require inspection" >&2
   exit 1
 fi
 

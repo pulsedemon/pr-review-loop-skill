@@ -21,7 +21,7 @@
 #   12: EXTERNAL_PUSH on unsafe resume
 #   13: MAX_ITERATIONS on exhausted resume
 #   14: SCOPE_SPLIT_RECOMMENDED on recorded scope abort
-#   15: selected loop changed before repository setup
+#   15: the selected loop changed or an iteration writer already holds it
 #   16: selected loop has a pending PR summary
 
 set -euo pipefail
@@ -78,16 +78,8 @@ if [[ -z "$ORIGIN_URL" ]]; then
 fi
 
 EXPECTED_SLUG="${OWNER}/${REPO}"
-ORIGIN_PATH=""
-GITHUB_URL_PATTERN='^(https?|ssh|git|git\+ssh|ssh\+git)://([^/@?#]+@)?github\.com/(.+)$'
-# match the authority first; a suffix also accepts foreign hosts and paths.
-if [[ "$ORIGIN_URL" == git@github.com:* ]]; then
-  ORIGIN_PATH="${ORIGIN_URL#git@github.com:}"
-elif [[ "$ORIGIN_URL" =~ $GITHUB_URL_PATTERN ]]; then
-  ORIGIN_PATH="${BASH_REMATCH[3]}"
-fi
-if [[ "${ORIGIN_PATH%.git}" != "$EXPECTED_SLUG" ]]; then
-  echo "ERROR: origin remote ($ORIGIN_URL) does not match PR repo ($EXPECTED_SLUG)." >&2
+if ! github_origin_matches "$ORIGIN_URL" "$EXPECTED_SLUG"; then
+  echo "ERROR: origin remote does not match PR repo ($EXPECTED_SLUG)." >&2
   echo "Run this from a checkout of ${EXPECTED_SLUG}." >&2
   exit 5
 fi

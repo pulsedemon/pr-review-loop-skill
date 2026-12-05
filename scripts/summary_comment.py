@@ -17,7 +17,7 @@ class SummaryError(ValueError):
 
 
 class MutationRejected(SummaryError):
-    """GitHub definitively rejected the mutation."""
+    """The mutation did not reach GitHub or was definitively rejected."""
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,8 @@ def _gh(*args: str, body: str | None = None) -> subprocess.CompletedProcess[str]
             env={**os.environ, "GH_PROMPT_DISABLED": "1"},
             check=False,
         )
+    except (FileNotFoundError, PermissionError) as exc:
+        raise MutationRejected(f"GitHub CLI did not start ({exc})") from exc
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SummaryError(f"GitHub request did not finish ({exc})") from exc
 
@@ -68,21 +70,33 @@ def authenticated_user() -> str:
 
 
 def find_summary(target: Target, actor: str) -> dict[str, Any] | None:
-    pages = github_json(target.comments, "--paginate", "--slurp")
-    if not isinstance(pages, list) or not pages:
+    marker_prefix = json.dumps(f"{MARKER}\n")
+    selector = f"""
+        if type != "array" or any(.[]; type != "object" or (.body | type) != "string")
+        then error("invalid issue comment page")
+        else [.[] | select(.user.login == {json.dumps(actor)} and
+            (.body == {json.dumps(MARKER)} or
+             (.body | startswith({marker_prefix}))))] | .[:2]
+        end
+    """
+    result = _gh(target.comments, "--paginate", "--jq", selector)
+    if result.returncode:
+        raise SummaryError(result.stderr.strip() or f"GitHub request exited {result.returncode}")
+    if not result.stdout:
         raise SummaryError("GitHub returned an incomplete summary comment list")
     found = None
-    for page in pages:
+    for line in result.stdout.rstrip("\n").split("\n"):
+        try:
+            page = json.loads(line)
+        except ValueError as exc:
+            raise SummaryError("GitHub returned an invalid summary comment page") from exc
         if not isinstance(page, list):
             raise SummaryError("GitHub returned an invalid summary comment page")
         for comment in page:
-            if not isinstance(comment, dict) or not isinstance(comment.get("body"), str):
-                raise SummaryError("GitHub returned an invalid issue comment")
-            if comment["body"].partition("\n")[0] != MARKER:
-                continue
-            user = comment.get("user")
-            if found is not None or not isinstance(user, dict) or user.get("login") != actor:
-                raise SummaryError("foreign or duplicate summary markers require inspection")
+            if found is not None:
+                raise SummaryError("duplicate owned summary markers require inspection")
+            if not isinstance(comment, dict):
+                raise SummaryError("GitHub returned an invalid summary comment")
             if type(comment.get("id")) is not int or comment["id"] <= 0:
                 raise SummaryError("GitHub did not identify the summary comment")
             found = comment

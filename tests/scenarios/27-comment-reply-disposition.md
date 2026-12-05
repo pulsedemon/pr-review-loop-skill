@@ -34,7 +34,7 @@ the lifecycle contract lives in
    updating the owned reply. record the exact PATCH endpoint, reply id, full body,
    and pushed SHA. one marker reply remains.
 5. exercise POST for a root with no marker, PATCH for a changed owned body, and
-   no mutation for an identical body. foreign or duplicate markers stop writes.
+   no mutation for an identical body. duplicate owned markers stop writes.
 6. defer a root in iteration 1, then make a responsive code change in iteration 2
    with unchanged discussion text. §4i selects that ledgered root, rejects an
    omitted fresh receipt, and updates its reply and ledger to addressed. a code

@@ -73,7 +73,7 @@ EOF
     case "$2" in
       user) printf "%s\n" "{\"login\":\"owner\"}" ;;
       repos/o/r/issues/9/comments)
-        printf "%s\n" "[[{\"id\":1,\"body\":\"<!-- pr-review-loop-summary -->\\n\",\"user\":{\"login\":\"owner\"}}]]"
+        printf "%s\n" "[{\"id\":1,\"body\":\"<!-- pr-review-loop-summary -->\\n\",\"user\":{\"login\":\"owner\"}}]"
         ;;
       *) exit 99 ;;
     esac

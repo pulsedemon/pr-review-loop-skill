@@ -20,6 +20,8 @@ ends setup locally when the selected iteration has advanced.
 
 Output is `{terminal_status, reason, next_iteration}`; only a null terminal
 status permits resume. malformed state exits 2 and maps to `SETUP_ERROR`.
+`force_full_panel: true` also appears when summary recovery resumes review.
+The next history append clears it.
 
 - empty history requires both heads to equal `initial_head_sha`; start iteration 1.
 - completed history requires both heads to equal the latest `head_sha_after`;
@@ -41,10 +43,7 @@ history records completed iterations only. an interrupted commit or push cannot
 be recovered from the preceding entry's `head_sha_before`. preserve the checkout
 and state for inspection instead of replaying work from that commit.
 
-a reply posted before the atomic history append leaves the old comment baseline.
-resume replays that disposition safely through the marker-aware helper. an
-unrecorded push still fails the head check above. do not guess or reset. see
-[`comment-handling.md#interruption-safety`](comment-handling.md#interruption-safety).
+See [reply interruption and replay](comment-handling.md#interruption-safety).
 
 resume uses persisted `dry_run`; omitting the invocation flag cannot turn a dry
 run into a normal run. absent fields keep their existing legacy defaults.

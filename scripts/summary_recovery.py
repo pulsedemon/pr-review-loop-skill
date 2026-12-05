@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from comment_context import comment_projection
 from summary_comment import SummaryError, Target, github_json
 
 _PROTECTED_BRANCHES = {"main", "master", "develop", "release", "prod", "production"}
@@ -163,10 +164,27 @@ def _local_git(*args: str) -> str:
         raise SummaryError(f"cannot verify checkout ({exc})") from exc
 
 
+def _origin_matches(target: Target) -> bool:
+    # keep setup and recovery on the same URL acceptance rules.
+    helper = Path(__file__).resolve().with_name("_git_remote_ref.sh")
+    try:
+        return (
+            subprocess.run(
+                ["bash", str(helper), f"{target.owner}/{target.repo}"],
+                timeout=15,
+                check=False,
+            ).returncode
+            == 0
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SummaryError(f"cannot verify checkout origin ({exc})") from exc
+
+
 def _checkout_matches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: str) -> bool:
     return (
         _local_git("rev-parse", "--abbrev-ref", "HEAD") == state["head_branch"] == pr["headRefName"]
         and _local_git("rev-parse", "HEAD") == reviewed_head == pr["headRefOid"]
+        and state["base_branch"] == pr["baseRefName"]
         and not _local_git("status", "--porcelain", "--untracked-files=all")
     )
 
@@ -220,6 +238,8 @@ def observe_recovery(
 ) -> Recovery:
     from check_exit_conditions import decide
 
+    if not _origin_matches(target):
+        return Recovery("hold", reason="checkout origin no longer matches the PR repository")
     status = state["pending_summary"]["status"]
     if status == "SUCCESS":
         pr, ci_error = _approval_pr(target)
@@ -231,7 +251,7 @@ def observe_recovery(
         return Recovery(
             "resume" if status == "EXTERNAL_PUSH" else "replace",
             "EXTERNAL_PUSH",
-            "checkout or PR head differs from the recorded review head",
+            "checkout, base branch, or PR head differs from the recorded review",
         )
     if status == "EXTERNAL_PUSH":
         reason = "checkout and PR head match the recorded review head again"
@@ -248,10 +268,13 @@ def observe_recovery(
         return blocked
     comments = None
     if final:
+        initial_ci = ci
         comments = _comments(target, state.get("pr_author", ""))
         pr, ci_error = _approval_pr(target)
         if not _eligible(pr, allow_draft):
             return Recovery("hold", reason="the PR is not eligible for review-loop writes")
+        if not _origin_matches(target):
+            return Recovery("hold", reason="checkout origin no longer matches the PR repository")
         if not _checkout_matches(state, pr, reviewed_head):
             return Recovery("replace", "EXTERNAL_PUSH", "checkout changed during summary recovery")
         if ci_error is not None:
@@ -260,6 +283,13 @@ def observe_recovery(
         blocked = _blocked_ci(state, ci)
         if blocked is not None:
             return blocked
+        if ci == "empty" and initial_ci != "empty":
+            return Recovery("wait")
+        if comment_projection(comments) is None:
+            error = comments.get("fetch_error") if isinstance(comments, dict) else None
+            raise SummaryError(
+                f"could not refresh review feedback ({error or 'incomplete content'})"
+            )
     if not final:
         return Recovery("resume", status, ci=ci)
     decision = decide(
