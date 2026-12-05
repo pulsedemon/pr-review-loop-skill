@@ -87,6 +87,7 @@ from pr_loop_state import (
     validate_current_deferrals,
     validate_history_field,
     validate_panel_selection,
+    validate_persisted_findings,
 )
 from validate_reviewer_output import has_read_evidence, load_validator, response_errors
 
@@ -258,6 +259,13 @@ def _no_verdict(entry: dict, *, nullable: bool = False) -> set[str] | None:
         shallow = [] if shallow is None else shallow
     if not isinstance(errors, list) or source_reviewers_error(shallow):
         return None
+    if errors:
+        try:
+            validate_history_field("reviewer_errors", errors, "reviewer_errors")
+        except StateSchemaError:
+            raise
+        except StateValidationError:
+            return None
     names = set(shallow)
     for record in errors:
         name = record.get("reviewer") if isinstance(record, dict) else None
@@ -585,6 +593,19 @@ def _current_round(data: dict) -> dict:
         for f in data.get("findings") or []
         if f.get("scope") == "out_of_scope" and f.get("severity") in SEVERITIES
     ]
+    if deferred:
+        validate_persisted_findings(
+            [
+                {
+                    key: value
+                    for key, value in finding.items()
+                    if value is not None or key not in ("file", "line")
+                }
+                for finding in deferred
+            ],
+            "findings",
+            allow_source_only=True,
+        )
     deferred.extend(
         {**record, "summary": base_summary(record["summary"])}
         for record in data.get("deferred") or []
@@ -681,7 +702,7 @@ def main(argv: list[str] | None = None) -> int:
     panel = set(configured_panel) if valid_panel_reviewers(configured_panel) else set()
     try:
         result = collect(_current_round(data), history, panel)
-    except StateSchemaError as e:
+    except StateValidationError as e:
         return _fail(str(e))
     json.dump(result, sys.stdout)
     sys.stdout.write("\n")

@@ -728,6 +728,9 @@ def append_history_entry(
     _validate_optional_status(status)
     _validate_heads(entry)
     validate_persisted_findings(entry["findings"])
+    for index, finding in enumerate(entry["findings"]):
+        if not finding["reviewer"].strip():
+            raise StateValidationError(f"findings[{index}].reviewer must be a nonblank name")
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
     validate_panel_selection(entry["panel_selection"])

@@ -321,6 +321,7 @@
           },
           "deferred": {
             "type": "array",
+            "description": "Saved deferrals retain legacy provenance. New structured deferrals follow validate_current_deferrals in scripts/pr_loop_state.py.",
             "items": {
               "oneOf": [
                 { "type": "string" },

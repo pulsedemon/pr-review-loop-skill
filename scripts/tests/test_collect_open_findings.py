@@ -414,6 +414,7 @@ def test_a_malformed_provenance_list_preserves_the_finding(field):
     [
         ("reviewer_errors", 7),
         ("reviewer_errors", [{}]),
+        ("reviewer_errors", [{"reviewer": "security"}]),
         ("reviewer_errors", None),
         ("shallow_review", 7),
         ("shallow_review", [None]),
@@ -557,6 +558,19 @@ def test_saved_deferral_with_invalid_metadata_cannot_settle_a_suggestion():
     assert summaries(collect(current(3), history)["suggestions"]) == [f["summary"]]
     deferred["detail"] = "outside the required parser contract"
     assert collect(current(3), history)["suggestions"] == []
+
+
+def test_live_deferral_with_invalid_metadata_is_rejected(tmp_path):
+    original = finding()
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({"history": [entry(1, findings=[original])]}))
+    deferred = dict(original, scope="out_of_scope", detail=None)
+
+    result = run_cli(current(2, findings=[deferred]), state_file)
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "findings[0].detail" in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -713,7 +727,12 @@ def test_cli_does_not_infer_a_completed_review_from_malformed_panel_names(state_
 
 
 @pytest.mark.parametrize(
-    ("field", "value"), [("reviewer_errors", [{}]), ("shallow_review", [None])]
+    ("field", "value"),
+    [
+        ("reviewer_errors", [{}]),
+        ("reviewer_errors", [{"reviewer": "security"}]),
+        ("shallow_review", [None]),
+    ],
 )
 def test_cli_keeps_findings_when_current_review_evidence_is_unreadable(state_file, field, value):
     proc = run_cli(current(2, ran=["tests"], **{field: value}), state_file)

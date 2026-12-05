@@ -150,10 +150,8 @@ the bad item: dropping one unparseable finding or promotion record would leave a
 current set could match exactly, firing `NO_PROGRESS` on a blocker set that genuinely shrank. An
 unusable entry is skipped whole, and the other lookback entry is still consulted.
 
-A persisted finding is usable only if it satisfies the schema's whole finding contract: `reviewer`,
-`severity`, `scope`, `summary`, plus well-typed `file`/`line`. Checking a subset is not enough:
-anything the severity filter reads but the check ignores gets dropped silently, which is the same
-shrinking-set bug by another route. A missed `NO_PROGRESS` costs
-iterations up to `max_iterations`, which is the backstop; a spurious one aborts a healthy run. That
-is the opposite bias from `select_panel.py`, which fails open toward running the full panel, because
-there the expensive mistake is skipping a persona that owns an open blocker.
+`NO_PROGRESS` validates saved findings against the full
+[`history[].findings` schema](../templates/state.schema.json) before filtering for blockers.
+A missed repeat costs iterations up to `max_iterations`. A spurious repeat aborts a healthy run.
+`select_panel.py` runs the full panel when it cannot trust history, so an open blocker keeps
+its reviewer.

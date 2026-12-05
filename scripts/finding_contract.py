@@ -40,7 +40,7 @@ def normalized_line(line):
 
 
 def located_fields_ok(f: dict) -> bool:
-    """check the optional location without letting the matcher coerce it."""
+    """check optional location types before matching integral line numbers."""
     if f.get("file") is not None and not isinstance(f["file"], str):
         return False
     line = f.get("line")

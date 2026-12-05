@@ -1184,7 +1184,11 @@ def test_append_history_entry_rejects_an_unreadable_finding():
 
 @pytest.mark.parametrize(
     ("ownership", "diagnostic"),
-    [({"reviewer": " "}, "expected an owner"), ({"source_reviewers": [" "]}, "blank owner")],
+    [
+        ({"reviewer": " "}, "expected an owner"),
+        ({"reviewer": " ", "source_reviewers": ["tests"]}, "nonblank name"),
+        ({"source_reviewers": [" "]}, "blank owner"),
+    ],
 )
 def test_append_history_entry_rejects_ownership_that_would_fail_replay(ownership, diagnostic):
     state = {"iteration": 0, "history": []}
@@ -1943,16 +1947,16 @@ def test_history_uses_the_declared_relative_resource(field, isolated_schema_path
     second = copy.deepcopy(first)
     first["$id"] = "nested/promotion.json"
     second["$id"] = "nested/nested/promotion.json"
-    second["required"].append("promotion_reason")
+    second["properties"]["line"]["minimum"] = 2
     schema["$defs"].update(first=first, second=second)
     _provenance_reference(schema, field)["$ref"] = second["$id"]
     isolated_schema_path.write_text(json.dumps(schema))
     state = {"status": "running", "iteration": 0, "history": []}
     reason = "adversary_endorsed" if field == "addressed" else "evidence_verification_failed"
-    record = {**_FAILED_EVIDENCE, "promotion_reason": reason}
+    record = {**_FAILED_EVIDENCE, "line": 2, "promotion_reason": reason}
     updated = append_history_entry(state=state, entry=make_history_entry(**{field: [record]}))
     assert updated["history"][0][field] == [record]
-    del record["promotion_reason"]
+    record["line"] = 1
     with pytest.raises(StateValidationError, match=re.escape(f"{field}[0]")):
         append_history_entry(state=state, entry=make_history_entry(**{field: [record]}))
 
