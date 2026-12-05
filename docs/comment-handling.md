@@ -209,8 +209,8 @@ cannot certify reply completion.
 ## SUCCESS gate (§4d.1)
 
 after the final CI wait and successful §4i append, fetch a new complete comment
-envelope without writing it into `history[-1].human_comments`. then obtain both
-heads immediately before the completion call. use the [fetch envelope](#fetch-envelope)
+envelope without writing it into `history[-1].human_comments`. then obtain the
+local head and the PR's head and base immediately before the completion call. use the [fetch envelope](#fetch-envelope)
 capture and exit rules for the final fetch. checker exit 15 ends locally.
 other failed head observations or checker errors return `SETUP_ERROR`. set
 `COMPLETION_DIAGNOSTIC` to a private temporary file and pass the captured
@@ -220,12 +220,13 @@ diagnostic and exit code to Step 5.
 set -eu
 {
   CURRENT_HEAD=$(git rev-parse HEAD)
-  REMOTE_HEAD=$(gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER" --jq .head.sha)
+  REMOTE_REFS=$(gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER" \
+    --jq '{head:.head.sha,base:{branch:.base.ref,sha:.base.sha}}')
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
   COMMENT_CHECK_INPUT=$(jq -e --argjson n "$LOOP_ITERATION" --arg local "$CURRENT_HEAD" \
-    --arg remote "$REMOTE_HEAD" \
+    --argjson remote "$REMOTE_REFS" \
     '{phase:"completion",iteration:$n,comments:.,
-      current_head:$local,remote_head:$remote}' <<<"$FINAL_COMMENTS")
+      current_head:$local,remote_head:$remote.head,remote_base:$remote.base}' <<<"$FINAL_COMMENTS")
   LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_RESERVATION="$LOOP_RESERVATION" \
     python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
       --state "$LOOP_GIT_DIR/pr-loop/state.json" --selected-iteration "$LOOP_ITERATION" \
@@ -235,7 +236,7 @@ set -eu
 
 `LOOP_ITERATION` is the completed count retained after the append. The
 [completion conditions](exit-conditions.md#required-reviews-at-completion)
-cover the required reviews and heads.
+cover the required reviews and reviewed refs.
 
 the completion result means:
 
@@ -244,7 +245,7 @@ the completion result means:
 - changed feedback starts another full-panel iteration when budget remains
 - changed feedback at the cap returns `MAX_ITERATIONS`
 - unchanged feedback with complete receipts permits `SUCCESS`
-- a changed head returns `EXTERNAL_PUSH`
+- a changed head or PR base returns `EXTERNAL_PUSH`
 
 Keep the [iteration reservation](resume.md#iteration-writes) through this gate.
 Release it when the gate sends the loop back to a full-panel iteration, or

@@ -253,6 +253,11 @@ def load_state(path: str | Path) -> dict[str, Any]:
     return state
 
 
+def _validate_summary_body(body: str) -> None:
+    if body.partition("\n")[0] != MARKER:
+        raise StateValidationError("summary body must begin with the summary marker")
+
+
 def _read_state(path: str | Path, *, missing_ok: bool) -> dict[str, Any] | None:
     try:
         with Path(path).open(encoding="utf-8") as fh:
@@ -266,12 +271,16 @@ def _read_state(path: str | Path, *, missing_ok: bool) -> dict[str, Any] | None:
     if not isinstance(data, dict):
         raise StateValidationError("state.json top level must be an object")
     if "pending_summary" in data:
-        validator = Draft202012Validator(_schema_at("/properties/pending_summary"))
-        try:
-            validator.validate(data["pending_summary"])
-        except schema_errors.ValidationError as exc:
-            field = ".".join(["pending_summary", *map(str, exc.absolute_path)])
-            raise StateValidationError(f"invalid {field}: {exc.message}") from exc
+        _, validator, _ = _load_state_schema()
+        pending = data["pending_summary"]
+        error = next(validator.descend(pending, _schema_at("/properties/pending_summary")), None)
+        if error is not None:
+            field = ".".join(["pending_summary", *map(str, error.absolute_path)])
+            raise StateValidationError(f"invalid {field}: {error.message}")
+        _validate_summary_body(pending["body"])
+        replacement_body = pending.get("replacement", {}).get("body")
+        if replacement_body is not None:
+            _validate_summary_body(replacement_body)
     return data
 
 
@@ -778,6 +787,8 @@ def append_history_entry(
             raise StateValidationError(f"history entry missing required field '{field}'")
     _validate_optional_status(status)
     _validate_heads(entry)
+    if "review_base" in entry:
+        validate_history_field("review_base", entry["review_base"], "review_base")
     validate_persisted_findings(entry["findings"])
     for index, finding in enumerate(entry["findings"]):
         if not finding["reviewer"].strip():
@@ -1597,6 +1608,9 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
         return _finish_selected(args.state, state, status, args.timestamp, metric)
     if state.get("dry_run", False) or status not in SUMMARY_STATUSES:
         raise StateValidationError("this terminal route cannot publish a PR summary")
+    history = state.get("history") or []
+    if status == "SUCCESS" and (not history or "review_base" not in history[-1]):
+        raise StateValidationError("approval publication requires a reviewed base")
     snapshot = load_state(args.summary_state)
     require_current_loop(snapshot, loop_identity(state), args.iteration)
     pending = state.get("pending_summary")
@@ -1614,8 +1628,7 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
         print_json({"action": "scope_changed", "state": state})
         return 17
     body = Path(args.summary_body).read_text(encoding="utf-8")
-    if body.partition("\n")[0] != MARKER:
-        raise StateValidationError("summary body must begin with the summary marker")
+    _validate_summary_body(body)
     if replacement is not None:
         if "body" in replacement or replacement["status"] != status:
             raise LoopConflict("the rendered replacement summary changed")

@@ -35,20 +35,25 @@ class Target:
 
 
 def _gh(*args: str, body: str | None = None) -> subprocess.CompletedProcess[str]:
+    command = ["gh", "api", *args]
     try:
-        return subprocess.run(
-            ["gh", "api", *args],
-            input=body,
-            capture_output=True,
+        child = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE if body is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=30,
             env={**os.environ, "GH_PROMPT_DISABLED": "1"},
-            check=False,
         )
-    except (FileNotFoundError, PermissionError) as exc:
+    except OSError as exc:
         raise MutationRejected(f"GitHub CLI did not start ({exc})") from exc
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise SummaryError(f"GitHub request did not finish ({exc})") from exc
+    with child:
+        try:
+            output, error = child.communicate(body, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            child.kill()
+            raise SummaryError(f"GitHub request did not finish ({exc})") from exc
+    return subprocess.CompletedProcess(command, child.returncode, output, error)
 
 
 def github_json(*args: str) -> Any:
@@ -72,11 +77,12 @@ def authenticated_user() -> str:
 def find_summary(target: Target, actor: str) -> dict[str, Any] | None:
     marker_prefix = json.dumps(f"{MARKER}\n")
     selector = f"""
+        def marker: .body == {json.dumps(MARKER)} or (.body | startswith({marker_prefix}));
         if type != "array" or any(.[]; type != "object" or (.body | type) != "string")
         then error("invalid issue comment page")
-        else [.[] | select(.user.login == {json.dumps(actor)} and
-            (.body == {json.dumps(MARKER)} or
-             (.body | startswith({marker_prefix}))))] | .[:2]
+        elif any(.[]; marker and ((.user.login | type) != "string" or .user.login == ""))
+        then error("summary marker ownership is missing")
+        else [.[] | select(.user.login == {json.dumps(actor)} and marker)] | .[:2]
         end
     """
     result = _gh(target.comments, "--paginate", "--jq", selector)

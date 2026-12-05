@@ -88,9 +88,7 @@
           "additionalProperties": false,
           "required": ["status", "reason"],
           "properties": {
-            "status": {
-              "enum": ["SUCCESS", "MAX_ITERATIONS", "NO_PROGRESS", "TESTS_REGRESSED", "CI_STUCK", "EXTERNAL_PUSH", "SCOPE_SPLIT_RECOMMENDED"]
-            },
+            "status": { "$ref": "#/properties/pending_summary/properties/status" },
             "reason": { "type": "string" },
             "ci": { "enum": ["fail", "indeterminate"] },
             "body": { "type": "string", "minLength": 1 }
@@ -291,6 +289,15 @@
           "ended_at": { "type": "string", "format": "date-time" },
           "head_sha_before": { "type": "string", "minLength": 1 },
           "head_sha_after": { "type": "string", "minLength": 1, "description": "Head SHA after this iteration's commit, equal to head_sha_before on the no-commit paths. Required: §4h passes history[-1].head_sha_after to safe_push.sh as the expected remote head, and resume compares current_head against it (docs/resume.md)." },
+          "review_base": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["branch", "sha"],
+            "properties": {
+              "branch": { "type": "string", "minLength": 1 },
+              "sha": { "type": "string", "minLength": 1 }
+            }
+          },
           "findings_recorded": {
             "const": true,
             "description": "Written by append-history after validating the findings array. Absent in legacy state, where an empty approval could omit the collected findings."

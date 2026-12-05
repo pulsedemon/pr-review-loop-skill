@@ -96,14 +96,14 @@ PR Review Loop Progress:
 Resolve `SKILL_ROOT` first: the skill install directory, the one containing this SKILL.md ([`docs/skill-update.md`](docs/skill-update.md)), never the PR checkout. Every `scripts/`, `reviewers/`, `gates/`, and `templates/` path in this file is relative to it, and every helper invocation below uses `"$SKILL_ROOT/scripts/..."`.
 Run best-effort startup sync with `bash "$SKILL_ROOT/scripts/sync_skill.sh"`. If it fast-forwards the install, follow the [reload procedure](docs/skill-update.md#startup-sync) before running target-repository helpers.
 
-Extract `owner`, `repo`, `pr_number` from the URL. Before authentication, observe the matching unfinished loop using the [identity handoff](docs/resume.md#loop-identity) and retain `LOOP_IDENTITY` for later commands. If the observation reports a pending summary, follow the [summary reconciliation step](docs/step5-summary.md#recover-a-pending-summary) before enforcing the current PR eligibility checks. Then:
+Extract `owner`, `repo`, `pr_number` from the URL. Before authentication, observe the matching unfinished loop using the [identity handoff](docs/resume.md#loop-identity) and retain `LOOP_IDENTITY` for later commands.
 
 ```bash
 gh auth status 2> <diagnostic_file> &&
   gh pr view <pr_number> --repo <owner>/<repo> --json number,title,body,headRefName,baseRefName,headRefOid,isDraft,mergeable,url 2> <diagnostic_file>
 ```
 
-Route a failed authentication or metadata command to `SETUP_ERROR` with its exit code and captured diagnostic. Record the PR metadata. Abort if:
+Route a failed authentication or metadata command to `SETUP_ERROR` with its exit code and captured diagnostic. Record the PR metadata. If the observation reports a pending summary, follow the [summary reconciliation step](docs/step5-summary.md#recover-a-pending-summary) after authentication and before enforcing the eligibility checks. Abort if:
 
 - `headRefName` is in the protected list (the loop pushes to it): `main`, `master`, `develop`, `release`, `prod`, `production`
 - `headRefName` equals `baseRefName`
@@ -147,8 +147,8 @@ LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/check_exit_condition
 #### 4a. Gather context for this iteration
 
 - Current head SHA: `git rev-parse HEAD`
-- Diff against base: `git diff origin/<base>...HEAD`
-- Changed files: `git diff --name-only origin/<base>...HEAD`
+- Review base: retain the base branch from Step 2 and its `git rev-parse origin/<base>` SHA as `review_base: {branch, sha}`.
+- Diff and changed files: use `git diff <base-sha>...<head-sha>` with both retained SHAs, adding `--name-only` for the file list.
 - Full PR body + linked tickets (parse URLs/keys from body: JIRA like `ABC-123`, GitHub issues like `#45`)
 - PR comments for the panel: fetch the complete envelope and run its comments-phase entry decision before selection. Use the [fetch exit rules](docs/comment-handling.md#fetch-envelope) for failures. `continue_full_panel` overrides delta selection. Persist the original reviewed envelope only through §4i. Canonical fetch, comparison, disposition, reply, append, and completion mechanics: [`docs/comment-handling.md`](docs/comment-handling.md). The §4d.0 adversary does not receive `human_comments`.
 - After the entry decisions, read the panel context once with `LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json> --selected-iteration "$LOOP_ITERATION"`. Use `.loop_history` for the panel prompt and `.previous_entry` for the delta gate. Exit 15 ends locally. For other failures, capture stderr for Step 5 and exit `SETUP_ERROR` before dispatching any gate or panel reviewer.
@@ -289,7 +289,7 @@ Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) with the retained `LO
 
 - Pass the [iteration reservation](docs/resume.md#iteration-writes) through the append. On the approval path, acquire it before the first reply write and retain it through the completion gate. Use `--retain-reservation` while an approval gate or direct Step 5 exit still follows. This includes dry runs and record-only incomplete reviews. On a no-write path without a token, the retained append creates one and returns it in `.iteration_reservation`.
 - `ci_status` is required on every entry; record `"skipped"` when §4d.1 didn't run, otherwise the actual `success`/`failure`/`timeout`. On a `failure`, you must record the failed check names in `ci_failed_checks`.
-- On the §4d.1 SUCCESS path no commit was produced: `head_sha_before == head_sha_after`. Record this iteration's merged `findings` and `deferred` as on other paths, plus any `addressed` decline notes; omit `addressed` only when it is empty.
+- On the §4d.1 SUCCESS path no commit was produced: `head_sha_before == head_sha_after`. Record this iteration's merged `findings` and `deferred` as on other paths, plus any `addressed` decline notes; omit `addressed` only when it is empty. Record the retained `review_base` for the same comparison.
 - On the §4c `DRY_RUN_COMPLETE` path no commit was produced either, but the synthesized `findings` are recorded (not `[]`) so the terminal metric reports what the panel found; skip the comment disposition/reply step.
 - `adversary` and `adversary_error` are mutually exclusive.
 - An incomplete review records its actual findings, receipts, and errors through the no-commit history path. Omit `human_comments` because it was not dispositioned. The head SHAs are equal and CI is skipped unless it already ran. Skip replies, then exit `REVIEW_INCOMPLETE` through Step 5.

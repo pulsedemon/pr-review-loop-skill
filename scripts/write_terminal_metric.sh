@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# write_terminal_metric.sh: complete the selected loop and append its rollup.
+# publish or recover the selected summary and record the terminal result.
 #
 # Env: LOOP_IDENTITY and LOOP_ITERATION. TERMINAL_STATUS is required except with --recover.
 # See docs/step5-summary.md for publication exits and recovery actions.

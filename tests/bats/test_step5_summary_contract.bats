@@ -180,7 +180,7 @@ EOF
   grep -qF 'not** run on that one' "${REPO_ROOT}/docs/comment-handling.md"
 }
 
-@test "terminal metrics require matching unfinished loop state" {
+@test "terminal summary recipe passes the retained selection and publication inputs" {
   local contract summary routing validation resynthesis synthesis push completion push_prose
   contract=$(_cached_section SKILL.md "## Automation contract (read this first)")
   summary=$(_summary_section "Terminal metric write (mandatory)")
@@ -274,23 +274,33 @@ from completion_fixtures import comments, state_reviewed_by
 feedback = comments(issues=[{"id": "issue-1", "body": "Reviewed feedback"}])
 state = state_reviewed_by(("tests", "security"), baseline=feedback)
 state.update(owner="owner", repo="repo", pr_number=1, iteration_reservation="writer")
-state["history"][-1].update(head_sha_before=sys.argv[1], head_sha_after=sys.argv[1])
+state["history"][-1].update(
+    head_sha_before=sys.argv[1], head_sha_after=sys.argv[1],
+    review_base={"branch": "main", "sha": "reviewed-base"},
+)
 Path(".git/pr-loop/state.json").write_text(json.dumps(state), encoding="utf-8")
 print(json.dumps(feedback))
 PY
   )
   stub_cmd gh '
-    [[ "$*" == "api repos/owner/repo/pulls/1 --jq .head.sha" ]] || exit 99
-    printf "%s\n" "$REVIEWED_HEAD"
+    [[ "$1 $2 $3" == "api repos/owner/repo/pulls/1 --jq" && "$4" == *".base.sha"* ]] || exit 99
+    printf "{\"head\":\"%s\",\"base\":{\"branch\":\"main\",\"sha\":\"%s\"}}\n" "$REVIEWED_HEAD" "$BASE_SHA"
   '
 
   unset ITERATION
-  run env REVIEWED_HEAD="$head" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
+  run env REVIEWED_HEAD="$head" BASE_SHA=reviewed-base SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
     LOOP_IDENTITY='["owner","repo",1,null]' LOOP_RESERVATION=writer \
     PR_NUMBER=1 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
     COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
   [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
   jq -e '.terminal_status == null and .continue_full_panel == false and .reason == "comment handling complete"' <<<"$output"
+
+  run env REVIEWED_HEAD="$head" BASE_SHA=new-base SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
+    LOOP_IDENTITY='["owner","repo",1,null]' LOOP_RESERVATION=writer \
+    PR_NUMBER=1 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
+    COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+  [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
+  jq -e '.terminal_status == "EXTERNAL_PUSH" and .reason == "PR base changed after review"' <<<"$output"
 }
 
 @test "the completion recipe captures failing lookups and checker diagnostics" {
@@ -316,9 +326,7 @@ PY
       echo "remote head unavailable" >&2
       exit 18
     fi
-    if [[ "$FAILURE" == "directory" ]]; then
-      printf '%s\n' 'remote-head'
-    fi
+    printf "%s\n" "{}"
   '
 
   while IFS='|' read -r failure code reason; do
@@ -467,7 +475,7 @@ EOF
   [[ "$status" -eq 23 && -z "$output" && "$(cat "$diagnostic")" == "scratch file unavailable" ]]
 }
 
-@test "a dry-run scope split records completion for matching state before returning" {
+@test "the documented dry-run scope split routes through the terminal helper" {
   local summary step5
   summary=$(_summary_section "Terminal metric write (mandatory)")
   grep -Fq 'helper before returning, including for a dry-run scope split.' <<<"$summary"

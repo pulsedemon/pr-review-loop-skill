@@ -206,9 +206,19 @@ def _completion(data: dict, state: dict) -> dict:
     reason = _review_completion_reason(state)
     if reason is not None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": reason}
-    reviewed_head = state["history"][-1]["head_sha_before"]
+    entry = state["history"][-1]
+    reviewed_head = entry["head_sha_before"]
     if data["current_head"] != reviewed_head or data["remote_head"] != reviewed_head:
         return {"terminal_status": "EXTERNAL_PUSH", "reason": "head changed after review"}
+    if "review_base" in entry:
+        remote_base = data.get("remote_base")
+        if not isinstance(remote_base, dict) or any(
+            not isinstance(remote_base.get(field), str) or not remote_base[field].strip()
+            for field in ("branch", "sha")
+        ):
+            raise StateValidationError("completion requires remote_base branch and SHA")
+        if remote_base != entry["review_base"]:
+            return {"terminal_status": "EXTERNAL_PUSH", "reason": "PR base changed after review"}
     current = comment_projection(data.get("comments"))
     if current is None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "incomplete comment content"}

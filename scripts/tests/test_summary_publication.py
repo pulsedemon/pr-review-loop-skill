@@ -1,5 +1,6 @@
 """Exercise Step 5 and recovery with a controlled GitHub client."""
 
+import errno
 import json
 import os
 import subprocess
@@ -49,6 +50,7 @@ if args[0] == "graphql":
         pr = {
             "state": "OPEN", "isDraft": data.get("draft", False),
             "headRefName": "topic", "baseRefName": data.get("base", "main"), "headRefOid": head,
+            "baseRefOid": data.get("base_sha", "fixture-base"),
             "commits": {"nodes": [{"commit": {
                 "oid": data.get("ci_head", head), "statusCheckRollup": data.get("rollup"),
             }}]},
@@ -258,12 +260,29 @@ def expect(result, code):
 
 def test_delayed_summary_cannot_overwrite_a_replacement(checkout):
     old = checkout.save_state()
+    selected = checkout.run(
+        sys.executable,
+        "pr_loop_state.py",
+        "select-loop",
+        "--state",
+        str(checkout.state),
+        "--owner",
+        "o",
+        "--repo",
+        "r",
+        "--pr-number",
+        "1",
+        "--iteration",
+        "0",
+    )
+    delayed = checkout.root / "selected.json"
+    delayed.write_text(json.dumps(json.loads(expect(selected, 0))["state"]))
     checkout.set_remote(inspect_lock=True)
     expect(checkout.publish(old, "first"), 0)
     checkout.generation = "replacement"
     current = checkout.save_state()
     expect(checkout.publish(current, "new result"), 0)
-    expect(checkout.publish(old, "stale result", generation="selected"), 15)
+    expect(checkout.publish(delayed, "stale result", generation="selected"), 15)
     assert checkout.remote_data()["comment"]["body"] == summary("new result")
     assert checkout.remote_data()["writes"] == 2
     assert checkout.remote_data()["locked_writes"] == 2
@@ -281,6 +300,7 @@ def test_comment_route_cannot_complete_without_its_body(checkout):
     "pending",
     [
         {"status": "NO_PROGRESS"},
+        {"status": "NO_PROGRESS", "body": "missing marker"},
         {
             "status": "NO_PROGRESS",
             "body": summary("old"),
@@ -293,7 +313,7 @@ def test_recovery_rejects_intent_without_the_body_to_publish(checkout, pending):
     checkout.save_state(pending_summary=pending)
     result = checkout.recover()
     expect(result, 2)
-    assert "pending_summary" in result.stderr and "body" in result.stderr
+    assert "body" in result.stderr
     assert checkout.requests() == []
 
 
@@ -356,9 +376,9 @@ def test_failed_gh_launch_leaves_summary_retryable(checkout, monkeypatch):
     monkeypatch.setattr("pr_loop_state.find_summary", lambda *args: None)
 
     def fail_launch(*args, **kwargs):
-        raise FileNotFoundError("gh executable is missing")
+        raise OSError(errno.ENOEXEC, "invalid executable")
 
-    monkeypatch.setattr(summary_comment.subprocess, "run", fail_launch)
+    monkeypatch.setattr(summary_comment.subprocess, "Popen", fail_launch)
     with pytest.raises(SummaryError, match="GitHub CLI did not start"):
         _publish_pending(str(checkout.state), state)
     assert checkout.saved()["pending_summary"] == {"status": "NO_PROGRESS", "body": summary("new")}
@@ -382,10 +402,36 @@ def test_only_owned_markers_are_candidates(checkout, owned):
     assert checkout.remote_data()["comment"]["body"] == summary("new")
 
 
+def test_missing_summary_ownership_does_not_allow_a_mutation(checkout):
+    snapshot = checkout.save_state()
+    checkout.set_remote(comment={"id": 11, "body": summary("old"), "user": None})
+    result = checkout.publish(snapshot, "new")
+    expect(result, 16)
+    assert "ownership is missing" in result.stderr
+    assert "completed_at" not in checkout.saved()
+    assert checkout.remote_data()["writes"] == 0
+
+
 def test_ineligible_pr_can_reconcile_before_gate_without_a_write(checkout):
     snapshot = checkout.save_state()
+    observe = (
+        sys.executable,
+        "pr_loop_state.py",
+        "select-loop",
+        "--observe",
+        "--state",
+        str(checkout.state),
+        "--owner",
+        "o",
+        "--repo",
+        "r",
+        "--pr-number",
+        "1",
+    )
+    assert "pending_summary" not in json.loads(expect(checkout.run(*observe), 0))
     checkout.set_remote(mode="unconfirmed")
     expect(checkout.publish(snapshot, "created late"), 16)
+    assert json.loads(expect(checkout.run(*observe), 0))["pending_summary"] is True
     checkout.set_remote(
         draft=True,
         comment={"id": 11, "body": summary("created late"), "user": {"login": "fixture"}},
@@ -479,11 +525,12 @@ def test_split_summary_uses_live_scope_and_wins_over_budget_exit(checkout):
     assert checkout.remote_data()["comment"]["body"] == summary("1600 lines")
 
 
-def approval_snapshot(checkout, *, max_iterations=1):
+def approval_snapshot(checkout, *, max_iterations=1, branch="main"):
     entry = make_history_entry(
         iteration=1,
         head_sha_before=checkout.head,
         head_sha_after=checkout.head,
+        review_base={"branch": branch, "sha": "fixture-base"},
         reviewers_completed=["correctness"],
         human_comments=comments(),
         adversary={
@@ -579,17 +626,21 @@ def test_final_status_context_failure_blocks_replay_after_green_ci(checkout):
 
 
 def test_failed_feedback_refresh_leaves_approval_retryable(checkout):
-    snapshot = approval_snapshot(checkout)
+    snapshot = approval_snapshot(checkout, max_iterations=2)
     checkout.set_remote(mode="rejected", rollup=rollup())
     expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
-    checkout.set_remote(mode="ok", incomplete_feedback=True)
+    checkout.set_remote(
+        mode="ok",
+        incomplete_feedback=True,
+        rollups=[rollup(), rollup(), rollup("FAILURE")],
+    )
     result = checkout.recover(iteration=1)
     expect(result, 16)
     assert "could not refresh review feedback" in result.stderr
     assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
     assert "completed_at" not in checkout.saved()
     assert checkout.remote_data()["writes"] == 1
-    checkout.set_remote(incomplete_feedback=False)
+    checkout.set_remote(incomplete_feedback=False, rollup=rollup())
     expect(checkout.recover(iteration=1), 0)
     assert checkout.metrics() == ["SUCCESS"]
 
@@ -609,11 +660,16 @@ def test_recovery_waits_for_the_matching_origin(checkout):
     assert checkout.metrics() == ["SUCCESS"]
 
 
-def test_recovery_cannot_replay_an_approval_after_retargeting(checkout):
-    snapshot = approval_snapshot(checkout)
+@pytest.mark.parametrize(
+    "reviewed_branch,remote_sha", [("release-base", "fixture-base"), ("main", "later-base")]
+)
+def test_recovery_cannot_replay_an_approval_after_the_base_changes(
+    checkout, reviewed_branch, remote_sha
+):
+    snapshot = approval_snapshot(checkout, branch=reviewed_branch)
     checkout.set_remote(mode="rejected", rollup=rollup())
     expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
-    checkout.set_remote(mode="ok", base="other")
+    checkout.set_remote(mode="ok", base="main", base_sha=remote_sha)
     rendered = json.loads(expect(checkout.recover(iteration=1), 0))
     assert rendered["state"]["pending_summary"]["replacement"]["status"] == "EXTERNAL_PUSH"
     expect(checkout.publish_replacement(rendered, "review context changed"), 0)
@@ -720,6 +776,7 @@ def test_release_approval_reservation_only_after_terminal_handoff(checkout):
         ),
         0,
     ).strip()
+    expect(checkout.run("bash", "fetch_pr.sh", "o", "r", "1"), 15)
     entry = make_history_entry(head_sha_before=checkout.head, head_sha_after=checkout.head)
     args = (
         "append-history",
@@ -803,6 +860,41 @@ def test_scope_writer_cannot_change_the_decision_during_a_reserved_iteration(che
     )
     assert "pr_scope" not in checkout.saved()
     assert not checkout.state.with_name("pr-scope.json").exists()
+
+
+def test_saved_scope_abort_refuses_iteration_writes(checkout):
+    checkout.save_state(pr_scope=make_step_pr_scope())
+    entry = make_history_entry(head_sha_before=checkout.head, head_sha_after=checkout.head)
+    for operation in [
+        ("reserve-iteration",),
+        ("increment-forced-adversary",),
+        ("append-history", "--input-json", json.dumps({"entry": entry})),
+    ]:
+        expect(
+            checkout.run(
+                sys.executable, "pr_loop_state.py", *operation, "--state", str(checkout.state)
+            ),
+            15,
+        )
+    saved = checkout.saved()
+    assert saved["iteration"] == 0 and "iteration_reservation" not in saved
+    assert "shallow_adversary_runs" not in saved
+
+
+def test_cleared_checkout_failure_respects_a_saved_scope_abort(checkout):
+    snapshot = checkout.save_state(pr_scope=make_step_pr_scope())
+    dirty = checkout.repo / "local-work"
+    dirty.write_text("fixture work")
+    checkout.set_remote(mode="rejected")
+    expect(checkout.publish(snapshot, "checkout changed", status="EXTERNAL_PUSH"), 16)
+    dirty.unlink()
+    checkout.set_remote(mode="ok")
+    rendered = json.loads(expect(checkout.recover(), 0))
+    assert (
+        rendered["state"]["pending_summary"]["replacement"]["status"] == "SCOPE_SPLIT_RECOMMENDED"
+    )
+    expect(checkout.publish_replacement(rendered, "scope split"), 0)
+    assert checkout.metrics() == ["SCOPE_SPLIT_RECOMMENDED"]
 
 
 def test_iteration_setup_error_defers_to_live_scope_abort(checkout):

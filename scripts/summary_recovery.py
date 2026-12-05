@@ -40,7 +40,7 @@ _CONTEXT_BUCKETS = {
 }
 CI_TIMEOUT = "timed out refreshing CI for approval"
 _PR_FIELDS = """
-    isDraft headRefName baseRefName headRefOid
+    isDraft headRefName baseRefName baseRefOid headRefOid
 """
 _CI_FIELDS = """
     commits(last: 1) { nodes { commit {
@@ -90,7 +90,7 @@ def _read_pr(target: Target, include_ci: bool) -> dict[str, Any]:
             not isinstance(pr, dict)
             or any(
                 not isinstance(pr.get(key), str) or not pr[key]
-                for key in ("headRefName", "baseRefName", "headRefOid")
+                for key in ("headRefName", "baseRefName", "baseRefOid", "headRefOid")
             )
             or type(pr.get("isDraft")) is not bool
         ):
@@ -168,23 +168,26 @@ def _origin_matches(target: Target) -> bool:
     # keep setup and recovery on the same URL acceptance rules.
     helper = Path(__file__).resolve().with_name("_git_remote_ref.sh")
     try:
-        return (
-            subprocess.run(
-                ["bash", str(helper), f"{target.owner}/{target.repo}"],
-                timeout=15,
-                check=False,
-            ).returncode
-            == 0
+        result = subprocess.run(
+            ["bash", str(helper), f"{target.owner}/{target.repo}"],
+            text=True,
+            stderr=subprocess.PIPE,
+            timeout=15,
+            check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise SummaryError(f"cannot verify checkout origin ({exc})") from exc
+    if result.returncode not in {0, 1}:
+        raise SummaryError(
+            f"cannot verify checkout origin ({result.stderr.strip() or result.returncode})"
+        )
+    return result.returncode == 0
 
 
 def _checkout_matches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: str) -> bool:
     return (
         _local_git("rev-parse", "--abbrev-ref", "HEAD") == state["head_branch"] == pr["headRefName"]
         and _local_git("rev-parse", "HEAD") == reviewed_head == pr["headRefOid"]
-        and state["base_branch"] == pr["baseRefName"]
         and not _local_git("status", "--porcelain", "--untracked-files=all")
     )
 
@@ -216,6 +219,10 @@ def _approval_pr(target: Target) -> tuple[dict[str, Any], str | None]:
         return _read_pr(target, include_ci=True), None
     except SummaryError as exc:
         return _read_pr(target, include_ci=False), str(exc)
+
+
+def _review_base(pr: dict[str, Any]) -> dict[str, str]:
+    return {"branch": pr["baseRefName"], "sha": pr["baseRefOid"]}
 
 
 def _blocked_ci(state: dict[str, Any], ci: str) -> Recovery | None:
@@ -251,7 +258,7 @@ def observe_recovery(
         return Recovery(
             "resume" if status == "EXTERNAL_PUSH" else "replace",
             "EXTERNAL_PUSH",
-            "checkout, base branch, or PR head differs from the recorded review",
+            "checkout or PR head differs from the recorded review",
         )
     if status == "EXTERNAL_PUSH":
         reason = "checkout and PR head match the recorded review head again"
@@ -260,6 +267,8 @@ def observe_recovery(
         return Recovery("continue", reason=reason)
     if status != "SUCCESS":
         return Recovery("resume", status)
+    if _review_base(pr) != state["history"][-1].get("review_base"):
+        return Recovery("replace", "EXTERNAL_PUSH", "PR base differs from the reviewed base")
     if ci_error is not None:
         return Recovery("replace", "CI_STUCK", ci_error)
     ci = classify_ci(pr, reviewed_head)
@@ -277,6 +286,13 @@ def observe_recovery(
             return Recovery("hold", reason="checkout origin no longer matches the PR repository")
         if not _checkout_matches(state, pr, reviewed_head):
             return Recovery("replace", "EXTERNAL_PUSH", "checkout changed during summary recovery")
+        if _review_base(pr) != state["history"][-1].get("review_base"):
+            return Recovery("replace", "EXTERNAL_PUSH", "PR base changed during summary recovery")
+        if comment_projection(comments) is None:
+            error = comments.get("fetch_error") if isinstance(comments, dict) else None
+            raise SummaryError(
+                f"could not refresh review feedback ({error or 'incomplete content'})"
+            )
         if ci_error is not None:
             return Recovery("replace", "CI_STUCK", ci_error)
         ci = classify_ci(pr, reviewed_head)
@@ -285,11 +301,6 @@ def observe_recovery(
             return blocked
         if ci == "empty" and initial_ci != "empty":
             return Recovery("wait")
-        if comment_projection(comments) is None:
-            error = comments.get("fetch_error") if isinstance(comments, dict) else None
-            raise SummaryError(
-                f"could not refresh review feedback ({error or 'incomplete content'})"
-            )
     if not final:
         return Recovery("resume", status, ci=ci)
     decision = decide(
@@ -299,6 +310,7 @@ def observe_recovery(
             "comments": comments,
             "current_head": reviewed_head,
             "remote_head": pr["headRefOid"],
+            "remote_base": _review_base(pr),
         },
         state,
     )

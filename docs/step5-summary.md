@@ -85,8 +85,9 @@ LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
   dispatches a full panel.
 
 Recovery checks checkout safety before replaying a terminal decision. For
-`SUCCESS`, it also checks current CI on the reviewed commit and reruns the
-completion gate. A failed feedback fetch leaves the summary pending. It
+`SUCCESS`, the PR's base branch and commit must match `history[-1].review_base`.
+Recovery also checks current CI on the reviewed commit and reruns the
+completion gate. A failed feedback fetch leaves the summary pending. Recovery
 updates the ready summary’s CI sentence from the same
 observation that admits completion. When CI now fails, recovery starts a new
 review if budget remains or reports the budget exit with failed CI. New
