@@ -3,8 +3,50 @@
 load test_helper
 
 _step5_section() {
-  read_markdown_prose "${REPO_ROOT}/SKILL.md" |
-    awk '/^### Step 5:/ { found=1; next } found && /^#{1,3} / { exit } found'
+  python3 -c '
+import re
+import sys
+from pathlib import Path
+
+from markdown_it import MarkdownIt
+
+blocks = MarkdownIt().parse(Path(sys.argv[1]).read_text(encoding="utf-8"))
+in_step5 = False
+quote_depth = 0
+html_code = False
+for i, block in enumerate(blocks):
+    if block.type == "heading_open" and block.level == 0 and block.tag in ("h1", "h2", "h3"):
+        in_step5 = block.tag == "h3" and blocks[i + 1].content.startswith("Step 5:")
+        continue
+    if block.type in ("blockquote_open", "blockquote_close"):
+        quote_depth += block.nesting
+    if block.type == "html_block" and re.match(r"\s*</(?:pre|code)\b", block.content, re.I):
+        html_code = False
+    if not in_step5 or quote_depth or block.type != "inline":
+        continue
+    line = []
+    for token in block.children or []:
+        if token.type == "html_inline":
+            tag = re.match(r"<(/?)(?:pre|code)\b", token.content, re.I)
+            if tag:
+                html_code = not tag[1]
+        if html_code:
+            continue
+        if token.type == "text":
+            line.append(token.content)
+        elif token.type == "code_inline" and re.fullmatch(
+            r"[^\s]+|<!-- pr-review-loop-summary -->", token.content
+        ):
+            line.append(f"`{token.content}`")
+        elif token.type == "link_open":
+            href = token.attrs["href"]
+            line.append("[")
+        elif token.type == "link_close":
+            line.append(f"]({href})")
+        elif token.type in ("softbreak", "hardbreak"):
+            line.append("\n")
+    print("".join(line))
+' "${REPO_ROOT}/SKILL.md"
 }
 
 _summary_section() {
@@ -26,8 +68,16 @@ for i, block in enumerate(blocks):
     if block.type == "heading_open" and block.level == 0 and block.tag in ("h1", "h2"):
         in_routing = block.tag == "h2" and blocks[i + 1].content == "Terminal-status routing"
     if in_routing and block.type == "table_open" and block.level == 0:
-        start, end = block.map
-        sys.stdout.write("".join(source.splitlines(keepends=True)[start:end]))
+        for j in range(i + 1, len(blocks)):
+            cell = blocks[j]
+            if cell.type == "table_close":
+                break
+            if cell.type == "tr_open":
+                cells = []
+            if cell.type == "td_open":
+                cells.append(blocks[j + 1].content)
+            if cell.type == "tr_close" and len(cells) == 2:
+                print("| " + " | ".join(cells) + " |")
         break
 ' "${REPO_ROOT}/docs/step5-summary.md"
 }
@@ -43,7 +93,7 @@ for i, block in enumerate(blocks):
 @test "docs/step5-summary.md routes scope_split_recommended to split addendum" {
   local routing split
   routing=$(_summary_routing_table)
-  split=$(_summary_section '## Additional section: `SCOPE_SPLIT_RECOMMENDED` only')
+  split=$(_summary_section '## Additional section: SCOPE_SPLIT_RECOMMENDED only')
   grep -Fxq '| `SCOPE_SPLIT_RECOMMENDED` | Needs-attention template with the **Recommended split** section populated from the `pr_scope` block in state |' <<<"$routing"
   grep -qE '^Replace the findings sections with the body in `templates/summary_split_addendum\.md`\.' <<<"$split"
 }
@@ -57,7 +107,7 @@ for i, block in enumerate(blocks):
 
 @test "the split comment reports size without claiming it crossed the threshold" {
   local section
-  section=$(_summary_section '## Additional section: `SCOPE_SPLIT_RECOMMENDED` only')
+  section=$(_summary_section '## Additional section: SCOPE_SPLIT_RECOMMENDED only')
   grep -Fq 'This PR was paused to split its changes into smaller PRs (\<new_loc_total\> new LOC, configured threshold \<threshold\>).' \
     <<<"$section"
 }

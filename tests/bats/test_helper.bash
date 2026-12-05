@@ -38,7 +38,8 @@ for i, block in enumerate(blocks):
         lines[start:end] = ["\n"] * (end - start)
     elif block.type == "heading_open" and block.level == 0:
         start, end = block.map
-        heading = "#" * int(block.tag[1:]) + " " + blocks[i + 1].content
+        text = "".join(t.content for t in blocks[i + 1].children if t.type in ("text", "code_inline"))
+        heading = "#" * int(block.tag[1:]) + " " + text
         lines[start:end] = [heading + "\n"] + ["\n"] * (end - start - 1)
 source = "".join(lines)
 tokens = re.compile(
@@ -51,19 +52,19 @@ tokens = re.compile(
 )
 
 next_delimiter = {}
-previous = {}
-for delimiter in re.finditer(r"(?P<escape>\\*)(?P<run>`+)|\n[ \t]*\n", source):
+following = {}
+delimiters = list(re.finditer(r"(?P<escape>\\*)(?P<run>`+)|\n[ \t]*\n", source))
+for delimiter in reversed(delimiters):
     if not delimiter["run"]:
-        previous.clear()
+        following.clear()
         continue
     size = len(delimiter["run"])
     start = delimiter.start("run")
-    opening = previous.pop(size, None)
-    if opening is not None:
-        next_delimiter[opening] = start
     escaped = len(delimiter["escape"]) % 2
-    if size > escaped:
-        previous[size - escaped] = start + escaped
+    closing = following.get(size - escaped)
+    if closing is not None:
+        next_delimiter[start + escaped] = closing
+    following[size] = start
 
 cursor = 0
 while match := tokens.search(source, cursor):
@@ -106,8 +107,11 @@ section = ""
 code_depth = 0
 for i, block in enumerate(blocks):
     if block.type == "heading_open" and block.level == 0 and block.tag in ("h1", "h2"):
-        section = "#" * int(block.tag[1:]) + " " + blocks[i + 1].content
+        text = "".join(t.content for t in blocks[i + 1].children if t.type in ("text", "code_inline"))
+        section = "#" * int(block.tag[1:]) + " " + text
         continue
+    if block.type == "html_block" and re.match(r"\s*</(?:pre|code)\b", block.content, re.I):
+        code_depth = max(0, code_depth - 1)
     for token in block.children or []:
         if token.type == "html_inline":
             tag = re.match(r"<(/?)(?:pre|code)\b", token.content, re.I)

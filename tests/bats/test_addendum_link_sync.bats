@@ -504,7 +504,7 @@ _extract_section() {
       echo "Context gathering section in $f has $nonblank non-blank lines, cap is 2"
       return 1
     }
-    ! grep -qE '^## Procedure(:| —) context-gathering' "$f" || {
+    ! grep -qE '^## Procedure(:| —) context-gathering' "${BATS_FILE_TMPDIR}/prose/${f##*/}" || {
       echo "$f links ${CONTEXT_ADDENDUM} and still carries the old inline section"
       return 1
     }
