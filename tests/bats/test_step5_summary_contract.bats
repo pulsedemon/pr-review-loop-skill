@@ -48,14 +48,42 @@ EOF
   [[ "$status" -ne 0 && "$output" == *"duplicate terminal status SETUP_ERROR"* ]]
 }
 
-@test "terminal routing rejects labels outside the state schema" {
-  local fixture="${BATS_TEST_TMPDIR}/routing.md" label
-  for label in 'SETUP_ERROR&#8203;' '`SETUP_ERROR`<br>`CI_STUCK`'; do
+@test "terminal routing rejects duplicate and unknown rendered labels" {
+  local fixture="${BATS_TEST_TMPDIR}/routing.md" label expected
+  while IFS='|' read -r label expected; do
     awk -v label="$label" '/^\| `SETUP_ERROR` / { print "| " label " | Needs-attention template |" } { print }' \
       "$SUMMARY_DOC" >"$fixture"
     run _summary_routing_index "$fixture"
-    [[ "$status" -ne 0 && "$output" == *"terminal routing statuses differ from the state schema"* ]]
+    [[ "$status" -ne 0 && "$output" == *"$expected"* ]]
+  done <<'EOF'
+SETUP_ERROR&#8203;|duplicate terminal status SETUP_ERROR
+`SETUP_ERROR`<br>`CI_STUCK`|terminal routing statuses differ from the state schema
+EOF
+}
+
+@test "terminal routing detects conflicts across equivalent or hidden headings" {
+  local heading fixture="${BATS_TEST_TMPDIR}/routing.md"
+  for heading in '## Terminal-status  routing' '## <code>Example heading</code>'; do
+    awk -v heading="$heading" '
+      /^## Terminal metric write/ {
+        print heading "\n\n| Status&#8203; | PR comment template |\n| --- | --- |"
+        print "| `SETUP_ERROR` | Needs-attention template |\n"
+      }
+      { print }
+    ' "$SUMMARY_DOC" >"$fixture"
+    run _summary_routing_index "$fixture"
+    [[ "$status" -ne 0 && "$output" == *"duplicate terminal status SETUP_ERROR"* ]]
   done
+}
+
+@test "terminal routing ignores unrelated deeply nested emphasis" {
+  local fixture="${BATS_TEST_TMPDIR}/routing.md" index padding=""
+  for ((index = 0; index < 512; index++)); do
+    padding="*start ${padding} end*"
+  done
+  cp "$SUMMARY_DOC" "$fixture"
+  printf '\n\n%s\n' "$padding" >>"$fixture"
+  _summary_routing_index "$fixture" | jq -e '.SETUP_ERROR | startswith("No PR comment.")'
 }
 
 @test "SKILL.md Step 5 pins the single marker-tagged summary comment rule" {
@@ -140,7 +168,7 @@ EOF
 }
 
 @test "terminal metrics require matching unfinished loop state" {
-  local contract summary routing validation resynthesis synthesis
+  local contract summary routing validation resynthesis synthesis push completion
   contract=$(read_markdown_section "${REPO_ROOT}/SKILL.md" "## Automation contract (read this first)")
   summary=$(_summary_section "Terminal metric write (mandatory)")
   routing=$(_summary_routing_instruction "SETUP_ERROR")
@@ -154,17 +182,15 @@ EOF
   grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
   grep -Fq 'If validation or the promotion pipeline fails, capture stderr for Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"
   grep -Fxq -- '- Any nonzero status: capture stderr from the pipeline for Step 5 and exit `SETUP_ERROR`.' <<<"$synthesis"
-  grep -Fxq 'bash "$SKILL_ROOT/scripts/safe_push.sh" <head_branch> <expected_remote_sha> 2> <diagnostic_file>' "${REPO_ROOT}/SKILL.md"
+  push=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "#### 4h. Push")
+  grep -Fxq 'bash "$SKILL_ROOT/scripts/safe_push.sh" <head_branch> <expected_remote_sha> 2> <diagnostic_file>' <<<"$push"
+  completion=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## SUCCESS gate (§4d.1)")
+  grep -Fxq '} 2> "$COMPLETION_DIAGNOSTIC"' <<<"$completion"
 }
 
 @test "the panel synthesis recipe fails when jq emits partial input before an error" {
   local recipe
-  recipe=$(awk '
-    /^## Promotion paths$/ { entry = 1 }
-    entry && /^```bash$/ { code = 1; next }
-    code && /^```$/ { exit }
-    code { print }
-  ' "${REPO_ROOT}/docs/synthesis.md")
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/synthesis.md" "## Promotion paths")
   [[ -n "$recipe" ]]
   make_tmp_repo
   mkdir -p .git/pr-loop

@@ -120,7 +120,7 @@ One more case renders the same neutral sentence: `ci_wait.sh` also exits 0 when 
 
 Body lives in `templates/summary_needs_attention.md`. Render verbatim, substituting the lead sentence, blocker bullets, CI status, iteration count, deferred bullets, and the suggestion and nit bullets from the open sets above.
 
-For `TESTS_REGRESSED`, use the lead sentence to identify the discarded edit. Under outstanding blockers, keep the original unresolved finding and list each local check that still failed or did not run, with its last diagnostic. Keep remote CI in the CI status field. Exclude reverted fixes from addressed items.
+For `TESTS_REGRESSED`, use the lead sentence to identify the discarded edit. Under outstanding blockers, keep the original unresolved finding and list each local check that still failed or did not run, with a sanitized explanation. Keep raw validator output local. Keep remote CI in the CI status field. Exclude reverted fixes from addressed items.
 
 ## Additional section: `SCOPE_SPLIT_RECOMMENDED` only
 

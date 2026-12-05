@@ -68,7 +68,9 @@ _check_scope_routes() {
     ] as $expected |
     (map([.[0], .[2], .[3]]) | sort) == ($expected | sort) and
     any(.[]; .[0] == "No valid agent output" and
-      (.[1] | contains("report the error") and contains("no `verdict` is recorded")))
+      .[1] == "The agent errored, timed out or returned invalid output; report the error; no `verdict` is recorded; `finalize` + `persist`.") and
+    any(.[]; .[0] == "verdict: request_split (abort to split)" and
+      .[1] == "Present the split recommendation as above. Pass the `finalize` result to `persist`, which infers the terminal action from `status: \"scope_split_recommended\"`.")
   '
 }
 
@@ -85,6 +87,24 @@ _check_scope_routes() {
     '| `verdict: request_split` (abort to split) | Stop. | **&#32;abort&#32;** | Post immediately. |' \
     '| `verdict: request_split` (abort to split) | Stop. | `continue` | Post immediately. |'; do
     awk -v extra="$branch" '/^ *\| No verdict / { print "   " extra } { print }' "$CANONICAL" >"$fixture"
+    rows=$(read_markdown_table "$fixture" Substeps Branch 0 2)
+    run _check_scope_routes <<<"$rows"
+    [[ "$status" -eq 1 && "$output" == "false" ]]
+  done
+}
+
+@test "the scope branch table requires active error reporting and split persistence" {
+  local fixture="${BATS_TEST_TMPDIR}/scope.md" rows branch action
+  for branch in 'No valid agent output' 'abort to split'; do
+    if [[ "$branch" == 'No valid agent output' ]]; then
+      action='Continue silently. <!-- report the error; no `verdict` is recorded -->'
+    else
+      action='Post directly before Step 5.'
+    fi
+    awk -F '|' -v OFS='|' -v branch="$branch" -v action="$action" '
+      index($2, branch) { $3 = " " action " " }
+      { print }
+    ' "$CANONICAL" >"$fixture"
     rows=$(read_markdown_table "$fixture" Substeps Branch 0 2)
     run _check_scope_routes <<<"$rows"
     [[ "$status" -eq 1 && "$output" == "false" ]]

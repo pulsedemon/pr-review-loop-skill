@@ -25,14 +25,23 @@ read_markdown_prose() {
 }
 
 read_markdown_section() {
-  local file="$1" heading="$2"
+  local file="$1" heading="$2" prose
   shift 2
-  read_markdown_prose "$file" "$@" | awk -v h="$heading" '
+  prose=$(read_markdown_prose "$file" "$@") || return
+  awk -v h="$heading" '
     BEGIN { level = index(h, " ") }
     $0 == h { active = 1; next }
     active && /^#+ / && index($0, " ") <= level { active = 0 }
     active { print }
-  '
+  ' <<<"$prose"
+}
+
+read_markdown_bash() {
+  python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" bash "$@"
+}
+
+write_markdown_prose_files() {
+  python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" prose-files "$@"
 }
 
 read_markdown_table() {

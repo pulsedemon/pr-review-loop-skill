@@ -69,6 +69,8 @@ Example output: <pre>value
 
 <code>
 
+</pre>
+
 ## Hidden heading
 
 Read [standalone example](_context_addendum.md) and hidden procedure text.
@@ -119,6 +121,11 @@ EOF
 
 @test "the resolver fails when its Markdown source is missing" {
   run resolve_markdown_link "${BATS_TEST_TMPDIR}/missing.md" _context_addendum.md
+  [[ "$status" -ne 0 && "$output" == *FileNotFoundError* ]]
+}
+
+@test "section reads propagate a missing Markdown source" {
+  run read_markdown_section "${BATS_TEST_TMPDIR}/missing.md" '## Heading'
   [[ "$status" -ne 0 && "$output" == *FileNotFoundError* ]]
 }
 
@@ -192,11 +199,10 @@ setup_file() {
   mkdir -p "${BATS_FILE_TMPDIR}/prose"
   while IFS= read -r file; do
     files+=("$file")
-    read_markdown_prose "$file" >"${BATS_FILE_TMPDIR}/prose/${file##*/}" || return 1
   done < <(_panel_files)
-  file="${REPO_ROOT}/reviewers/adversary.md"
-  read_markdown_prose "$file" >"${BATS_FILE_TMPDIR}/prose/${file##*/}" || return 1
-  read_markdown_links "${files[@]}" "$file" >"${BATS_FILE_TMPDIR}/prompt-links.json"
+  files+=("${REPO_ROOT}/reviewers/adversary.md")
+  write_markdown_prose_files "${BATS_FILE_TMPDIR}/prose" "${files[@]}" || return 1
+  read_markdown_links "${files[@]}" >"${BATS_FILE_TMPDIR}/prompt-links.json"
 }
 
 _resolve_persona_link() {

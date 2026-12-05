@@ -56,7 +56,7 @@ _extract_persona_move_c() {
     /^## Procedure move C/ { capturing = 1 }
     capturing && /^#{1,2} / && !/^## Procedure move C/ { capturing = 0 }
     capturing { print }
-  ' "${BATS_FILE_TMPDIR}/${file##*/}.prose"
+  ' "${BATS_FILE_TMPDIR}/${file##*/}"
 }
 
 # Resolve the Move C personas from the manifest, expressed as
@@ -72,6 +72,7 @@ _move_c_files() {
 
 setup_file() {
   local files file
+  local sources=()
   files=$(_move_c_files)
   [[ -n "$files" ]] || return 0
   while IFS= read -r file; do
@@ -79,8 +80,9 @@ setup_file() {
       echo "missing Move C persona file $file"
       return 1
     }
-    read_markdown_prose "$file" >"${BATS_FILE_TMPDIR}/${file##*/}.prose" || return 1
+    sources+=("$file")
   done <<<"$files"
+  write_markdown_prose_files "$BATS_FILE_TMPDIR" "${sources[@]}"
 }
 
 @test "Move C: manifest reports at least 1 Move C file (link-presence check is non-vacuous)" {

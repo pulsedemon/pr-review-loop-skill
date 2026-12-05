@@ -33,7 +33,7 @@ Skip entirely if `pr_scope=false`. Otherwise:
    | `verdict: under_threshold` | (substep 2 sets this; agent never returns it) | `not_prompted` | Step 4 silently |
    | `verdict: atomic` | Present `summary` to the user as a one-line note ("scope agent: \<summary\>"); `finalize` + `persist`. | `continue` | Step 4 |
    | `verdict: request_split` (continue anyway) | Present `summary`, each split (name, rationale, file count, estimated_new_loc, depends_on if any), and the `remaining_in_original` list; `finalize` + `persist`. | `continue` | Step 4 |
-   | `verdict: request_split` (abort to split) | Same presentation as above; `finalize` + `persist` with `action: "terminal"` / `status: "scope_split_recommended"`. | `abort` | Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment). |
+   | `verdict: request_split` (abort to split) | Present the split recommendation as above. Pass the `finalize` result to `persist`, which infers the terminal action from `status: "scope_split_recommended"`. | `abort` | Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment). |
    | No verdict (substep 3 No path) | Set when user opts out of running the agent; no `verdict` is recorded. | `declined_agent` | Step 4 |
    | No valid agent output | The agent errored, timed out or returned invalid output; report the error; no `verdict` is recorded; `finalize` + `persist`. | `agent_failed` | Step 4 |
 

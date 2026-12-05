@@ -4,22 +4,28 @@ import re
 import sys
 from html.parser import HTMLParser
 from pathlib import Path
+from unicodedata import category
 from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
-from markdown_it.tree import SyntaxTreeNode
 
 
 class CodeExamples(HTMLParser):
-    depth = 0
+    def __init__(self):
+        super().__init__()
+        self._tags = []
+
+    @property
+    def active(self):
+        return bool(self._tags)
 
     def handle_starttag(self, tag, attrs):
         if tag in {"pre", "code"}:
-            self.depth += 1
+            self._tags.append(tag)
 
     def handle_endtag(self, tag):
-        if tag in {"pre", "code"}:
-            self.depth = max(0, self.depth - 1)
+        if self._tags and self._tags[-1] == tag:
+            self._tags.pop()
 
 
 def active_blocks(blocks):
@@ -37,17 +43,17 @@ def active_blocks(blocks):
             for token in block.children or []:
                 if token.type == "html_inline":
                     examples.feed(token.content)
-                elif not examples.depth:
+                elif not examples.active:
                     visible.append(token)
             yield block, visible
-        elif not examples.depth:
+        elif not examples.active:
             yield block, []
 
 
 def label(tokens):
-    return "".join(
-        token.content for token in tokens if token.type in {"text", "code_inline"}
-    ).strip()
+    text = "".join(token.content for token in tokens if token.type in {"text", "code_inline"})
+    visible = "".join(char for char in text if category(char) != "Cf")
+    return " ".join(visible.split())
 
 
 def read_blocks(file, *, tables=False):
@@ -67,8 +73,10 @@ def project_prose(tokens, literals):
             parts.append(token.markup)
         elif token.type == "code_inline":
             literal = token.content
-            if literal in literals or re.fullmatch(
-                r"[^\s\[\]]+|<!-- pr-review-loop-summary -->", literal
+            if (
+                literals is None
+                or literal in literals
+                or re.fullmatch(r"[^\s\[\]]+|<!-- pr-review-loop-summary -->", literal)
             ):
                 parts.append(f"`{literal}`")
             else:
@@ -84,7 +92,7 @@ def project_prose(tokens, literals):
     return "".join(parts)
 
 
-def prose(file, *literals):
+def prose_lines(file, literals=()):
     heading = item = ""
     for block, tokens in active_blocks(read_blocks(file)):
         if block.type == "heading_open" and block.level == 0:
@@ -92,11 +100,38 @@ def prose(file, *literals):
         elif block.type == "list_item_open":
             item = block.info + block.markup + " "
         elif block.type == "inline":
-            if heading and tokens:
-                print(heading + label(tokens))
+            if heading:
+                if title := label(tokens):
+                    yield heading + title
             elif content := project_prose(tokens, literals):
-                print(item + re.sub(r"(?m)^(#{1,6} )", r"\\\1", content))
+                yield item + re.sub(r"(?m)^(#{1,6} )", r"\\\1", content)
             heading = item = ""
+
+
+def prose(file, *literals):
+    sys.stdout.writelines(line + "\n" for line in prose_lines(file, literals))
+
+
+def prose_files(directory, *files):
+    for file in files:
+        destination = Path(directory) / Path(file).name
+        destination.write_text("".join(line + "\n" for line in prose_lines(file)), encoding="utf-8")
+
+
+def bash_commands(file, heading):
+    in_section = False
+    blocks = iter(active_blocks(read_blocks(file)))
+    for block, _ in blocks:
+        if block.type == "heading_open" and block.level == 0:
+            _, text = next(blocks)
+            if not (title := label(text)):
+                continue
+            depth = int(block.tag[1:])
+            if in_section and depth <= heading.index(" "):
+                return
+            in_section = in_section or "#" * depth + " " + title == heading
+        if in_section and block.type == "fence" and block.info.strip() == "bash":
+            print(block.content, end="")
 
 
 def links(*files):
@@ -108,8 +143,8 @@ def links(*files):
             if block.type == "heading_open" and block.level == 0 and block.tag in {"h1", "h2"}:
                 heading = "#" * int(block.tag[1:]) + " "
             elif block.type == "inline" and heading:
-                if tokens:
-                    section = heading + label(tokens)
+                if title := label(tokens):
+                    section = heading + title
                 heading = ""
             elif block.type == "inline":
                 for token in tokens:
@@ -132,46 +167,48 @@ def links(*files):
     print(json.dumps(index))
 
 
-def table_nodes(node):
-    if node.type == "table":
-        yield node
-    elif node.type != "blockquote":
-        for child in node.children:
-            yield from table_nodes(child)
+def table_rows(blocks):
+    for block, tokens in blocks:
+        if block.type == "table_close":
+            return
+        if block.type == "tr_open":
+            row = []
+        elif block.type == "inline":
+            row.append(tokens)
+        elif block.type == "tr_close":
+            yield row
 
 
 def table(file, heading, first_column, *plain_columns):
     plain_columns = {int(column) for column in plain_columns}
-    blocks = read_blocks(file, tables=True)
-    active = {id(block) for block, _ in active_blocks(blocks)}
-    root = SyntaxTreeNode(blocks)
+    blocks = iter(active_blocks(read_blocks(file, tables=True)))
     in_section = False
     rows = []
-    for node in root.children:
-        if node.type == "heading" and node.tag in {"h1", "h2"}:
-            if id(node.nester_tokens.opening) in active:
-                in_section = node.tag == "h2" and label(node.children[0].token.children) == heading
-        if not in_section:
-            continue
-        for candidate in table_nodes(node):
-            if id(candidate.nester_tokens.opening) not in active:
-                continue
-            head, *bodies = candidate.children
-            (header,) = head.children
-            if label(header.children[0].children[0].token.children) != first_column:
-                continue
-            for body in bodies:
-                for row in body.children:
-                    cells = (cell.children[0].token for cell in row.children)
-                    rows.append(
-                        [
-                            label(cell.children) if index in plain_columns else cell.content
-                            for index, cell in enumerate(cells)
-                        ]
-                    )
+    for block, _ in blocks:
+        if block.type == "heading_open" and block.level == 0 and block.tag in {"h1", "h2"}:
+            _, text = next(blocks)
+            if title := label(text):
+                in_section = block.tag == "h2" and title == heading
+        if block.type == "table_open" and in_section:
+            table = table_rows(blocks)
+            header = next(table, [])
+            if header and label(header[0]) == first_column:
+                rows.extend(
+                    [
+                        label(tokens) if i in plain_columns else project_prose(tokens, None).strip()
+                        for i, tokens in enumerate(row)
+                    ]
+                    for row in table
+                )
     print(json.dumps(rows))
 
 
 if __name__ == "__main__":
     mode, *arguments = sys.argv[1:]
-    {"prose": prose, "links": links, "table": table}[mode](*arguments)
+    {
+        "prose": prose,
+        "prose-files": prose_files,
+        "bash": bash_commands,
+        "links": links,
+        "table": table,
+    }[mode](*arguments)

@@ -183,12 +183,16 @@ cannot certify reply completion.
 after the final CI wait and successful §4i append, fetch a new complete comment
 envelope without writing it into `history[-1].human_comments`. then obtain both
 heads immediately before the completion call. a failed comment fetch returns
-`REVIEW_INCOMPLETE`; a failed head observation returns `SETUP_ERROR`.
+`REVIEW_INCOMPLETE`. a failed head observation returns `SETUP_ERROR`. set
+`COMPLETION_DIAGNOSTIC` to a private temporary file and pass the captured
+diagnostic and exit code to Step 5.
 
 ```bash
 set -euo pipefail
-CURRENT_HEAD=$(git rev-parse HEAD)
-REMOTE_HEAD=$(gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER" --jq .head.sha)
+{
+  CURRENT_HEAD=$(git rev-parse HEAD)
+  REMOTE_HEAD=$(gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER" --jq .head.sha)
+} 2> "$COMPLETION_DIAGNOSTIC"
 printf '%s' "$FINAL_COMMENTS" |
   jq --argjson n "$ITERATION" --arg local "$CURRENT_HEAD" \
     --arg remote "$REMOTE_HEAD" \

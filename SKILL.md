@@ -17,7 +17,7 @@ The loop runs authorized work automatically apart from the PR-scope carve-out be
 - **Do not add discretionary approval prompts** during Steps 2–4 (except as explicitly carved out in Step 3.5).
 - **Do not present options**, menus, or "what would you like?" prompts mid-run.
 - **Do not ask** whether to continue after reviewers approve, whether to investigate a CI failure, or whether to attempt a fix. The answer is always yes: proceed per the procedure.
-- The only legitimate exits are the terminal statuses in Step 5's [routing table](docs/step5-summary.md#terminal-status-routing). For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting.
+- The only legitimate exits are the terminal statuses in Step 5's [routing table](docs/step5-summary.md#terminal-status-routing). For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting. Keep captured diagnostics in memory or in a private temporary file outside the checkout.
 - If you cannot fix a blocker (reviewer-derived or CI-derived), keep iterating. The `NO_PROGRESS` and `CI_STUCK` exits exist precisely for the case where no progress is possible. They are the correct way to surface an unsolvable problem, not an approval prompt.
 - The final PR comment in Step 5 is the loop's summary; required host progress reports still apply. `DRY_RUN_COMPLETE` reports synthesized partitions in the session; `REVIEW_INCOMPLETE` reports the failed review or comment operation locally. Neither posts a final comment.
 
@@ -265,7 +265,7 @@ bash "$SKILL_ROOT/scripts/safe_push.sh" <head_branch> <expected_remote_sha> 2> <
 
 `<expected_remote_sha>` is the remote head this iteration started from (`initial_head_sha`, or `history[-1].head_sha_after` on later iterations). It is required: without it a force-push that rewound the remote to an ancestor of local HEAD reads as fast-forwardable and the loop silently re-pushes over it.
 
-Exits 2 (usage), 10, and 11 of `safe_push.sh` map to `SETUP_ERROR`; exit 12, which also covers a remote it cannot fetch, maps to `EXTERNAL_PUSH`. It refuses to:
+Exit 12 of `safe_push.sh` maps to `EXTERNAL_PUSH`. Report the captured reason locally and summarize it in Step 5, distinguishing an unverified remote from a moved head. Other nonzero exits map to `SETUP_ERROR` with the exit code and captured diagnostic. The helper refuses to:
 
 - Push to a protected branch
 - Make a non-fast-forward update
