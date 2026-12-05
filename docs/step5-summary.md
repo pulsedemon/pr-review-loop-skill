@@ -128,7 +128,13 @@ Use `No CI checks were found on this PR.` for `ci_status: "skipped"` when the CI
 
 ```bash
 set -e
-HAS_PASS=$(jq -r 'any(.[]; .bucket == "pass")' "$CI_SNAPSHOT")
+HAS_PASS=$(jq -rs '
+  if length == 1 and (.[0] | type == "array" and length > 0 and
+    all(.[]; .bucket == "pass" or .bucket == "skipping"))
+  then .[0] | any(.[]; .bucket == "pass")
+  else error("invalid CI snapshot for a successful wait")
+  end
+' "$CI_SNAPSHOT")
 if [[ "$HAS_PASS" == true ]]; then
   printf '%s\n' 'CI is green.'
 else

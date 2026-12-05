@@ -295,13 +295,13 @@ Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) with the retained `LO
 - `panel_selection` is required on every entry (from §4a.1, or `{mode:"full", ...}` when §4a.1 did not run). `forced_full_sweep` defaults to absent/`false`. Write `reviewers_completed` on every entry per [`docs/reviewer-orchestration.md`](docs/reviewer-orchestration.md#completed-reviewer-responses).
 - Run disposition and replies after §4h or on the §4d.1 approval path, and **never** on the §4c `DRY_RUN_COMPLETE` path or the incomplete-review path. The comments-phase set and atomic `ENTRY` plus `COMMENT_UPDATES` append are canonical in [`docs/comment-handling.md`](docs/comment-handling.md).
 
-**Metric write (mandatory).** After `scripts/pr_loop_state.py append-history` succeeds, run:
+**Metric write (mandatory).** After `scripts/pr_loop_state.py append-history` succeeds, set `LOOP_ITERATION` to the returned top-level `.iteration`. Then run:
 
 ```bash
 LOOP_IDENTITY="$LOOP_IDENTITY" ITERATION="$LOOP_ITERATION" bash "$SKILL_ROOT/scripts/write_iteration_metric.sh"
 ```
 
-Advance `LOOP_ITERATION` to the completed count returned by the successful append. The metric script reads the selected unfinished loop and skips the write if its latest iteration has changed. If the script exits non-zero, log to stderr and continue: a missing metric record is preferable to losing the iteration. Do not retry.
+The metric script reads the selected unfinished loop and skips the write if its latest iteration has changed. If the script exits non-zero, log to stderr and continue: a missing metric record is preferable to losing the iteration. Do not retry.
 
 ### Step 5: Post final summary comment
 

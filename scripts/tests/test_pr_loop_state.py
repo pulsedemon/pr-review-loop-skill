@@ -150,7 +150,7 @@ def test_resume_decision_rejects_inconsistent_state(updates: dict) -> None:
         resume_decision(state=state, current_head="initial", remote_head="initial")
 
 
-def test_main_resume_decision_reads_without_writing(
+def test_main_resume_decision_uses_published_scope_without_writing(
     tmp_path, capsys, isolated_schema_path, monkeypatch
 ) -> None:
     path = tmp_path / "state.json"
@@ -161,13 +161,25 @@ def test_main_resume_decision_reads_without_writing(
             "pr_number": 9,
             "iteration": 1,
             "max_iterations": 2,
+            "pr_scope": {"user_decision": "continue"},
             "history": [
                 make_history_entry(iteration=1, ci_status="pending", head_sha_after="head")
             ],
         }
     )
     path.write_text(original)
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"state": json.loads(original)})))
+    selection = json.loads(original)
+    selection["pr_scope"]["user_decision"] = "abort"
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"state": selection})))
+    original_decision = loop_state.resume_decision
+
+    def check_locked_decision(**kwargs):
+        with path.with_name("state.lock").open("a") as contender:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return original_decision(**kwargs)
+
+    monkeypatch.setattr(loop_state, "resume_decision", check_locked_decision)
 
     assert (
         _main(

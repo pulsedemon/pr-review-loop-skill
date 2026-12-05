@@ -910,7 +910,8 @@ def test_persist_pr_scope_outcome_reports_state_restore_failure(
         )
 
 
-def test_main_plan_outputs_under_threshold_outcome(tmp_path, capsys) -> None:
+@pytest.mark.parametrize("threshold", ["1000", "1000.0"])
+def test_main_plan_outputs_under_threshold_outcome(tmp_path, capsys, threshold) -> None:
     stdout_path = tmp_path / "count.stdout"
     stderr_path = tmp_path / "count.stderr"
     stdout_path.write_text(COUNT_STDOUT, encoding="utf-8")
@@ -922,7 +923,7 @@ def test_main_plan_outputs_under_threshold_outcome(tmp_path, capsys) -> None:
             "--pr-scope-mode",
             "auto",
             "--threshold",
-            "1000",
+            threshold,
             "--count-stdout-file",
             str(stdout_path),
             "--count-stderr-file",
@@ -931,9 +932,11 @@ def test_main_plan_outputs_under_threshold_outcome(tmp_path, capsys) -> None:
     )
 
     assert rc == 0
-    out = capsys.readouterr().out
-    assert '"action":"continue"' in out
-    assert '"user_decision":"not_prompted"' in out
+    outcome = json.loads(capsys.readouterr().out)
+    assert outcome["action"] == "continue"
+    assert outcome["pr_scope"]["user_decision"] == "not_prompted"
+    assert type(outcome["pr_scope"]["threshold"]) is int
+    assert outcome["pr_scope"]["threshold"] == 1000
 
 
 def test_main_finalize_outputs_request_split_abort(capsys) -> None:

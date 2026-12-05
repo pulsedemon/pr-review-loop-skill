@@ -17,6 +17,7 @@ from pr_loop_state import (  # type: ignore[import-not-found]
     atomic_write_text,
     json_deep_copy,
     load_state,
+    normalize_whole_number,
     print_json,
     require_current_loop,
     selected_identity,
@@ -328,13 +329,23 @@ def _restore_original_state(target: Path, payload: str) -> None:
         ) from exc
 
 
+def _parse_threshold(raw: str) -> int:
+    try:
+        return int(raw)
+    except ValueError:
+        value = normalize_whole_number(float(raw))
+        if type(value) is not int:
+            raise ValueError("threshold must be an integer") from None
+        return value
+
+
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     plan_parser = subparsers.add_parser("plan")
     plan_parser.add_argument("--pr-scope-mode", required=True)
-    plan_parser.add_argument("--threshold", required=True, type=int)
+    plan_parser.add_argument("--threshold", required=True, type=_parse_threshold)
     plan_parser.add_argument("--count-stdout-file")
     plan_parser.add_argument("--count-stderr-file")
     plan_parser.add_argument("--existing-pr-scope-json")

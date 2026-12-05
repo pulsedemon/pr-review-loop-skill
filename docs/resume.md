@@ -10,9 +10,11 @@ exit 8 maps to `SETUP_ERROR`.
 
 ## dispatch
 
-`fetch_pr.sh` passes its retained selection to the resume helper and prints
-`next iteration` on success. Step 3.6 consumes that result. If the selected
-iteration has advanced during the remote head lookup, exit 15 ends setup locally.
+`fetch_pr.sh` passes its retained selection to the resume helper. The helper
+checks it against the state published under the write lock after the remote
+lookup. It decides from that published state so a rolled-back scope decision
+cannot end the loop. Step 3.6 consumes the printed `next iteration`. Exit 15
+ends setup locally when the selected iteration has advanced.
 
 Output is `{terminal_status, reason, next_iteration}`; only a null terminal
 status permits resume. malformed state exits 2 and maps to `SETUP_ERROR`.

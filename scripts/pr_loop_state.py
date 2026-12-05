@@ -287,6 +287,12 @@ def selected_iteration() -> int:
     return iteration
 
 
+def normalize_whole_number(value: Any) -> Any:
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
 @contextmanager
 def state_lock(path: str | Path) -> Iterator[None]:
     with Path(path).with_name("state.lock").open("a", encoding="utf-8") as lock:
@@ -1351,7 +1357,7 @@ def _apply_initial_settings(state: dict[str, Any], raw: str) -> None:
         if value is None or not Draft202012Validator(schema).is_valid(value):
             raise StateValidationError(f"invalid initial review setting: {key}")
         if key in {"max_new_loc", "suggestion_promotion_threshold"}:
-            settings[key] = int(value)
+            settings[key] = normalize_whole_number(value)
     approvers = settings.get("approvers_required", "all")
     if approvers != "all":
         names = [name.strip() for name in approvers.split(",")]
@@ -1618,27 +1624,31 @@ def _main(argv: list[str] | None = None) -> int:
             state = selection.get("state") if isinstance(selection, dict) else None
             if not isinstance(state, dict):
                 raise StateValidationError("loop selection must contain a state object")
-            live = _read_state(args.live_state, missing_ok=True)
-            if (
-                live is None
-                or not _matches_loop(live, loop_identity(state))
-                or _validated_iteration(live, require_present=False)
-                != _validated_iteration(state, require_present=False)
-            ):
-                raise LoopConflict("selected loop advanced during resume")
-            return print_json(
-                resume_decision(
-                    state=state,
+            with state_lock(args.live_state):
+                live = _read_state(args.live_state, missing_ok=True)
+                if (
+                    live is None
+                    or not _matches_loop(live, loop_identity(state))
+                    or _validated_iteration(live, require_present=False)
+                    != _validated_iteration(state, require_present=False)
+                ):
+                    raise LoopConflict("selected loop advanced during resume")
+                decision = resume_decision(
+                    state=live,
                     current_head=args.current_head,
                     remote_head=args.remote_head,
                 )
-            )
+            return print_json(decision)
         if args.command == "panel-history":
             state = load_selected_state(args.state, args.selected_iteration)
             history = panel_history(state)
             if args.selected_iteration is None:
                 return print_json(history)
-            previous = state["history"][-1] if state["history"] else None
+            previous = None
+            if state["history"]:
+                latest = state["history"][-1]
+                fields = ("iteration", "head_sha_before", "head_sha_after", "findings", "addressed")
+                previous = {field: latest[field] for field in fields if field in latest}
             return print_json({"loop_history": history, "previous_entry": previous})
     except (OSError, StateValidationError) as exc:
         script_name = getattr(args, "script_name", "pr_loop_state")
