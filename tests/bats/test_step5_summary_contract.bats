@@ -84,6 +84,7 @@ _step5_section() {
   summary=$(read_markdown_prose "${REPO_ROOT}/docs/step5-summary.md")
   grep -Fq 'verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
   grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
+  grep -Fq 'If the saved loop is eligible, write the terminal metric before printing the diagnostic.' <<<"$summary"
 }
 
 @test "dry-run reports in session rather than printing a setup-error message" {

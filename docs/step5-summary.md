@@ -12,7 +12,7 @@ Apply [Step 5's dry-run rule](../SKILL.md#step-5-post-final-summary-comment) bef
 | `MAX_ITERATIONS`, `NO_PROGRESS`, `TESTS_REGRESSED`, `CI_STUCK`, `EXTERNAL_PUSH` | Needs-attention template |
 | `SCOPE_SPLIT_RECOMMENDED` | Needs-attention template with the **Recommended split** section populated from the `pr_scope` block in state |
 | `REVIEW_INCOMPLETE` | A required review or comment operation did not complete. Report the failed operation locally; do not post a final PR comment. |
-| `SETUP_ERROR` | No PR comment. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return. |
+| `SETUP_ERROR` | No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return. |
 | `DRY_RUN_COMPLETE` | No PR comment. Report all partitions from [§4c](../SKILL.md#4c-synthesize) in the session and return. §4c already recorded the findings through §4i's no-commit path and skipped comment disposition and replies. |
 
 ## Terminal metric write (mandatory)

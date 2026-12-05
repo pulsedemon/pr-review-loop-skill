@@ -359,4 +359,4 @@ The **PR-scope gate** lives in `gates/pr-scope.md` and runs in Step 3.5. See the
 
 ## Additional resources
 
-- Metrics: `<git-dir>/pr-loop/metrics.jsonl` (one `iteration` line per completed iteration + one `terminal` line on exit; appended by `scripts/append_metric.py`)
+- Metrics are stored in `<git-dir>/pr-loop/metrics.jsonl`. See the [terminal write rules](docs/step5-summary.md#terminal-metric-write-mandatory).

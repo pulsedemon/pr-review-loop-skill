@@ -23,12 +23,6 @@ SCRIPTS="${REPO_ROOT}/scripts"
 # read top-level prose for contract checks.
 read_markdown_prose() {
   local file="$1"
-  local tab=$'\t'
-  local hidden='<!--|`|\\\[|^( {4}|[[:blank:]]*'"$tab"'| {0,3}~{3,})'
-  if ! grep -Eq "$hidden" "$file"; then
-    cat "$file"
-    return
-  fi
   python3 -c '
 import re
 import sys
@@ -37,18 +31,23 @@ tokens = re.compile(
     r"(?P<fence>^ {0,3}(?P<marker>`{3,}|~{3,})[^\n]*\n.*?"
     r"(?:^ {0,3}(?P=marker)[`~]*[ \t]*(?:\n|\Z)|\Z))"
     r"|(?P<inline>(?<!`)(?P<ticks>`+)(?!`)"
-    r"(?:(?!\n[ \t]*\n).)*?(?P=ticks)(?!`))"
+    r"(?:(?!\n[ \t]*\n).)*?(?<!`)(?P=ticks)(?!`))"
+    r"|<(?P<html>pre|code)\b[^>]*>.*?(?:</(?P=html)\s*>|\Z)"
     r"|<!--.*?(?:-->|\Z)"
     r"|(?P<indent>^(?: {4}|[ \t]*\t)[^\n]*)"
-    r"|(?P<escape>(?<!\\)(?:\\\\)*\\\[)",
-    re.M | re.S,
+    r"|(?P<escape>(?<!\\)(?:\\\\)*\\[\[\]])",
+    re.M | re.S | re.I,
 )
 
 def visible(match):
     if match["escape"]:
-        return match[0][:-2] + "&#91;"
-    if match["inline"] and "\n" not in match[0] and "](" not in match[0]:
-        return match[0]
+        return match[0][:-2] + f"&#{ord(match[0][-1])};"
+    if match["inline"]:
+        literal = match[0].strip("`")
+        if re.fullmatch(r"[^\s\[\]]+|verdict: \w+|<!-- pr-review-loop-summary -->", literal):
+            return match[0]
+        if "\n" not in literal:
+            return "code"
     return "\n" * match[0].count("\n")
 
 sys.stdout.write(tokens.sub(visible, sys.stdin.read()))
