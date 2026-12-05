@@ -1713,9 +1713,14 @@ def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> Non
     write_state_file(path, state)
     try:
         write_summary(target, actor, identifier, body)
-    except MutationRejected:
-        del pending["attempt"]
-        write_state_file(path, state)
+    except MutationRejected as rejection:
+        attempt = pending.pop("attempt")
+        try:
+            write_state_file(path, state)
+        except (OSError, StateValidationError) as clear_error:
+            raise SummaryError(
+                f"{rejection}. Could not clear rejected attempt {attempt['id']} ({clear_error})"
+            ) from clear_error
         raise
     except SummaryError as exc:
         attempt = pending["attempt"]

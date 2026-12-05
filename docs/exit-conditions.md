@@ -79,8 +79,9 @@ after the final CI wait and comment fetch, observe `current_head` and
 `remote_head` immediately before invoking completion. both must equal the
 reviewed head; a mismatch returns `EXTERNAL_PUSH`. missing observations or a
 failed observation command are `SETUP_ERROR`. do not reuse iteration-entry SHAs.
-When history records `review_base`, the completion input must include a matching
-`remote_base` branch and SHA from the same PR observation as `remote_head`.
+Pass `remote_base` with the branch and SHA from the same PR observation as
+`remote_head`. A missing `review_base` in history returns `REVIEW_INCOMPLETE`.
+A base mismatch returns `EXTERNAL_PUSH`.
 the [completion invocation](comment-handling.md#success-gate-4d1) supplies these
 inputs and then applies the existing comment gate.
 

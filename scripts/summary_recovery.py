@@ -278,14 +278,18 @@ def observe_recovery(
             "EXTERNAL_PUSH",
             "checkout or PR head differs from the recorded review",
         )
+    history = state["history"]
+    reviewed_base = history[-1].get("review_base") if history else None
     if status == "EXTERNAL_PUSH":
-        reason = "checkout and PR head match the recorded review head again"
+        if reviewed_base is not None and _review_base(pr) != reviewed_base:
+            return Recovery("resume", status)
+        reason = "checkout and PR refs match the recorded review again"
         if state["iteration"] >= state["max_iterations"]:
             return Recovery("replace", "MAX_ITERATIONS", reason)
         return Recovery("continue", reason=reason)
     if status != "SUCCESS":
         return Recovery("resume", status)
-    if _review_base(pr) != state["history"][-1].get("review_base"):
+    if _review_base(pr) != reviewed_base:
         return Recovery("replace", "EXTERNAL_PUSH", "PR base differs from the reviewed base")
     if ci_error is not None:
         return Recovery("replace", "CI_STUCK", ci_error)
@@ -304,7 +308,7 @@ def observe_recovery(
             return Recovery("hold", reason="checkout origin no longer matches the PR repository")
         if not _checkout_matches(state, pr, reviewed_head):
             return Recovery("replace", "EXTERNAL_PUSH", "checkout changed during summary recovery")
-        if _review_base(pr) != state["history"][-1].get("review_base"):
+        if _review_base(pr) != reviewed_base:
             return Recovery("replace", "EXTERNAL_PUSH", "PR base changed during summary recovery")
         if comment_projection(comments) is None:
             error = comments.get("fetch_error") if isinstance(comments, dict) else None

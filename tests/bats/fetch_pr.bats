@@ -341,7 +341,18 @@ prepare_resume() {
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 
-@test "summary supersession refreshes the base before dispatching a full panel" {
+@test "an iteration reserved during head lookup ends setup locally" {
+  prepare_resume
+  export FETCH_TEST_NEW_STATE="${BATS_TEST_TMPDIR}/reserved.json"
+  jq '.iteration_reservation = "active-writer"' \
+    .git/pr-loop/state.json >"$FETCH_TEST_NEW_STATE"
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 15 && "$output" == *"reserved the iteration"* ]]
+  cmp "$FETCH_TEST_NEW_STATE" .git/pr-loop/state.json
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
+@test "summary supersession refreshes the base and reports the full-panel signal" {
   prepare_resume
   export FETCH_TEST_TRACE="${BATS_TEST_TMPDIR}/trace"
   jq '.loop_id = "successor" | .force_full_panel = true' .git/pr-loop/state.json > successor.json

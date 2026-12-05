@@ -288,7 +288,7 @@ JSON
 @test "an owned marker on a later page is updated and then reused" {
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [
-  [{"id":10,"user":{"login":"reviewer"},"body":"root"}],
+  [{"id":10,"user":{"login":"reviewer"},"body":"root"},{"id":56,"user":{"login":"other"},"body":"<!-- pr-review-loop-reply -->\nforeign","in_reply_to_id":10}],
   [{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nold body","in_reply_to_id":10}]
 ]
 JSON
@@ -301,6 +301,7 @@ JSON
     length == 1 and .[0] ==
       {method:"PATCH",endpoint:"repos/owner/repo/pulls/comments/55",body:$body}' "$MUTATION_LOG"
   jq -e --arg body "$expected" '.[][] | select(.id == 55) | .body == $body' "$REMOTE_COMMENTS"
+  jq -e 'any(.[][]; .id == 56 and .body == "<!-- pr-review-loop-reply -->\nforeign")' "$REMOTE_COMMENTS"
 
   run bash "$SCRIPT" owner repo 1 10 "$BODY"
   [ "$status" -eq 0 ]
@@ -480,7 +481,7 @@ EOF
 @test "print-existing returns the owned marker reply without writing" {
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [
-  [{"id":10,"user":{"login":"reviewer"},"body":"root"}],
+  [{"id":10,"user":{"login":"reviewer"},"body":"root"},{"id":56,"user":{"login":"other"},"body":"<!-- pr-review-loop-reply -->\nforeign","in_reply_to_id":10}],
   [{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nprior body","in_reply_to_id":10,"html_url":"https://github.com/owner/repo/pull/1#discussion_r55"}]
 ]
 JSON

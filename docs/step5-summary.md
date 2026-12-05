@@ -33,6 +33,7 @@ helper before returning, including for a dry-run scope split. Include the
 invocation’s reservation when it still owns the iteration.
 For a terminal decision from Step 4, pass `--from-iteration` so the locked
 admission still honors a scope abort that appeared during review.
+Pass `--allow-draft` on the initial publication when the invocation permits drafts.
 
 ```bash
 LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \

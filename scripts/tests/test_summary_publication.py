@@ -193,18 +193,22 @@ class Checkout:
         ]
 
     def environment(self, generation=None, reservation="", status="NO_PROGRESS", iteration=0):
-        return {
+        env = {
             **os.environ,
             "PATH": f"{self.bin}:{Path(sys.executable).parent}:{os.environ['PATH']}",
             "LOOP_IDENTITY": json.dumps(["o", "r", 1, generation or self.generation]),
             "LOOP_ITERATION": str(iteration),
             "LOOP_RESERVATION": reservation,
-            "TERMINAL_STATUS": status,
             "FIXTURE_REMOTE": str(self.remote),
             "FIXTURE_HEAD": self.head,
             "TMPDIR": str(self.root),
             "GIT_ALLOW_PROTOCOL": "file",
         }
+        if status is None:
+            env.pop("TERMINAL_STATUS", None)
+        else:
+            env["TERMINAL_STATUS"] = status
+        return env
 
     def run(
         self,
@@ -227,7 +231,7 @@ class Checkout:
         )
         return result
 
-    def publish(self, snapshot, text, **options):
+    def publish(self, snapshot, text, *, allow_draft=False, **options):
         body = self.root / "body.md"
         body.write_text(summary(text))
         return self.run(
@@ -237,11 +241,14 @@ class Checkout:
             str(body),
             "--summary-state",
             str(snapshot),
+            *(["--allow-draft"] if allow_draft else []),
             **options,
         )
 
     def recover(self, *args, **options):
-        return self.run("bash", "write_terminal_metric.sh", "--recover", *args, **options)
+        return self.run(
+            "bash", "write_terminal_metric.sh", "--recover", *args, status=None, **options
+        )
 
     def publish_replacement(self, result, text):
         snapshot = self.root / "replacement.json"
@@ -396,6 +403,17 @@ def test_first_approval_publication_rechecks_the_reviewed_base(checkout):
     assert recovery["state"]["pending_summary"]["replacement"]["status"] == "EXTERNAL_PUSH"
 
 
+def test_initial_approval_can_publish_with_the_draft_opt_in(checkout):
+    snapshot = approval_snapshot(checkout)
+    checkout.set_remote(draft=True, rollup=rollup())
+    expect(
+        checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1, allow_draft=True),
+        0,
+    )
+    assert checkout.remote_data()["comment"]["body"] == summary("CI is green.")
+    assert checkout.metrics() == ["SUCCESS"]
+
+
 def test_pending_summary_statuses_match_publication_routes():
     schema = json.loads(pr_loop_state.STATE_SCHEMA_PATH.read_text())
     declared = schema["properties"]["pending_summary"]["properties"]["status"]["enum"]
@@ -467,6 +485,29 @@ def test_failed_gh_launch_leaves_summary_retryable(checkout, monkeypatch):
     with pytest.raises(SummaryError, match="GitHub CLI did not start"):
         _publish_pending(str(checkout.state), state, allow_draft=False)
     assert checkout.saved()["pending_summary"] == {"status": "NO_PROGRESS", "body": summary("new")}
+
+
+def test_failed_attempt_clear_preserves_the_rejection_diagnostic(checkout, monkeypatch):
+    checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("new")})
+    put_state = pr_loop_state.write_state_file
+
+    def fail_clear(path, state):
+        if "attempt" not in state["pending_summary"]:
+            raise pr_loop_state.StateValidationError("storage is full")
+        put_state(path, state)
+
+    monkeypatch.setattr(pr_loop_state, "authenticated_user", lambda: "fixture")
+    monkeypatch.setattr(pr_loop_state, "find_summary", lambda *args: None)
+    monkeypatch.setattr(pr_loop_state, "write_state_file", fail_clear)
+
+    def reject(*args):
+        raise summary_comment.MutationRejected("GitHub rejected the summary write (HTTP 422)")
+
+    monkeypatch.setattr(pr_loop_state, "write_summary", reject)
+    with pytest.raises(SummaryError) as error:
+        _publish_pending(str(checkout.state), checkout.saved(), allow_draft=False)
+    attempt = checkout.saved()["pending_summary"]["attempt"]
+    assert all(text in str(error.value) for text in ["HTTP 422", attempt["id"], "storage is full"])
 
 
 @pytest.mark.parametrize("owned", [False, True])
@@ -578,6 +619,17 @@ def test_existing_external_push_summary_can_retry_from_a_dirty_checkout(checkout
     assert (checkout.repo / "untracked").read_text() == "existing work"
 
 
+def test_existing_external_push_summary_retries_while_the_base_still_differs(checkout):
+    snapshot = approval_snapshot(checkout, max_iterations=2)
+    checkout.set_remote(mode="rejected", base_sha="2" * 40)
+    expect(checkout.publish(snapshot, "PR base changed", status="EXTERNAL_PUSH", iteration=1), 16)
+    checkout.set_remote(mode="ok")
+    result = json.loads(expect(checkout.recover(iteration=1), 0))
+    assert result["action"] == "complete" and result["terminal_status"] == "EXTERNAL_PUSH"
+    assert checkout.remote_data()["comment"]["body"] == summary("PR base changed")
+    assert checkout.metrics() == ["EXTERNAL_PUSH"]
+
+
 def test_cleared_checkout_failure_does_not_replay_external_push(checkout):
     snapshot = checkout.save_state()
     untracked = checkout.repo / "temporary"
@@ -645,7 +697,8 @@ def test_last_iteration_retries_success_and_refreshes_ci_wording(checkout):
     )
     checkout.set_remote(mode="ok", rollups=[None] * 5 + [rollup()])
     expect(checkout.run("bash", "fetch_pr.sh", "o", "r", "1", iteration=1), 16)
-    expect(checkout.recover("--interval", "0", iteration=1), 0)
+    completed = json.loads(expect(checkout.recover("--interval", "0", iteration=1), 0))
+    assert completed == {"action": "complete", "terminal_status": "SUCCESS", "reason": ""}
     assert checkout.remote_data()["comment"]["body"] == summary("CI is green.")
     assert checkout.metrics() == ["SUCCESS"]
 

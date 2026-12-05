@@ -191,6 +191,7 @@ EOF
   grep -Fq 'For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting.' <<<"$contract"
   grep -Fq 'Use the retained `LOOP_IDENTITY` from setup.' <<<"$summary"
   grep -Fq 'at a different iteration, report locally. Use the returned `state` snapshot' <<<"$summary"
+  grep -Fq 'Pass `--allow-draft` on the initial publication when the invocation permits drafts.' <<<"$summary"
   local recipe
   recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Terminal metric write (mandatory)")
   grep -Fq 'LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION"' <<<"$recipe"
@@ -301,6 +302,15 @@ PY
     COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
   [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
   jq -e '.terminal_status == "EXTERNAL_PUSH" and .reason == "PR base changed after review"' <<<"$output"
+
+  jq 'del(.history[-1].review_base)' .git/pr-loop/state.json > "$BATS_TEST_TMPDIR/legacy-state.json"
+  cp "$BATS_TEST_TMPDIR/legacy-state.json" .git/pr-loop/state.json
+  run env REVIEWED_HEAD="$head" BASE_SHA=1111111111111111111111111111111111111111 SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
+    LOOP_IDENTITY='["owner","repo",1,null]' LOOP_RESERVATION=writer \
+    PR_NUMBER=1 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
+    COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+  [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
+  jq -e '.terminal_status == "REVIEW_INCOMPLETE" and .reason == "missing reviewed PR base"' <<<"$output"
 }
 
 @test "the completion recipe captures failing lookups and checker diagnostics" {
