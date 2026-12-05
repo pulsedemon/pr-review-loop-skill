@@ -2,14 +2,21 @@
 
 load test_helper
 
-@test "docs/step5-summary.md pins the single marker-tagged summary comment rule" {
-  grep -q '<!-- pr-review-loop-summary -->' "${REPO_ROOT}/docs/step5-summary.md"
-  grep -q 'never post multiple summary comments' "${REPO_ROOT}/docs/step5-summary.md"
+@test "SKILL.md Step 5 pins the single marker-tagged summary comment rule" {
+  grep -q '<!-- pr-review-loop-summary -->' "${REPO_ROOT}/SKILL.md"
+  grep -q 'never post multiple summary comments' "${REPO_ROOT}/SKILL.md"
 }
 
 @test "docs/step5-summary.md routes scope_split_recommended to split addendum" {
   grep -q 'SCOPE_SPLIT_RECOMMENDED' "${REPO_ROOT}/docs/step5-summary.md"
   grep -q 'summary_split_addendum.md' "${REPO_ROOT}/docs/step5-summary.md"
+}
+
+@test "Step 5 uses the routing table for terminal statuses from any step" {
+  local section
+  section=$(awk '/^### Step 5:/ { found=1; next } found && /^## / { exit } found' "${REPO_ROOT}/SKILL.md")
+  [[ "$section" == *'Run Step 5 on every terminal status.'* ]]
+  [[ "$section" == *'(docs/step5-summary.md#terminal-status-routing)'* ]]
 }
 
 @test "summary_split_addendum.md keeps the required split headings and move-not-recreate text" {

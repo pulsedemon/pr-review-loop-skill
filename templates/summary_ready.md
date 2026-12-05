@@ -13,7 +13,7 @@ All review checks pass. <CI is green. | No CI checks were found on this PR.>
 - <file:line> — <summary>
 - <file:line> — <summary>
 
-**Deferred (out-of-scope suggestions, left as questions for the author):**
+**Deferred (left as questions for the author):**
 
 - <file:line> — <summary>
 - <file:line> — <summary>

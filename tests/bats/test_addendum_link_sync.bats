@@ -11,7 +11,7 @@
 # the manifest. It does NOT pin the per-persona links, which is the half that
 # actually delivers the rules to the reviewer. This file pins those.
 #
-# Four addendums are covered:
+# Covered addendums:
 #
 #   _working_tree_addendum.md: every panel persona AND the adversary. The
 #     adversary is not in `panel:`, so a panel-driven loop misses it; it gets
@@ -24,6 +24,7 @@
 #   _output_addendum.md: every panel persona AND the adversary, linked
 #     from `## Output`. Its key lists restate reviewers/output.schema.json, so
 #     they are compared with the schema here.
+#   _context_addendum.md: the panel personas with a shared context procedure.
 
 load test_helper
 
@@ -31,6 +32,7 @@ WORKING_TREE_ADDENDUM="_working_tree_addendum.md"
 HUMAN_COMMENTS_ADDENDUM="_human_comments_addendum.md"
 LOOP_HISTORY_ADDENDUM="_loop_history_addendum.md"
 OUTPUT_ADDENDUM="_output_addendum.md"
+CONTEXT_ADDENDUM="_context_addendum.md"
 
 # Maximum non-blank line count for a persona's "## Working tree" section.
 # The stub is the heading plus a one-line pointer. The cap exists because a
@@ -101,7 +103,7 @@ _resolve_link() {
   declared=$(python3 "${SCRIPTS}/personas_manifest.py" --list addendums)
 
   local a
-  for a in "$WORKING_TREE_ADDENDUM" "$HUMAN_COMMENTS_ADDENDUM" "$LOOP_HISTORY_ADDENDUM" "$OUTPUT_ADDENDUM"; do
+  for a in "$WORKING_TREE_ADDENDUM" "$HUMAN_COMMENTS_ADDENDUM" "$LOOP_HISTORY_ADDENDUM" "$OUTPUT_ADDENDUM" "$CONTEXT_ADDENDUM"; do
     grep -qxF "$a" <<<"$declared" || {
       echo "$a is not declared in reviewers/personas.yaml addendums:"
       echo "manifest addendums: $declared"
@@ -428,4 +430,27 @@ _resolve_link() {
     echo "output addendum no longer rules out a top-level summary"
     return 1
   }
+}
+
+@test "addendums: the untuned panel personas link the context addendum instead of a copy" {
+  local p f section resolved nonblank
+  local expected="${REPO_ROOT}/reviewers/${CONTEXT_ADDENDUM}"
+  for p in comments correctness performance readability requirements security tests; do
+    f="${REPO_ROOT}/reviewers/${p}.md"
+    section=$(_extract_section "$f" "## Context gathering")
+    resolved=$(_resolve_link "$f" "$section" "$CONTEXT_ADDENDUM")
+    [[ "$resolved" = "$expected" ]] || {
+      echo "context link in $f resolves to '$resolved', expected '$expected'"
+      return 1
+    }
+    nonblank=$(echo "$section" | grep -cE '\S' || true)
+    [[ "$nonblank" -le 2 ]] || {
+      echo "Context gathering section in $f has $nonblank non-blank lines, cap is 2"
+      return 1
+    }
+    ! grep -qE '^## Procedure(:| —) context-gathering' "$f" || {
+      echo "$f links ${CONTEXT_ADDENDUM} and still carries the old inline section"
+      return 1
+    }
+  done
 }

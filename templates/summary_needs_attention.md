@@ -18,7 +18,7 @@
 
 - <file:line> — <summary>
 
-**Deferred (out-of-scope suggestions):**
+**Deferred (left as questions for the author):**
 
 - <file:line> — <summary>
 
