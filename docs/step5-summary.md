@@ -133,6 +133,8 @@ Body lives in `templates/summary_needs_attention.md`. Render verbatim, substitut
 > Example of a promoted-item bullet:
 > `- src/auth.ts:42 — missing audit log on login — Promoted from suggestion (agreed by 2 personas)`
 
+For `TESTS_REGRESSED`, use the lead sentence to identify the discarded edit. Under outstanding blockers, keep the original unresolved finding and list each local check that still failed or did not run, with its last diagnostic. Keep remote CI in the CI status field. Exclude reverted fixes from addressed items.
+
 ## Additional section: `SCOPE_SPLIT_RECOMMENDED` only
 
 When the terminal status is `SCOPE_SPLIT_RECOMMENDED`, the needs-attention body's lead sentence is "This PR exceeds the configured size threshold (\<new_loc_total\> new LOC vs. threshold \<threshold\>) and was paused so the changes can be moved into smaller PRs." Replace the `Outstanding blockers` / `CI status` / `Iterations completed` / `Suggestions` / `Deferred` / `Nits` sections with the body in `templates/summary_split_addendum.md`: the whole run of finding sections, since no review has run yet.

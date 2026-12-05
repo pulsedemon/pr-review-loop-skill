@@ -209,3 +209,8 @@ scenarios:
       without loop_history and leaving it out in three runs with it, while still raising a real
       control defect. dated host runs record loop_history delivery and a SETUP_ERROR stop before
       any reviewer launch on a malformed demoted record.
+  - number: 33
+    file: 33-local-validation-recovery.md
+    title: Recover a local validation failure
+    tier: manual_validated
+    reason: Dated host runs record the validation results and Git heads for each recovery outcome.
