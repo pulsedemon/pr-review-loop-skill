@@ -55,13 +55,21 @@ trap 'rm -f "$GH_ERR"' EXIT
 
 # process check output even when gh reports a nonzero status.
 RAW_CHECKS=$(gh pr checks "$PR" --json name,link,bucket 2>"$GH_ERR") || true
-if [[ -z "$RAW_CHECKS" ]]; then
+if [[ "$RAW_CHECKS" != *[![:space:]]* ]]; then
   echo "ERROR: could not read checks for PR #$PR (gh returned no JSON)." >&2
   cat "$GH_ERR" >&2 || exit 1
   exit 5
 fi
-LINK=$(printf '%s' "$RAW_CHECKS" |
-  jq -r --arg n "$CHECK_NAME" '[.[] | select(.name==$n and (.bucket=="fail" or .bucket=="cancel"))] | .[0].link // empty') || exit 1
+LINK=$(jq -sr --arg n "$CHECK_NAME" '
+  if length == 1 and (.[0] | type) == "array" then .[0]
+  else error("expected one check array")
+  end
+  | map(select(.name == $n and (.bucket == "fail" or .bucket == "cancel")))
+  | .[0].link // empty
+' <<<"$RAW_CHECKS") || {
+  cat "$GH_ERR" >&2 || true
+  exit 1
+}
 
 if [[ -z "$LINK" ]]; then
   echo "ERROR: no check named '$CHECK_NAME' found on PR #$PR." >&2
@@ -79,18 +87,15 @@ if [[ -z "$RUN_ID" ]]; then
   exit 3
 fi
 
+LOG_ARGS=("$RUN_ID" --log-failed)
 if [[ -n "$JOB_ID" ]]; then
-  if ! LOG=$(gh run view "$RUN_ID" --log-failed --job "$JOB_ID" 2>"$GH_ERR"); then
-    echo "ERROR: gh run view failed for run=$RUN_ID job=$JOB_ID" >&2
-    cat "$GH_ERR" >&2
-    exit 4
-  fi
+  LOG_ARGS+=(--job "$JOB_ID")
 else
   echo "WARN: no job ID in check link for '$CHECK_NAME'; returning last $LINES lines across all failed jobs in run $RUN_ID." >&2
-  if ! LOG=$(gh run view "$RUN_ID" --log-failed 2>"$GH_ERR"); then
-    echo "ERROR: gh run view failed for run=$RUN_ID" >&2
-    cat "$GH_ERR" >&2
-    exit 4
-  fi
+fi
+if ! LOG=$(gh run view "${LOG_ARGS[@]}" 2>"$GH_ERR"); then
+  echo "ERROR: gh run view failed for run=$RUN_ID${JOB_ID:+ job=$JOB_ID}" >&2
+  cat "$GH_ERR" >&2 || exit 1
+  exit 4
 fi
 printf '%s\n' "$LOG" | tail -n "$LINES"

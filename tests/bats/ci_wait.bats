@@ -12,6 +12,12 @@ setup() {
   [[ "$status" -eq 0 ]]
 }
 
+@test "skipped checks use the GitHub CLI skipping bucket" {
+  stub_cmd gh 'echo "[{\"name\":\"build\",\"state\":\"SKIPPED\",\"bucket\":\"skipping\",\"link\":\"\"}]"'
+  run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 0 && "$output" == *"total=1 pending=0 failed=0"* ]]
+}
+
 @test "any failed check returns 1" {
   stub_cmd gh 'echo "[{\"name\":\"build\",\"state\":\"FAILURE\",\"bucket\":\"fail\",\"link\":\"https://x\"}]"'
   run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
@@ -78,6 +84,14 @@ JSON'
   [[ "$status" -eq 0 && -z "$stderr" && -e "$CI_POLL_LOG" ]]
 }
 
+@test "a failed checkout diagnostic read keeps the setup exit before polling" {
+  stub_cmd gh 'echo "unexpected poll"; exit 99'
+  stub_cmd git 'echo "fatal: checkout unavailable" >&2; exit 128'
+  stub_cmd cat 'echo "ci checkout diagnostic read failed" >&2; exit 1'
+  run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 3 && "$output" == "ci checkout diagnostic read failed" ]]
+}
+
 @test "CI saves the check snapshot from a Git metadata directory" {
   stub_cmd gh 'echo "[{\"name\":\"build\",\"state\":\"SUCCESS\",\"bucket\":\"pass\",\"link\":\"\"}]"'
   cd .git
@@ -110,6 +124,44 @@ JSON'
   [[ ! -e .git/pr-loop/last_ci_status.json ]]
 }
 
+@test "invalid check output reports both parser and gh diagnostics" {
+  stub_cmd gh '
+    printf "%s\n" "$CI_RESPONSE"
+    echo "ci lookup interrupted" >&2
+    exit 1
+  '
+  CI_RESPONSE='[' run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 3 && "$output" == *"parse error"* && "$output" == *"ci lookup interrupted"* ]]
+  [[ ! -e .git/pr-loop/last_ci_status.json ]]
+
+  local response
+  for response in '{}' '[] []'; do
+    CI_RESPONSE="$response" run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+    [[ "$status" -eq 3 && "$output" == *"expected one check array"* ]]
+    [[ ! -e .git/pr-loop/last_ci_status.json ]]
+  done
+
+  CI_RESPONSE='[{"name":"build"}]' run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 3 && "$output" == *"unrecognized check bucket"* ]]
+  [[ ! -e .git/pr-loop/last_ci_status.json ]]
+}
+
+@test "failed-check formatting errors use the setup exit" {
+  export CI_REAL_JQ
+  CI_REAL_JQ=$(command -v jq)
+  stub_cmd gh 'echo "[{\"name\":\"build\",\"bucket\":\"fail\",\"link\":\"https://x\"}]"; exit 1'
+  stub_cmd jq '
+    if [[ "$1" == -r ]]; then
+      echo "ci failed-check formatting failed" >&2
+      exit 5
+    fi
+    exec "$CI_REAL_JQ" "$@"
+  '
+  run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 3 && "$output" == *"total=1 pending=0 failed=1"* ]]
+  [[ "$output" == *"ci failed-check formatting failed"* ]]
+}
+
 @test "failed check alongside a pending check returns 1 (not a timeout)" {
   stub_cmd gh 'echo "[{\"name\":\"build\",\"state\":\"FAILURE\",\"bucket\":\"fail\",\"link\":\"https://x\"},{\"name\":\"lint\",\"state\":\"IN_PROGRESS\",\"bucket\":\"pending\",\"link\":\"\"}]"'
   run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
@@ -125,6 +177,20 @@ JSON'
   [[ "$status" -eq 0 ]]
   run jq -e '.error | contains("HTTP 401")' .git/pr-loop/last_ci_status.json
   [[ "$status" -eq 0 ]]
+}
+
+@test "whitespace from a failed poll preserves the complete gh diagnostic" {
+  stub_cmd gh 'printf " \t\n"; printf "%s\n" "lookup failed \\connection closed" >&2; exit 1'
+  run bash -O xpg_echo "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 5 && "$output" == *'lookup failed \connection closed'* ]]
+  jq -e '.status == "gh_error"' .git/pr-loop/last_ci_status.json
+}
+
+@test "a formatted empty array uses the no-checks route" {
+  stub_cmd gh 'printf "[  ]\n"'
+  run bash "${SCRIPTS}/ci_wait.sh" 42 30 0
+  [[ "$status" -eq 4 && "$output" == *"no checks registered after 5 consecutive polls"* ]]
+  jq -e '.status == "no_checks"' .git/pr-loop/last_ci_status.json
 }
 
 @test "a failed gh-error summary build returns a setup error without writing a snapshot" {

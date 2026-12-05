@@ -73,16 +73,10 @@ while true; do
   fi
 
   # process check output even when gh reports a nonzero status.
-  if ! RAW=$(gh pr checks "$PR" ${REPO_FLAG[@]+"${REPO_FLAG[@]}"} --json name,state,bucket,link 2>"$COMMAND_ERR") && [[ -z "$RAW" ]]; then
+  if ! RAW=$(gh pr checks "$PR" ${REPO_FLAG[@]+"${REPO_FLAG[@]}"} --json name,state,bucket,link 2>"$COMMAND_ERR") && [[ "$RAW" != *[![:space:]]* ]]; then
     ERR_TEXT=$(cat "$COMMAND_ERR") || exit 3
-    if printf '%s' "$ERR_TEXT" | grep -qi 'no checks reported'; then
-      # `gh pr checks` exits non-zero with an empty stdout and a "no checks
-      # reported on the '<branch>' branch" stderr when the PR has zero checks.
-      # That is not a gh error — feed it into the empty-poll path so the
-      # documented "no checks registered" exit (4) can fire instead of a
-      # spurious gh_error exit (5).
-      RAW="[]"
-    else
+    # gh reports an empty check list on stderr.
+    if ! printf '%s' "$ERR_TEXT" | grep -qi 'no checks reported'; then
       echo "ERROR: gh pr checks failed:" >&2
       printf '%s\n' "$ERR_TEXT" >&2
       GH_ERROR_SUMMARY=$(jq -n --arg e "$ERR_TEXT" '{status:"gh_error", error:$e}') || exit 3
@@ -91,7 +85,28 @@ while true; do
     fi
   fi
 
-  if [[ -z "${RAW:-}" || "$RAW" == "[]" ]]; then
+  [[ "$RAW" == *[![:space:]]* ]] || RAW='[]'
+  COUNTS=$(jq -sr '
+    if length == 1 and (.[0] | type) == "array" then .[0]
+    else error("expected one check array")
+    end
+    | map(.bucket)
+    | if all(.[]; IN("pass", "skipping", "pending", "fail", "cancel")) then .
+      else error("unrecognized check bucket")
+      end
+    | [
+        length,
+        (map(select(. == "pending")) | length),
+        (map(select(. == "fail" or . == "cancel")) | length)
+      ]
+    | @tsv
+  ' <<<"$RAW") || {
+    cat "$COMMAND_ERR" >&2 || true
+    exit 3
+  }
+  IFS=$'\t' read -r TOTAL PENDING FAILED <<<"$COUNTS"
+
+  if ((TOTAL == 0)); then
     empty_polls=$((empty_polls + 1))
     if ((empty_polls >= MAX_EMPTY_POLLS)); then
       echo "ERROR: no checks registered after ${empty_polls} consecutive polls." >&2
@@ -103,10 +118,6 @@ while true; do
     continue
   fi
   empty_polls=0
-
-  PENDING=$(jq '[.[] | select(.bucket=="pending")] | length' <<<"$RAW") || exit 3
-  FAILED=$(jq '[.[] | select(.bucket=="fail" or .bucket=="cancel")] | length' <<<"$RAW") || exit 3
-  TOTAL=$(jq 'length' <<<"$RAW") || exit 3
 
   echo "CI: total=$TOTAL pending=$PENDING failed=$FAILED (${ELAPSED}s elapsed)"
 

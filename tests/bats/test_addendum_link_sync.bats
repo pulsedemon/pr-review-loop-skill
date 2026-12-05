@@ -129,6 +129,15 @@ EOF
   [[ "$status" -ne 0 && "$output" == *FileNotFoundError* ]]
 }
 
+@test "a link in a heading belongs to that section" {
+  local source="${BATS_TEST_TMPDIR}/heading-link.md" target="${BATS_TEST_TMPDIR}/rules.md"
+  touch "$target"
+  printf '%s\n' '## [Context gathering](rules.md)' >"$source"
+  local expected="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/rules.md"
+  [[ "$(resolve_markdown_link "$source" rules.md "## Context gathering")" == "$expected" ]]
+  [[ "$(resolve_markdown_link "$source" rules.md)" == "$expected" ]]
+}
+
 @test "the resolver uses the destination of a complete Markdown link" {
   local source="${BATS_TEST_TMPDIR}/links.md"
   local addendum="_context_addendum.md" expected input resolved

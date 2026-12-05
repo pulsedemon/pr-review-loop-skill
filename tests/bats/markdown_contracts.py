@@ -150,11 +150,11 @@ def links(*files):
         for block, tokens in active_blocks(read_blocks(file)):
             if block.type == "heading_open" and block.level == 0 and block.tag in {"h1", "h2"}:
                 heading = "#" * int(block.tag[1:]) + " "
-            elif block.type == "inline" and heading:
-                if title := label(tokens):
-                    section = heading + title
-                heading = ""
             elif block.type == "inline":
+                if heading:
+                    if title := label(tokens):
+                        section = heading + title
+                    heading = ""
                 for token in tokens:
                     if token.type != "link_open":
                         continue

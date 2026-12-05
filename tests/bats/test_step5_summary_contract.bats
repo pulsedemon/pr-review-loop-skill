@@ -40,6 +40,12 @@ _summary_routing_instruction() {
   jq -er --arg status "$1" '.[$status]' "$ROUTING_INDEX"
 }
 
+@test "Sonar routes its log fallback through the shared fetch exit convention" {
+  local fallback
+  fallback=$(read_markdown_section "${REPO_ROOT}/ci-integrations/sonar.md" "## Exit-code fallbacks")
+  [[ "$fallback" == *'](../docs/ci-conversion.md#fetch-helper-exit-convention) to every fetch, including the log fallback below.'* ]]
+}
+
 @test "terminal routing rejects a formatted duplicate status in a grouped row" {
   local fixture="${BATS_TEST_TMPDIR}/routing.md"
   cat >"$fixture" <<'EOF'

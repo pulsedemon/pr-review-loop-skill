@@ -114,7 +114,7 @@ Each iteration bullet describes that iteration's merged review result from its `
 
 Pick the CI sentence from this iteration's `ci_status`: `"success"` renders `CI is green.`; `"skipped"` renders `No CI checks were found on this PR.` `SUCCESS` is reachable with `ci_status: "skipped"` when `ci_wait.sh` exits 4 (no checks ever registered), so claiming green there would assert a check that never ran.
 
-One more case renders the same neutral sentence: `ci_wait.sh` also exits 0 when every registered check concluded as `skip` (its exit-0 contract is "all checks passed **or only skipped**"), which records `ci_status: "success"`. Before rendering green, read the buckets it wrote to `<git-dir>/pr-loop/last_ci_status.json`; if none is `pass`, nothing actually ran and the neutral sentence is the honest one.
+One more case renders the same neutral sentence: `ci_wait.sh` also exits 0 when every registered check has bucket `skipping` (its exit-0 contract is "all checks passed **or only skipped**"), which records `ci_status: "success"`. Before rendering green, read the buckets it wrote to `<git-dir>/pr-loop/last_ci_status.json`; if none is `pass`, use the neutral sentence.
 
 ## Template: not merge-ready (every other status that posts a comment)
 
