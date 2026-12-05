@@ -50,7 +50,7 @@ For PRs at or under the threshold with `pr_scope=auto` (and whenever `pr_scope=f
 - **dry_run** (optional, default `false`): run reviewers only, skip commit/push
 - **approvers_required** (optional, default `all`): which reviewer personas must approve (`all` or a comma-separated subset)
 - **allow_draft** (optional, default `false`): allow the loop to run against a draft PR
-- **pr_scope** (optional, default `auto`): controls the PR-scope check in Step 3.5. `auto` runs the LOC count and only prompts the user if total new LOC exceeds `max_new_loc`. `false` skips both the count and the prompt entirely. `true` runs the count and prompts/spawns the agent unconditionally (useful for testing).
+- **pr_scope** (optional, default `auto`): controls the PR-scope check in Step 3.5. `auto` runs the LOC count and only prompts the user if total new LOC exceeds `max_new_loc`. `false` skips both the count and the prompt entirely. `true` runs the count and offers the scope review at any size. [Step 3.5](#step-35-pr-scope-check-optional) governs the opt-in.
 - **max_new_loc** (optional, default `1000`): new-LOC threshold for the Step 3.5 check.
 - **suggestion_promotion_threshold** (optional, default `0`): multi-source promotion threshold for §4c. See [`docs/synthesis.md#synthesis-knobs`](docs/synthesis.md#synthesis-knobs).
 - **adversary_promotion** (optional, default `false`): whether an adversary endorsement promotes a matched panel suggestion. See [`docs/adversary.md#adversary-knobs`](docs/adversary.md#adversary-knobs).
@@ -111,7 +111,7 @@ Record the PR metadata. Abort if:
 
 ### Step 2: Verify repo + clean working tree; switch to PR branch
 
-Operates in-place in the user's current checkout. Run `bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>`. The script refuses if cwd isn't a git repo, if `origin` doesn't match `<owner>/<repo>`, or if the working tree has uncommitted/staged changes; on an unfinished run it first checks recorded state against the local and fetched remote heads, refusing any mismatch. Resume requires the recorded branch and never checks out or fast-forwards. Exits 12, 13, and 14 route to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`; exit 8 routes to `SETUP_ERROR`. On a fresh run it fetches `origin`, switches to the PR's head branch (via `gh pr checkout`), and fast-forwards if already there. The skill operates in the repo root for all subsequent steps. It does NOT create a worktree and does NOT clone elsewhere.
+Operates in-place in the user's current checkout. Run `bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>`. The script refuses if cwd isn't a git repo, if `origin` doesn't match `<owner>/<repo>`, or if the working tree has uncommitted/staged changes; on an unfinished run it first checks recorded state against the local and fetched remote heads, refusing any mismatch. Resume requires the recorded branch and never checks out or fast-forwards. Exits 12, 13, and 14 route to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`; exit 8 routes to `SETUP_ERROR`. Report the captured exit-12 reason in the session and keep the Step 5 comment limited to the verified outcome. On a fresh run it fetches `origin`, switches to the PR's head branch (via `gh pr checkout`), and fast-forwards if already there. The skill operates in the repo root for all subsequent steps. It does NOT create a worktree and does NOT clone elsewhere.
 
 ### Step 3: Initialize loop state
 
@@ -135,7 +135,7 @@ If `<git-dir>/pr-loop/state.json` already exists when the orchestrator starts (a
 
 ### Step 4: Iteration loop
 
-Before every iteration, send `{"phase":"entry"}` to `scripts/check_exit_conditions.py --state "$(git rev-parse --git-dir)/pr-loop/state.json"`. A terminal decision goes to Step 5 before context gathering or agent dispatch. `state.iteration` counts completed iterations; the active iteration is that value plus one.
+Before every iteration, resolve `<state.json>` to the saved state file using a checked `git rev-parse --git-dir` call. Send `{"phase":"entry"}` to `scripts/check_exit_conditions.py --state <state.json>`. Capture a failed lookup or checker call for `SETUP_ERROR`. A terminal decision goes to Step 5 before context gathering or agent dispatch. `state.iteration` counts completed iterations; the active iteration is that value plus one.
 
 #### 4a. Gather context for this iteration
 
@@ -143,7 +143,7 @@ Before every iteration, send `{"phase":"entry"}` to `scripts/check_exit_conditio
 - Diff against base: `git diff origin/<base>...HEAD`
 - Changed files: `git diff --name-only origin/<base>...HEAD`
 - Full PR body + linked tickets (parse URLs/keys from body: JIRA like `ABC-123`, GitHub issues like `#45`)
-- PR comments for the panel: fetch the complete envelope and run its comments-phase entry decision before selection. A failed fetch exits `REVIEW_INCOMPLETE`; `continue_full_panel` overrides delta selection. Persist the original reviewed envelope only through §4i. Canonical fetch, comparison, disposition, reply, append, and completion mechanics: [`docs/comment-handling.md`](docs/comment-handling.md). The §4d.0 adversary does not receive `human_comments`.
+- PR comments for the panel: fetch the complete envelope and run its comments-phase entry decision before selection. Use the [fetch exit rules](docs/comment-handling.md#fetch-envelope) for failures. `continue_full_panel` overrides delta selection. Persist the original reviewed envelope only through §4i. Canonical fetch, comparison, disposition, reply, append, and completion mechanics: [`docs/comment-handling.md`](docs/comment-handling.md). The §4d.0 adversary does not receive `human_comments`.
 - After the entry decisions, compute `loop_history` once with `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>`. On failure, capture stderr for Step 5 and exit `SETUP_ERROR` before dispatching any gate or panel reviewer.
 
 #### 4a.1. Delta-gate pre-pass (iterations ≥ 2)
@@ -218,7 +218,7 @@ bash "$SKILL_ROOT/scripts/ci_wait.sh" <pr_number> 2> <diagnostic_file>
 
 - **Exit code 0 (CI green) or 4 (no checks):** when §4e has required fixes pending, continue through its budget check. Otherwise invoke §4i on its no-commit path with `ci_status: "success"` or `"skipped"`, respectively. Then run the [completion gate](docs/comment-handling.md#success-gate-4d1) with fresh comments and head observations. Only its complete result permits `SUCCESS`; changed feedback starts a full-panel iteration within budget.
 - **Exit code 1 (CI failed):** convert failed checks into synthetic blockers, then continue through §4e's budget check.
-- **Exit codes 2 or 5:** exit `CI_STUCK`. **Exit code 3:** exit `SETUP_ERROR`. Mapping: [`docs/ci-conversion.md`](docs/ci-conversion.md).
+- **Exit codes 2 or 5:** report the captured failure in the session and exit `CI_STUCK`. **Exit code 3:** exit `SETUP_ERROR`. Mapping: [`docs/ci-conversion.md`](docs/ci-conversion.md).
 
 Pass this visit's failed check names to `scripts/check_exit_conditions.py`; exit `CI_STUCK` → Step 5 when it returns that `terminal_status`. The loop does **not** wait for CI on every iteration, only here, when the reviewer panel has nothing left to flag. Mechanics: [`docs/exit-conditions.md`](docs/exit-conditions.md#ci_stuck).
 
@@ -228,7 +228,7 @@ Convert each failed check per [`docs/ci-conversion.md`](docs/ci-conversion.md). 
 
 #### 4e. Apply changes
 
-Before editing, send `{"phase":"edit","iteration":N}` to `scripts/check_exit_conditions.py --state "$(git rev-parse --git-dir)/pr-loop/state.json"`. A terminal decision goes to Step 5. This check also covers blockers introduced by the adversary or CI. The last permitted iteration may approve, but cannot apply edits requiring another review.
+Before editing, send `{"phase":"edit","iteration":N}` to `scripts/check_exit_conditions.py --state <state.json>` using the checked state path. Capture a checker failure for `SETUP_ERROR`. A terminal decision goes to Step 5. This check also covers blockers introduced by the adversary or CI. The last permitted iteration may approve, but cannot apply edits requiring another review.
 
 - Record the pre-edit SHA: `PRE_EDIT_SHA=$(git rev-parse HEAD)`. Track the paths and hunks this iteration changes, including files it creates, so Step 4f can undo its edits safely.
 

@@ -65,19 +65,19 @@ Only runs when §4d.0 returned findings. Invoke `scripts/promote_findings.py` on
 Set `SYNTHESIS_DIAGNOSTIC` to a private temporary file.
 
 ```bash
-set -euo pipefail
+set -eu
 {
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
-  python3 "$SKILL_ROOT/scripts/pr_loop_state.py" validate-addressed <<<"$panel_addressed" &&
-  jq --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjson dem "$demoted" \
+  python3 "$SKILL_ROOT/scripts/pr_loop_state.py" validate-addressed <<<"$panel_addressed"
+  SYNTHESIS_INPUT=$(jq -e --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjson dem "$demoted" \
     '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, earlier_demoted:[.history | if type == "array" then .[] else error("history must be an array") end | if type == "object" then select(has("demoted")) else error("history entry must be an object") end | .demoted]}' \
-    "$LOOP_GIT_DIR/pr-loop/state.json" \
-    | python3 "$SKILL_ROOT/scripts/promote_findings.py" \
-    | jq --argjson addressed "$panel_addressed" '.addressed += ($addressed | map(strings))'
+    "$LOOP_GIT_DIR/pr-loop/state.json")
+  PROMOTED_FINDINGS=$(python3 "$SKILL_ROOT/scripts/promote_findings.py" <<<"$SYNTHESIS_INPUT")
+  jq --argjson addressed "$panel_addressed" '.addressed += ($addressed | map(strings))' <<<"$PROMOTED_FINDINGS"
 } 2> "$SYNTHESIS_DIAGNOSTIC"
 ```
 
-Pass the §4c `addressed` array as `panel_addressed`, including `[]` when empty. Validate the complete array before retaining its string notes alongside the recomputed promotions. If validation or the promotion pipeline fails, capture stderr for Step 5 and exit `SETUP_ERROR` before using the result.
+Pass the §4c `addressed` array as `panel_addressed`, including `[]` when empty. Validate the complete array before retaining its string notes alongside the recomputed promotions. If any command fails, pass its exit code and captured stderr to Step 5 and exit `SETUP_ERROR` before using the result.
 
 The script:
 

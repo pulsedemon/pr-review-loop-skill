@@ -187,8 +187,8 @@ EOF
   grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
   [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return.' ]]
   grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
-  grep -Fq 'If validation or the promotion pipeline fails, capture stderr for Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"
-  grep -Fxq -- '- Any nonzero status: capture stderr from the pipeline for Step 5 and exit `SETUP_ERROR`.' <<<"$synthesis"
+  grep -Fq 'If any command fails, pass its exit code and captured stderr to Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"
+  grep -Fxq -- '- Any nonzero status: pass the exit code and captured stderr to Step 5 and exit `SETUP_ERROR`.' <<<"$synthesis"
   push=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "#### 4h. Push")
   grep -Fxq 'bash "$SKILL_ROOT/scripts/safe_push.sh" <head_branch> <expected_remote_sha> 2> <diagnostic_file>' <<<"$push"
   push_prose=$(_cached_section SKILL.md "#### 4h. Push")
@@ -258,30 +258,41 @@ EOF
   [[ "$status" -eq 0 && "$output" == "printf '%s\n' 'café'" ]]
 }
 
-@test "the panel synthesis recipe fails when jq emits partial input before an error" {
-  local recipe
-  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/synthesis.md" "## Promotion paths")
-  [[ -n "$recipe" ]]
+@test "synthesis preserves jq errors with and without partial output" {
+  local recipe file heading diagnostic="${BATS_TEST_TMPDIR}/synthesis.err"
+  local valid='{"history":[],"suggestion_promotion_threshold":0,"adversary_promotion":false,"adversary_solo_promotion":false}'
+  local prefix
   make_tmp_repo
   mkdir -p .git/pr-loop
-  printf '%s\n' '{"suggestion_promotion_threshold":0,"adversary_promotion":false,"adversary_solo_promotion":false}' '{broken' >.git/pr-loop/state.json
-  local diagnostic="${BATS_TEST_TMPDIR}/synthesis.err"
-  run env SKILL_ROOT="$REPO_ROOT" findings='[]' demoted='[]' SYNTHESIS_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
-  [[ "$status" -ne 0 && "$output" != *"parse error"* ]]
-  grep -Fq "parse error" "$diagnostic"
+  while IFS='|' read -r file heading; do
+    recipe=$(read_markdown_bash "${REPO_ROOT}/docs/$file" "$heading")
+    for prefix in '' "$valid"; do
+      printf '%s\n' "$prefix" '{broken' >.git/pr-loop/state.json
+      run env SKILL_ROOT="$REPO_ROOT" findings='[]' panel_addressed='[]' panel_findings='[]' \
+        adversary_findings='[]' demoted='[]' SYNTHESIS_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+      [[ "$status" -eq 4 && -z "$output" ]]
+      grep -Fq "parse error" "$diagnostic"
+    done
+  done <<'EOF'
+synthesis.md|## Promotion paths
+adversary.md|## §4d.0.5 Re-synthesize after adversary
+EOF
 }
 
-@test "promotion recipes preserve a failed Git directory lookup and its diagnostic" {
+@test "comment and promotion recipes preserve a failed Git directory lookup" {
   local recipe file heading diagnostic="${BATS_TEST_TMPDIR}/synthesis.err"
   stub_cmd git 'echo "loop Git directory unavailable" >&2; exit 19'
   while IFS='|' read -r file heading; do
     recipe=$(read_markdown_bash "${REPO_ROOT}/docs/$file" "$heading")
     run env SKILL_ROOT="$REPO_ROOT" findings='[]' panel_addressed='[]' panel_findings='[]' \
-      adversary_findings='[]' demoted='[]' SYNTHESIS_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+      adversary_findings='[]' demoted='[]' COMMENT_DIAGNOSTIC="$diagnostic" SYNTHESIS_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
     [[ "$status" -eq 19 && -z "$output" && "$(cat "$diagnostic")" == "loop Git directory unavailable" ]]
   done <<'EOF'
 synthesis.md|## Promotion paths
 adversary.md|## §4d.0.5 Re-synthesize after adversary
+comment-handling.md|## entry decision and reviewed baseline
+comment-handling.md|## disposition and reply
+comment-handling.md|## atomic append
 EOF
 }
 

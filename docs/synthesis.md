@@ -19,18 +19,18 @@ After dedupe, the synthesizer hands the findings to `scripts/promote_findings.py
 Set `SYNTHESIS_DIAGNOSTIC` to a private temporary file.
 
 ```bash
-set -euo pipefail
+set -eu
 {
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
-  jq --argjson f "$findings" --argjson dem "$demoted" \
+  SYNTHESIS_INPUT=$(jq -e --argjson f "$findings" --argjson dem "$demoted" \
     '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem}' \
-    "$LOOP_GIT_DIR/pr-loop/state.json" \
-    | python3 "$SKILL_ROOT/scripts/promote_findings.py"
+    "$LOOP_GIT_DIR/pr-loop/state.json")
+  python3 "$SKILL_ROOT/scripts/promote_findings.py" <<<"$SYNTHESIS_INPUT"
 } 2> "$SYNTHESIS_DIAGNOSTIC"
 ```
 
 - Exit 0: use the partitioned set as this iteration's action plan.
-- Any nonzero status: capture stderr from the pipeline for Step 5 and exit `SETUP_ERROR`.
+- Any nonzero status: pass the exit code and captured stderr to Step 5 and exit `SETUP_ERROR`.
 
 The three promotion paths, applied in order per `suggestion`:
 

@@ -123,6 +123,10 @@ _check_scope_routes() {
 }
 
 @test "the scope gate prompt accepts below-threshold reviews" {
+  local inputs
+  inputs=$(read_markdown_section "${REPO_ROOT}/SKILL.md" "## Inputs")
+  grep -Fq '`true` runs the count and offers the scope review at any size. [Step 3.5](#step-35-pr-scope-check-optional) governs the opt-in.' <<<"$inputs"
+
   local introduction
   introduction=$(read_markdown_prose "${REPO_ROOT}/gates/pr-scope.md" |
     awk '/^## / { exit } /^# / || !NF { next } { print; exit }')

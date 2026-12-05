@@ -60,10 +60,14 @@ before panel selection, ask the comments phase whether the original fetch
 changed the reviewed discussion:
 
 ```bash
-printf '%s' "$HUMAN_COMMENTS" |
-  jq '{phase:"comments",comments:.}' |
-  python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
-    --state "$(git rev-parse --git-dir)/pr-loop/state.json"
+set -euo pipefail
+{
+  LOOP_GIT_DIR=$(git rev-parse --git-dir)
+  printf '%s' "$HUMAN_COMMENTS" |
+    jq '{phase:"comments",comments:.}' |
+    python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
+      --state "$LOOP_GIT_DIR/pr-loop/state.json"
+} 2> "$COMMENT_DIAGNOSTIC"
 ```
 
 consume `continue_full_panel` before panel dispatch. when true, skip delta
@@ -100,11 +104,15 @@ and replies.
 first recompute from the original reviewed `ENTRY`:
 
 ```bash
-printf '%s' "$ENTRY" |
-  jq '{phase:"comments",comments:.human_comments,
-       code_changed:(.head_sha_before != .head_sha_after)}' |
-  python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
-    --state "$(git rev-parse --git-dir)/pr-loop/state.json"
+set -euo pipefail
+{
+  LOOP_GIT_DIR=$(git rev-parse --git-dir)
+  printf '%s' "$ENTRY" |
+    jq '{phase:"comments",comments:.human_comments,
+         code_changed:(.head_sha_before != .head_sha_after)}' |
+    python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
+      --state "$LOOP_GIT_DIR/pr-loop/state.json"
+} 2> "$COMMENT_DIAGNOSTIC"
 ```
 
 consume only `disposition_root_ids` here. the panel already reviewed this
@@ -168,10 +176,14 @@ required only for `deferred`.
 append the original reviewed snapshot and all receipts in one state operation:
 
 ```bash
-printf '%s\n' "$ENTRY" "$COMMENT_UPDATES" |
-  jq -s '{entry:.[0],comment_updates:.[1]}' |
-  python3 "$SKILL_ROOT/scripts/pr_loop_state.py" append-history \
-    --state "$(git rev-parse --git-dir)/pr-loop/state.json" --input-json -
+set -euo pipefail
+{
+  LOOP_GIT_DIR=$(git rev-parse --git-dir)
+  printf '%s\n' "$ENTRY" "$COMMENT_UPDATES" |
+    jq -s '{entry:.[0],comment_updates:.[1]}' |
+    python3 "$SKILL_ROOT/scripts/pr_loop_state.py" append-history \
+      --state "$LOOP_GIT_DIR/pr-loop/state.json" --input-json -
+} 2> "$COMMENT_DIAGNOSTIC"
 ```
 
 the shared guard rejects an append that lacks a fresh receipt for any required
