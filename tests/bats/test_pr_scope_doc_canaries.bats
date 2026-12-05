@@ -50,9 +50,11 @@ CANONICAL="${REPO_ROOT}/${CANONICAL_PATH_FROM_REPO}"
 }
 
 @test "docs/pr-scope.md names every stored scope verdict" {
-  local v
+  local v prose
+  prose=$(read_markdown_prose "$CANONICAL")
+  grep -Fq 'The agent returns `atomic` or `request_split`. Substep 2 can record `under_threshold` before the agent runs.' <<<"$prose"
   for v in under_threshold atomic request_split; do
-    grep -qwF "$v" "$CANONICAL" || {
+    grep -Eq "^[[:space:]]*\| \`verdict: $v\`" <<<"$prose" || {
       echo "docs/pr-scope.md missing verdict '${v}'"
       echo "  the verdict-branch table must list every stored value"
       echo "  (declined_agent is a user_decision, not a verdict; the user_decision canary above covers it)"

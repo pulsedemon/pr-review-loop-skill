@@ -20,13 +20,11 @@ inode_of() {
 # shellcheck disable=SC2034  # used by *.bats files that `load` this helper
 SCRIPTS="${REPO_ROOT}/scripts"
 
-# ignore comments and examples before matching active instructions.
+# read top-level prose for contract checks.
 read_markdown_prose() {
-  local file="$1" mode="${2:-prose}"
-  local hidden='<!--|^ {0,3}(`{3,}|~{3,})'
-  if [[ "$mode" == links ]]; then
-    hidden="$hidden"'|`[^`]*\]\([^`]*`'
-  fi
+  local file="$1"
+  local tab=$'\t'
+  local hidden='<!--|`|\\\[|^( {4}|[[:blank:]]*'"$tab"'| {0,3}~{3,})'
   if ! grep -Eq "$hidden" "$file"; then
     cat "$file"
     return
@@ -38,18 +36,23 @@ import sys
 tokens = re.compile(
     r"(?P<fence>^ {0,3}(?P<marker>`{3,}|~{3,})[^\n]*\n.*?"
     r"(?:^ {0,3}(?P=marker)[`~]*[ \t]*(?:\n|\Z)|\Z))"
-    r"|(?P<inline>(?P<ticks>`+)[^\n]*?(?P=ticks))"
-    r"|<!--.*?(?:-->|\Z)",
+    r"|(?P<inline>(?<!`)(?P<ticks>`+)(?!`)"
+    r"(?:(?!\n[ \t]*\n).)*?(?P=ticks)(?!`))"
+    r"|<!--.*?(?:-->|\Z)"
+    r"|(?P<indent>^(?: {4}|[ \t]*\t)[^\n]*)"
+    r"|(?P<escape>(?<!\\)(?:\\\\)*\\\[)",
     re.M | re.S,
 )
 
 def visible(match):
-    if not match["inline"]:
-        return "\n" * match[0].count("\n")
-    return "code" if sys.argv[1] == "links" and "](" in match[0] else match[0]
+    if match["escape"]:
+        return match[0][:-2] + "&#91;"
+    if match["inline"] and "\n" not in match[0] and "](" not in match[0]:
+        return match[0]
+    return "\n" * match[0].count("\n")
 
 sys.stdout.write(tokens.sub(visible, sys.stdin.read()))
-' "$mode" <"$file"
+' <"$file"
 }
 
 # Create a fresh temp git repo under BATS_TEST_TMPDIR/repo and cd into it.

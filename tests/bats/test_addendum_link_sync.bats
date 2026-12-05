@@ -52,7 +52,7 @@ _panel_files() {
 # Extract an H2 section by exact heading, ending at the next "## " heading.
 _extract_section() {
   local file="$1" heading="$2"
-  read_markdown_prose "$file" links | awk -v h="$heading" '
+  read_markdown_prose "$file" | awk -v h="$heading" '
     $0 == h { capturing = 1; print; next }
     capturing && /^## / { capturing = 0 }
     capturing { print }

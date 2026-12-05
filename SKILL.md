@@ -305,7 +305,7 @@ Run Step 5 on every terminal status. Before routing, read `dry_run` from the mat
 - The summary lists the latest inline-comment ledger dispositions and acknowledges issue/review-level comments; reply and baseline mechanics live in [`docs/comment-handling.md`](docs/comment-handling.md).
 - Use the [routing table](docs/step5-summary.md#terminal-status-routing) to select the template.
 - Suggestion and nit bullets come from `scripts/collect_open_findings.py` (this iteration's partitions plus `history[]`), not from the last iteration alone: a delta-gated skip would otherwise drop an earlier one. Rule: [`docs/step5-summary.md`](docs/step5-summary.md#carrying-open-suggestions-and-nits).
-- Write the terminal metric once per loop, after posting the summary or before returning on a local-only exit. It marks the loop completed. Log failures to stderr and continue. The invocation lives in [`docs/step5-summary.md`](docs/step5-summary.md#terminal-metric-write-mandatory).
+- Write the terminal metric only for a matching unfinished loop, after posting the summary or before returning on a local-only exit. It marks the loop completed. Log failures to stderr and continue. The invocation lives in [`docs/step5-summary.md`](docs/step5-summary.md#terminal-metric-write-mandatory).
 - **Never auto-merge.** Merge is always a human action.
 
 See [`docs/step5-summary.md`](docs/step5-summary.md) for the routing table, the per-template prose, the promoted-item provenance suffix rules, and the full rules list.
@@ -335,7 +335,7 @@ for p in list(P.panel()) + [P.adversary()]:
 
 All persona files share the scope-discipline rule above.
 
-The **PR-scope gate** lives in `gates/pr-scope.md` and runs at most once per loop in Step 3.5. See the [prompt and resume rules](docs/pr-scope.md#when-this-step-runs).
+The **PR-scope gate** lives in `gates/pr-scope.md` and runs in Step 3.5. See the [prompt and resume rules](docs/pr-scope.md#when-this-step-runs).
 
 ## Safety rails (non-negotiable)
 

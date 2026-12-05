@@ -12,18 +12,20 @@ Apply [Step 5's dry-run rule](../SKILL.md#step-5-post-final-summary-comment) bef
 | `MAX_ITERATIONS`, `NO_PROGRESS`, `TESTS_REGRESSED`, `CI_STUCK`, `EXTERNAL_PUSH` | Needs-attention template |
 | `SCOPE_SPLIT_RECOMMENDED` | Needs-attention template with the **Recommended split** section populated from the `pr_scope` block in state |
 | `REVIEW_INCOMPLETE` | A required review or comment operation did not complete. Report the failed operation locally; do not post a final PR comment. |
-| `SETUP_ERROR` | No PR comment. After the terminal metric write, print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return. |
+| `SETUP_ERROR` | No PR comment. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return. |
 | `DRY_RUN_COMPLETE` | No PR comment. Report all partitions from [§4c](../SKILL.md#4c-synthesize) in the session and return. §4c already recorded the findings through §4i's no-commit path and skipped comment disposition and replies. |
 
 ## Terminal metric write (mandatory)
 
-Run this after posting or updating the summary comment. On local-only exits, including a dry run that ends with a scope split recommendation, run it before returning. The script marks the loop completed, so writing the metric before a required comment risks losing that comment on resume.
+Before invoking the metric helper, verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation. If no matching unfinished state exists, skip the metric and report the terminal result locally. The helper marks the saved loop completed.
+
+Run this after posting or updating the summary comment. On local-only exits with matching state, including a dry run that ends with a scope split recommendation, run it before returning. Writing the metric before a required comment risks losing that comment on resume.
 
 ```bash
 TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"
 ```
 
-The script reads `<git-dir>/pr-loop/state.json`, emits the terminal rollup (knobs + totals + wall-clock seconds since `loop_started_at`), and, before the append, marks the state file with the lowercase `status` and a `completed_at` timestamp so the next invocation on the same PR reinitializes instead of resuming. Runs once per loop on every terminal status, including `SETUP_ERROR`, `REVIEW_INCOMPLETE`, and `DRY_RUN_COMPLETE`. If it fails, log to stderr and continue: the comment (when posted) is the user-visible deliverable and must not be blocked on metric persistence; on `SETUP_ERROR` and `REVIEW_INCOMPLETE` the stderr return path also continues regardless.
+The script reads `<git-dir>/pr-loop/state.json`, emits the terminal rollup (knobs + totals + wall-clock seconds since `loop_started_at`), and, before the append, marks the state file with the lowercase `status` and a `completed_at` timestamp so the next invocation on the same PR reinitializes instead of resuming. If it fails, log to stderr and continue reporting the result.
 
 ## Local terminal output (not the posted comment)
 

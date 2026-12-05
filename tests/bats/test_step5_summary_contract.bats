@@ -72,10 +72,18 @@ _step5_section() {
   grep -qF 'never** on the §4c `DRY_RUN_COMPLETE` path' "${REPO_ROOT}/SKILL.md"
   local section
   section=$(_step5_section)
-  grep -Eq '^Run Step 5 on every terminal status\..*Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits\..* With the effective `dry_run=true`, make no PR writes\..* Otherwise, post one PR summary comment when the \[routing table\]' <<<"$section"
+  grep -Fq 'Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field.' <<<"$section"
+  grep -Eq '^Run Step 5 on every terminal status\..* With the effective `dry_run=true`, make no PR writes\..* Otherwise, post one PR summary comment when the \[routing table\]' <<<"$section"
   grep -Fq 'Report the outcome and any collected findings locally, including partial partitions for an incomplete review.' <<<"$section"
   grep -Fq '| `DRY_RUN_COMPLETE` | No PR comment. Report all partitions from [§4c]' "${REPO_ROOT}/docs/step5-summary.md"
   grep -qF 'not** run on that one' "${REPO_ROOT}/docs/comment-handling.md"
+}
+
+@test "terminal metrics require matching unfinished loop state" {
+  local summary
+  summary=$(read_markdown_prose "${REPO_ROOT}/docs/step5-summary.md")
+  grep -Fq 'verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
+  grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
 }
 
 @test "dry-run reports in session rather than printing a setup-error message" {
