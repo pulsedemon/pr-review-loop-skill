@@ -239,6 +239,8 @@ def test_missing_fresh_head_is_a_cli_setup_error(
         "boolean_annotation",
         "recursion",
         "boolean_items",
+        "positional_findings",
+        "positional_read_evidence",
     ],
 )
 def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypatch, capsys):
@@ -265,6 +267,12 @@ def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypat
             schema["properties"]["findings"]["items"]["$ref"] = "#/examples/0"
         elif fault == "recursion":
             schema["$defs"] = {"deep": json.loads('{"not":' * 260 + "{}" + "}" * 260)}
+        elif fault == "positional_findings":
+            schema["properties"]["findings"]["prefixItems"] = [{}]
+        elif fault == "positional_read_evidence":
+            schema["properties"]["evidence"]["properties"]["files_read"]["prefixItems"] = [
+                {"type": "integer"}
+            ]
         else:
             schema["properties"]["findings"]["items"] = True
         schema_path.write_text(json.dumps(schema))
@@ -285,6 +293,10 @@ def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypat
         assert "recursion" in captured.err.lower()
     elif fault == "boolean_items":
         assert "must define a finding object" in captured.err
+    elif fault == "positional_findings":
+        assert "every array position" in captured.err
+    elif fault == "positional_read_evidence":
+        assert "evidence.files_read" in captured.err
 
 
 def test_reviewer_cli_rejects_a_schema_that_makes_finding_summary_optional(

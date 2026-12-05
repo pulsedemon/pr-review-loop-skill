@@ -73,7 +73,10 @@ def load_validator() -> Draft202012Validator:
     require_response_fields(
         schema, {"reviewer": "string", "verdict": "string", "findings": "array"}
     )
-    finding = schema["properties"]["findings"].get("items")
+    findings = schema["properties"]["findings"]
+    if findings.get("prefixItems"):
+        raise ValueError("schema must use the finding rule for every array position")
+    finding = findings.get("items")
     if not isinstance(finding, dict):
         raise ValueError("schema must define a finding object")
     require_response_fields(finding, {"severity": "string", "scope": "string", "summary": "string"})
@@ -82,7 +85,7 @@ def load_validator() -> Draft202012Validator:
         raise ValueError("schema must define evidence as an object")
     paths = evidence.get("properties", {}).get("files_read")
     items = paths.get("items") if isinstance(paths, dict) and paths.get("type") == "array" else None
-    if not isinstance(items, dict) or items.get("type") != "string":
+    if not isinstance(items, dict) or items.get("type") != "string" or paths.get("prefixItems"):
         raise ValueError("schema must define evidence.files_read as an array of strings")
     return response_validator(schema, SCHEMA_PATH)
 
@@ -93,7 +96,8 @@ def response_validator(schema: dict, source: Path) -> Draft202012Validator:
         indexed = index_schema(schema, source)
     except ValueError as exc:
         raise ValueError(f"cannot resolve response schema: {exc}") from exc
-    return Draft202012Validator(schema, registry=indexed.registry)
+    root_uri = indexed.locations[""].resource_uri
+    return Draft202012Validator({**schema, "$id": root_uri}, registry=indexed.registry)
 
 
 def main() -> int:

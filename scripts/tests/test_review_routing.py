@@ -167,6 +167,7 @@ def test_legacy_deferral_replays_but_cannot_be_submitted_as_current(tmp_path, pr
         "unresolved",
         "non_schema_target",
         "property_map",
+        "duplicate_anchor",
         "recursion",
     ],
 )
@@ -199,6 +200,12 @@ def test_gate_result_cannot_skip_a_persona_when_its_schema_is_unusable(
             schema["properties"]["reason"]["$ref"] = "#/required"
         elif schema_case == "property_map":
             schema["properties"]["reason"]["$ref"] = "#/properties"
+        elif schema_case == "duplicate_anchor":
+            schema["properties"]["reason"]["$ref"] = "#reason"
+            schema["$defs"] = {
+                "short": {"$anchor": "reason", "minLength": 1},
+                "long": {"$anchor": "reason", "minLength": 25},
+            }
         else:
             schema["$defs"] = {"deep": json.loads('{"not":' * 260 + "{}" + "}" * 260)}
         schema_path.write_text(json.dumps(schema))
@@ -210,6 +217,7 @@ def test_gate_result_cannot_skip_a_persona_when_its_schema_is_unusable(
         "unresolved": "cannot resolve response schema",
         "non_schema_target": "unresolved schema reference",
         "property_map": "unresolved schema reference",
+        "duplicate_anchor": "duplicate schema anchor",
         "recursion": "recursion",
     }
     if schema_case in diagnostics:
@@ -219,6 +227,25 @@ def test_gate_result_cannot_skip_a_persona_when_its_schema_is_unusable(
         output = capsys.readouterr()
         assert output.out == ""
         assert diagnostics[schema_case] in output.err
+
+
+def test_gate_references_resolve_relative_to_the_indexed_root(monkeypatch, tmp_path):
+    schema = json.loads((SCRIPTS.parent / "reviewers/gate.schema.json").read_text())
+    schema["$id"] = "nested/gate.json"
+    schema["properties"]["reason"]["$ref"] = "reason.json"
+    schema["$defs"] = {"reason": {"$id": "reason.json", "type": "string", "minLength": 1}}
+    schema_path = tmp_path / "gate.json"
+    schema_path.write_text(json.dumps(schema))
+    monkeypatch.setattr("validate_gate_output.SCHEMA_PATH", schema_path)
+    payload = {
+        "panel": ["tests"],
+        "iteration": 2,
+        "delta_gate": True,
+        "delta_gate_min_candidates": 1,
+        "prev_history": {"findings": []},
+        "gate_results": [{"reviewer": "tests", "relevant": False, "reason": "docs only"}],
+    }
+    assert select(payload)["skipped"] == ["tests"]
 
 
 def test_adversary_merge_preserves_distinct_findings_without_files():
@@ -286,6 +313,10 @@ def test_promotion_does_not_count_or_hide_a_same_location_nit(tmp_path):
         "deferred_items",
         "empty_findings_items",
         "empty_deferred_items",
+        "partial_findings",
+        "promotion_without_summary",
+        "promotion_without_sources",
+        "positional_deferral",
     ],
 )
 def test_schema_failures_cannot_look_like_successful_history_checks(
@@ -314,6 +345,8 @@ def test_schema_failures_cannot_look_like_successful_history_checks(
                     {
                         "iteration": 1,
                         "findings": [FINDING, blocker],
+                        "ci_status": "failure",
+                        "ci_failed_checks": ["build"],
                         "addressed": [fixed],
                         "deferred": [deferral],
                     }
@@ -330,6 +363,15 @@ def test_schema_failures_cannot_look_like_successful_history_checks(
         elif missing_rule.startswith("empty_"):
             field = missing_rule.removeprefix("empty_").removesuffix("_items")
             history_properties[field]["items"] = {}
+        elif missing_rule == "partial_findings":
+            history_properties["findings"]["items"] = {"type": "object", "required": ["summary"]}
+        elif missing_rule in {"promotion_without_summary", "promotion_without_sources"}:
+            required = schema["$defs"]["promotion_provenance"]["required"]
+            required.remove(
+                "summary" if missing_rule == "promotion_without_summary" else "source_reviewers"
+            )
+        elif missing_rule == "positional_deferral":
+            history_properties["deferred"]["prefixItems"] = [{}]
         elif missing_rule.endswith("_items"):
             del history_properties[missing_rule.removesuffix("_items")]["items"]
         else:
@@ -343,7 +385,7 @@ def test_schema_failures_cannot_look_like_successful_history_checks(
         assert collect_findings(args) == 2
         output = capsys.readouterr()
         assert not output.out and "state.schema.json" in output.err
-        if missing_rule in {"deferred_items", "empty_deferred_items"}:
+        if missing_rule in {"deferred_items", "empty_deferred_items", "positional_deferral"}:
             state_file.write_text(json.dumps({"history": []}))
             monkeypatch.setattr(
                 sys, "stdin", io.StringIO(json.dumps({"iteration": 2, "deferred": [deferral]}))
@@ -354,6 +396,12 @@ def test_schema_failures_cannot_look_like_successful_history_checks(
             assert check_exit(args) == 2
         output = capsys.readouterr()
         assert not output.out and "state.schema.json" in output.err
+        if missing_rule is None:
+            monkeypatch.setattr(sys, "stdin", io.StringIO('{"ci_failed_checks":["build"]}'))
+            assert check_exit(args) == 0
+            output = capsys.readouterr()
+            assert json.loads(output.out)["terminal_status"] == "CI_STUCK"
+            assert output.err == ""
         with pytest.raises(pr_loop_state.StateSchemaError):
             pr_loop_state.append_history_entry(
                 state={"iteration": 0, "history": []},

@@ -83,7 +83,7 @@ def index_schema(schema: Any, source: Path) -> SchemaIndex:
         location.pointer: location for location in _schema_locations(schema, retrieval_uri, source)
     }
     resources = {}
-    anchors = set()
+    anchors: dict[tuple[str, str], str] = {}
     for location in locations.values():
         if location.is_resource:
             uri = location.resource_uri
@@ -97,7 +97,14 @@ def index_schema(schema: Any, source: Path) -> SchemaIndex:
             continue
         for keyword in ("$anchor", "$dynamicAnchor"):
             if keyword in location.value:
-                anchors.add((location.resource_uri, location.value[keyword]))
+                key = (location.resource_uri, location.value[keyword])
+                declaration = f"{location.pointer}/{keyword}"
+                if key in anchors:
+                    raise ValueError(
+                        f"{source}: duplicate schema anchor {key[1]!r} in {key[0]} "
+                        f"at {anchors[key]} and {declaration}"
+                    )
+                anchors[key] = declaration
 
     for location in locations.values():
         if not isinstance(location.value, dict):

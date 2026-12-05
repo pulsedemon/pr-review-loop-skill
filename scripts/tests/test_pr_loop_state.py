@@ -1192,7 +1192,7 @@ def test_append_history_entry_rejects_an_unreadable_finding():
         ({"source_reviewers": [" "]}, "blank owner"),
     ],
 )
-def test_append_history_entry_rejects_ownership_that_would_fail_replay(ownership, diagnostic):
+def test_append_history_entry_rejects_unusable_reviewer_names(ownership, diagnostic):
     state = {"iteration": 0, "history": []}
     finding = {
         "reviewer": "tests",
@@ -1203,6 +1203,18 @@ def test_append_history_entry_rejects_ownership_that_would_fail_replay(ownership
     with pytest.raises(StateValidationError, match=diagnostic):
         append_history_entry(state=state, entry=make_history_entry(findings=[finding | ownership]))
     assert state == {"iteration": 0, "history": []}
+
+
+def test_panel_history_attributes_a_legacy_blank_reviewer_to_its_source():
+    finding = {
+        "reviewer": " ",
+        "source_reviewers": ["tests"],
+        "scope": "in_scope",
+        "severity": "blocker",
+        "summary": "parser forgot to clear the cache",
+    }
+    saved = {"history": [{"iteration": 1, **make_history_entry(findings=[finding])}]}
+    assert panel_history(saved)["fixed"][0]["reviewers"] == ["tests"]
 
 
 @pytest.mark.parametrize("invalid", [{"detail": None}, {"suggested_fix": 5}])
@@ -1702,6 +1714,14 @@ def test_history_replay_indexes_named_targets_once(monkeypatch, isolated_schema_
         return original_index(document, source)
 
     monkeypatch.setattr(loop_state, "index_schema", index)
+    checked = []
+    original_check = loop_state._check_history_items
+
+    def check(schema, validator, field):
+        checked.append(field)
+        return original_check(schema, validator, field)
+
+    monkeypatch.setattr(loop_state, "_check_history_items", check)
     original_crawl = Registry.crawl
     discovered_resources = []
 
@@ -1717,6 +1737,7 @@ def test_history_replay_indexes_named_targets_once(monkeypatch, isolated_schema_
     ]
     assert len(indexed) == 1
     assert len(discovered_resources) == 1
+    assert checked.count("addressed") == 1
 
 
 @pytest.mark.parametrize("reference", ["#contained", "#/$defs/a~0~1%20b"])

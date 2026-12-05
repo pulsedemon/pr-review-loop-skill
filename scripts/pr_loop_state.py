@@ -76,7 +76,7 @@ class StateSchemaError(StateValidationError):
 
 
 @functools.cache
-def _load_state_schema() -> SchemaIndex:
+def _load_state_schema() -> tuple[SchemaIndex, set[str]]:
     """defer the schema read so _main can report failures as exit 2."""
     try:
         schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -92,13 +92,14 @@ def _load_state_schema() -> SchemaIndex:
     except OverflowError as exc:
         raise StateSchemaError(f"{STATE_SCHEMA_PATH}: invalid state schema: {exc}") from exc
     try:
-        return index_schema(schema, STATE_SCHEMA_PATH)
+        return index_schema(schema, STATE_SCHEMA_PATH), set()
     except ValueError as exc:
         raise StateSchemaError(str(exc)) from exc
 
 
 def _schema_at(pointer: str) -> Any:
-    node = _load_state_schema().document
+    schema, _ = _load_state_schema()
+    node = schema.document
     try:
         for key in pointer.split("/")[1:]:
             node = node[key]
@@ -309,16 +310,52 @@ def adversary_gave_up(entry: dict) -> bool:
     return entry.get("adversary_shallow_giveup", False) is not False
 
 
-def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
-    schema = _load_state_schema()
+def _invalid_history_items(field: str) -> list[dict]:
+    if field == "findings":
+        finding = {
+            "reviewer": "tests",
+            "severity": "blocker",
+            "scope": "in_scope",
+            "summary": "finding",
+        }
+        return [{}] + [
+            finding | {key: None} for key in ("detail", "suggested_fix", "finding_evidence")
+        ]
+    promotion = {
+        "file": "example.py",
+        "line": 42,
+        "summary": "finding",
+        "promoted_from": "suggestion",
+        "promoted_by": "adversary",
+        "source_reviewers": ["adversary"],
+    }
+    invalid = [{}] + [
+        {key: value for key, value in promotion.items() if key != missing} for missing in promotion
+    ]
+    if field == "addressed":
+        invalid.append({"fixed_from": "suggestion"})
+    return invalid
+
+
+def _check_history_items(indexed: SchemaIndex, validator: Draft202012Validator, field: str) -> None:
     pointer = f"{_HISTORY_PROPERTIES}/{field}"
-    item_rule = None
-    if field in ("findings", "addressed", "deferred"):
-        item_rule = schema.locations.get(f"{pointer}/items")
-        if item_rule is None:
-            raise StateSchemaError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}/items")
-        if not isinstance(item_rule.value, dict):
-            raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {pointer}/items must be a schema object")
+    array_rule = indexed.locations.get(pointer)
+    item_rule = indexed.locations.get(f"{pointer}/items")
+    if item_rule is None:
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}/items")
+    if not isinstance(item_rule.value, dict):
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {pointer}/items must be a schema object")
+    if array_rule.value.get("prefixItems"):
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {field} must use one item rule")
+    resolver = indexed.registry.resolver(item_rule.resource_uri)
+    for invalid in _invalid_history_items(field):
+        if next(validator.descend(invalid, item_rule.value, resolver=resolver), None) is None:
+            raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {field}.items accepts malformed records")
+
+
+def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
+    schema, checked_items = _load_state_schema()
+    pointer = f"{_HISTORY_PROPERTIES}/{field}"
     if item:
         pointer += "/items"
     location = schema.locations.get(pointer)
@@ -326,12 +363,9 @@ def validate_history_field(field: str, value: Any, label: str, *, item: bool = F
         raise StateSchemaError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}")
     try:
         validator = Draft202012Validator(schema.document, registry=schema.registry)
-        if item_rule is not None:
-            empty_record_errors = validator.descend(
-                {}, item_rule.value, resolver=schema.registry.resolver(item_rule.resource_uri)
-            )
-            if next(empty_record_errors, None) is None:
-                raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {field}.items accepts empty records")
+        if field in ("findings", "addressed", "deferred") and field not in checked_items:
+            _check_history_items(schema, validator, field)
+            checked_items.add(field)
         errors = validator.descend(
             value, location.value, resolver=schema.registry.resolver(location.resource_uri)
         )
