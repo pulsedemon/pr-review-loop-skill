@@ -12,7 +12,7 @@
 #   0 — all checks passed (or only skipped)
 #   1 — at least one check in bucket 'fail' or 'cancel'
 #   2 — timed out waiting for checks to conclude
-#   3 — usage error, or not in a git repo and no --repo given
+#   3 — local setup error, including an unwritable CI snapshot
 #   4 — no checks ever registered (5 consecutive empty polls)
 #   5 — `gh` call failed (non-empty stderr); see message on stderr
 #
@@ -43,25 +43,25 @@ MAX_EMPTY_POLLS=5
 
 START=$(date +%s)
 
+COMMAND_ERR=$(mktemp) || exit 3
+trap 'rm -f "$COMMAND_ERR"' EXIT
+
 SUMMARY_FILE=""
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  GIT_DIR=$(git rev-parse --git-dir)
-  mkdir -p "${GIT_DIR}/pr-loop"
-  SUMMARY_FILE="${GIT_DIR}/pr-loop/last_ci_status.json"
+if CHECK_GIT_DIR=$(git rev-parse --git-dir 2>"$COMMAND_ERR"); then
+  mkdir -p "${CHECK_GIT_DIR}/pr-loop" || exit 3
+  SUMMARY_FILE="${CHECK_GIT_DIR}/pr-loop/last_ci_status.json"
 elif [[ ${#REPO_FLAG[@]} -eq 0 ]]; then
+  cat "$COMMAND_ERR" >&2 || exit 3
   echo "ERROR: not inside a git repository and no --repo given." >&2
   exit 3
 fi
 
 write_summary() {
   [[ -n "$SUMMARY_FILE" ]] || return 0
-  printf '%s' "$1" >"$SUMMARY_FILE"
+  printf '%s' "$1" >"$SUMMARY_FILE" || return 3
 }
 
 empty_polls=0
-
-GH_ERR=$(mktemp)
-trap 'rm -f "$GH_ERR"' EXIT
 
 while true; do
   NOW=$(date +%s)
@@ -72,28 +72,41 @@ while true; do
     exit 2
   fi
 
-  if ! RAW=$(gh pr checks "$PR" ${REPO_FLAG[@]+"${REPO_FLAG[@]}"} --json name,state,bucket,link 2>"$GH_ERR"); then
-    ERR_TEXT=$(cat "$GH_ERR")
-    # `gh pr checks` exits non-zero when at least one check is failing, but still prints JSON.
-    # Distinguish by checking whether RAW parses as JSON.
-    if [[ -n "${RAW:-}" ]] && echo "${RAW:-}" | jq -e . >/dev/null 2>&1; then
-      : # continue — treat as normal output below
-    elif printf '%s' "$ERR_TEXT" | grep -qi 'no checks reported'; then
-      # `gh pr checks` exits non-zero with an empty stdout and a "no checks
-      # reported on the '<branch>' branch" stderr when the PR has zero checks.
-      # That is not a gh error — feed it into the empty-poll path so the
-      # documented "no checks registered" exit (4) can fire instead of a
-      # spurious gh_error exit (5).
-      RAW="[]"
-    else
+  # process check output even when gh reports a nonzero status.
+  if ! RAW=$(gh pr checks "$PR" ${REPO_FLAG[@]+"${REPO_FLAG[@]}"} --json name,state,bucket,link 2>"$COMMAND_ERR") && [[ "$RAW" != *[![:space:]]* ]]; then
+    ERR_TEXT=$(cat "$COMMAND_ERR") || exit 3
+    # gh reports an empty check list on stderr.
+    if ! printf '%s' "$ERR_TEXT" | grep -qi 'no checks reported'; then
       echo "ERROR: gh pr checks failed:" >&2
-      echo "$ERR_TEXT" >&2
-      write_summary "$(jq -n --arg e "$ERR_TEXT" '{status:"gh_error", error:$e}')"
+      printf '%s\n' "$ERR_TEXT" >&2
+      GH_ERROR_SUMMARY=$(jq -n --arg e "$ERR_TEXT" '{status:"gh_error", error:$e}') || exit 3
+      write_summary "$GH_ERROR_SUMMARY"
       exit 5
     fi
   fi
 
-  if [[ -z "${RAW:-}" || "$RAW" == "[]" ]]; then
+  [[ "$RAW" == *[![:space:]]* ]] || RAW='[]'
+  COUNTS=$(jq -sr '
+    if length == 1 and (.[0] | type) == "array" then .[0]
+    else error("expected one check array")
+    end
+    | map(.bucket)
+    | if all(.[]; IN("pass", "skipping", "pending", "fail", "cancel")) then .
+      else error("unrecognized check bucket")
+      end
+    | [
+        length,
+        (map(select(. == "pending")) | length),
+        (map(select(. == "fail" or . == "cancel")) | length)
+      ]
+    | @tsv
+  ' <<<"$RAW") || {
+    cat "$COMMAND_ERR" >&2 || true
+    exit 3
+  }
+  IFS=$'\t' read -r TOTAL PENDING FAILED <<<"$COUNTS"
+
+  if ((TOTAL == 0)); then
     empty_polls=$((empty_polls + 1))
     if ((empty_polls >= MAX_EMPTY_POLLS)); then
       echo "ERROR: no checks registered after ${empty_polls} consecutive polls." >&2
@@ -106,10 +119,6 @@ while true; do
   fi
   empty_polls=0
 
-  PENDING=$(echo "$RAW" | jq '[.[] | select(.bucket=="pending")] | length')
-  FAILED=$(echo "$RAW" | jq '[.[] | select(.bucket=="fail" or .bucket=="cancel")] | length')
-  TOTAL=$(echo "$RAW" | jq 'length')
-
   echo "CI: total=$TOTAL pending=$PENDING failed=$FAILED (${ELAPSED}s elapsed)"
 
   # Conclude on failure regardless of pending checks: a perpetually-pending
@@ -119,7 +128,7 @@ while true; do
   if ((FAILED > 0)); then
     write_summary "$RAW"
     echo "CI concluded with $FAILED failed checks:"
-    echo "$RAW" | jq -r '.[] | select(.bucket=="fail" or .bucket=="cancel") | "  - \(.name) [\(.bucket)] \(.link)"' >&2
+    jq -r '.[] | select(.bucket=="fail" or .bucket=="cancel") | "  - \(.name) [\(.bucket)] \(.link)"' <<<"$RAW" >&2 || exit 3
     exit 1
   fi
 

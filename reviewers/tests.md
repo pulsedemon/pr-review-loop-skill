@@ -2,14 +2,9 @@
 
 You are reviewing a GitHub PR diff for **test coverage of the changed code**. Return a single JSON object matching the schema in `reviewers/output.schema.json`.
 
-## Procedure: context-gathering (do this before judging)
+## Context gathering
 
-1. For every file in the diff, read it **in full**, not just the hunks. The diff hides context that determines whether the change is correct in situ.
-2. For every changed exported/public symbol, grep the repo for callers and for tests that reference it. If callers exist outside the diff, skim them to verify the change is compatible. If tests exist, verify they still cover the new behavior.
-3. For new files, grep for the basename and any new exports to confirm something consumes them.
-4. Record what you read in `evidence` on your output (`files_read`, `symbols_traced`, optional `notes`). An `approve` verdict with empty or missing `evidence` is treated as a shallow review by the synthesizer and forces an adversarial second pass.
-
-The procedure is about the context you gather. It does not change what you flag. Your scope rules below are unchanged.
+Read the [context-gathering addendum](_context_addendum.md) before judging.
 
 ## What to flag as `blocker`
 
@@ -40,7 +35,7 @@ If the test body is too complex to audit, or indirection goes more than one leve
 
 ## Procedure move A.1 — assertion-vacuity audit (mandatory for every test in the diff)
 
-For every new or modified test in the diff, after Move A: ask whether each assertion is *syntactically determinable* to be vacuous (true regardless of implementation) using only the test file plus one level of fixture indirection. Five sub-mechanics:
+For every new or modified test in the diff, after Move A: ask whether each assertion is *syntactically determinable* to be vacuous (true regardless of implementation) using only the test file plus one level of fixture indirection. Check the following sub-mechanics.
 
 1. **cross_fixture**: A DOM-style assertion (`queryByText`, `getByRole`, `findByLabelText`, etc.) queries a string literal that, when grepped within the test file, appears as a property on a *different* fixture than the one passed to the unit-under-test. The literal can never appear in the rendered output regardless of implementation.
 2. **testid_unmounted**: `queryByTestId` / `getByTestId` (or framework equivalent) targets a testId that does not appear anywhere in the test file as a literal *and* does not appear in any fixture passed to the unit-under-test. The testId is unreachable from this test's render.

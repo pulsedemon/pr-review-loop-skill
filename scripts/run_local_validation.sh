@@ -20,12 +20,15 @@
 
 set -euo pipefail
 
-if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if ! git rev-parse --is-inside-work-tree >/dev/null; then
   echo "ERROR: not inside a git repository." >&2
   exit 1
 fi
 
-ROOT=$(git rev-parse --show-toplevel)
+ROOT=$(git rev-parse --show-toplevel) || {
+  echo "ERROR: Git root lookup failed (exit $?)." >&2
+  exit 1
+}
 cd "$ROOT" || exit 1
 
 # Capture combined stdout+stderr of a command, tail the last 50 lines to stderr

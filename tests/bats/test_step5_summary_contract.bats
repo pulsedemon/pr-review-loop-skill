@@ -2,14 +2,136 @@
 
 load test_helper
 
-@test "docs/step5-summary.md pins the single marker-tagged summary comment rule" {
-  grep -q '<!-- pr-review-loop-summary -->' "${REPO_ROOT}/docs/step5-summary.md"
-  grep -q 'never post multiple summary comments' "${REPO_ROOT}/docs/step5-summary.md"
+SUMMARY_DOC="${REPO_ROOT}/docs/step5-summary.md"
+ROUTING_INDEX="${BATS_FILE_TMPDIR}/terminal-statuses.json"
+
+_summary_routing_index() {
+  local rows
+  rows=$(read_markdown_table "$1" "Terminal-status routing" "Status|PR comment template" 0) || return
+  jq --slurpfile schema "${REPO_ROOT}/templates/state.schema.json" '
+    ($schema[0].properties.status.enum | map(select(. != "running") | ascii_upcase) | sort) as $expected |
+    reduce (.[] | .[0] as $statuses | .[1] as $instruction |
+    $statuses | split(",")[] | {key: gsub("^\\s+|\\s+$"; ""), value: $instruction}) as $entry
+    ({}; if has($entry.key) then error("duplicate terminal status " + $entry.key)
+     else . + {($entry.key): $entry.value} end) |
+    if keys == $expected then . else error("terminal routing statuses differ from the state schema") end
+  ' <<<"$rows"
+}
+
+setup_file() {
+  _summary_routing_index "$SUMMARY_DOC" >"$ROUTING_INDEX" || return
+  write_markdown_prose_files "$BATS_FILE_TMPDIR" "${REPO_ROOT}/SKILL.md" "$SUMMARY_DOC" \
+    "${REPO_ROOT}/docs/adversary.md" "${REPO_ROOT}/docs/synthesis.md"
+}
+
+_cached_section() {
+  extract_markdown_section "$2" <"${BATS_FILE_TMPDIR}/$1"
+}
+
+_step5_section() {
+  _cached_section SKILL.md "### Step 5: Post final summary comment"
+}
+
+_summary_section() {
+  _cached_section step5-summary.md "## $1"
+}
+
+_summary_routing_instruction() {
+  jq -er --arg status "$1" '.[$status]' "$ROUTING_INDEX"
+}
+
+@test "Sonar routes its log fallback through the shared fetch exit convention" {
+  local fallback
+  fallback=$(read_markdown_section "${REPO_ROOT}/ci-integrations/sonar.md" "## Exit-code fallbacks")
+  [[ "$fallback" == *'](../docs/ci-conversion.md#fetch-helper-exit-convention) to every fetch, including the log fallback below.'* ]]
+}
+
+@test "terminal routing rejects a formatted duplicate status in a grouped row" {
+  local fixture="${BATS_TEST_TMPDIR}/routing.md"
+  cat >"$fixture" <<'EOF'
+## Terminal-status routing
+
+| Status | PR comment template |
+| --- | --- |
+| `MAX_ITERATIONS`, **``SETUP_ERROR``** | Needs-attention template |
+| `SETUP_ERROR` | No PR comment |
+EOF
+  run _summary_routing_index "$fixture"
+  [[ "$status" -ne 0 && "$output" == *"duplicate terminal status SETUP_ERROR"* ]]
+}
+
+@test "terminal routing rejects duplicate and unknown rendered labels" {
+  local fixture="${BATS_TEST_TMPDIR}/routing.md" label expected
+  while IFS='|' read -r label expected; do
+    awk -v label="$label" '/^\| `SETUP_ERROR` / { print "| " label " | Needs-attention template |" } { print }' \
+      "$SUMMARY_DOC" >"$fixture"
+    run _summary_routing_index "$fixture"
+    [[ "$status" -ne 0 && "$output" == *"$expected"* ]]
+  done <<'EOF'
+SETUP_ERROR&#8203;|duplicate terminal status SETUP_ERROR
+`SETUP_ERROR`<br>`CI_STUCK`|terminal routing statuses differ from the state schema
+EOF
+}
+
+@test "terminal routing detects conflicts across equivalent or hidden headings" {
+  local heading fixture="${BATS_TEST_TMPDIR}/routing.md"
+  for heading in '## Terminal-status  routing' '## <code>Example heading</code>' '## Terminal-status<br>routing' $'Terminal-status\nrouting\n-------'; do
+    ROUTE_HEADING="$heading" awk '
+      /^## Terminal metric write/ {
+        print ENVIRON["ROUTE_HEADING"] "\n\n| Status&#8203; | PR comment template |\n| --- | --- |"
+        print "| `SETUP_ERROR` | Needs-attention template |\n"
+      }
+      { print }
+    ' "$SUMMARY_DOC" >"$fixture"
+    run _summary_routing_index "$fixture"
+    [[ "$status" -ne 0 && "$output" == *"duplicate terminal status SETUP_ERROR"* ]]
+  done
+}
+
+@test "terminal routing ignores unrelated deeply nested emphasis" {
+  local fixture="${BATS_TEST_TMPDIR}/routing.md" index padding="" routes
+  for ((index = 0; index < 512; index++)); do
+    padding="*start ${padding} end*"
+  done
+  cp "$SUMMARY_DOC" "$fixture"
+  printf '\n\n%s\n' "$padding" >>"$fixture"
+  routes=$(_summary_routing_index "$fixture")
+  jq -e '.SETUP_ERROR | startswith("No PR comment.")' <<<"$routes"
+}
+
+@test "SKILL.md Step 5 pins the single marker-tagged summary comment rule" {
+  local step5
+  step5=$(_step5_section)
+  grep -Fq '`<!-- pr-review-loop-summary -->` on its first line' <<<"$step5"
+  grep -Fq 'Update the existing one across iterations' <<<"$step5"
+  grep -Fq 'never post multiple summary comments' <<<"$step5"
 }
 
 @test "docs/step5-summary.md routes scope_split_recommended to split addendum" {
-  grep -q 'SCOPE_SPLIT_RECOMMENDED' "${REPO_ROOT}/docs/step5-summary.md"
-  grep -q 'summary_split_addendum.md' "${REPO_ROOT}/docs/step5-summary.md"
+  local routing split
+  routing=$(_summary_routing_instruction "SCOPE_SPLIT_RECOMMENDED")
+  split=$(_summary_section "Additional section: SCOPE_SPLIT_RECOMMENDED only")
+  [[ "$routing" == 'Needs-attention template with the **Recommended split** section populated from the `pr_scope` block in state' ]]
+  grep -qE '^Replace the findings sections with the body in `templates/summary_split_addendum\.md`\.' <<<"$split"
+}
+
+@test "Step 5 uses the routing table for terminal statuses from any step" {
+  local section status
+  section=$(_step5_section)
+  grep -Fq 'Run Step 5 on every terminal status.' <<<"$section"
+  grep -Fq 'With the effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one.' <<<"$section"
+  [[ "$(_summary_routing_instruction SUCCESS)" == 'Ready-to-merge template' ]]
+  for status in MAX_ITERATIONS NO_PROGRESS TESTS_REGRESSED CI_STUCK EXTERNAL_PUSH; do
+    [[ "$(_summary_routing_instruction "$status")" == 'Needs-attention template' ]]
+  done
+  [[ "$(_summary_routing_instruction REVIEW_INCOMPLETE)" == 'A required review or comment operation did not complete. Report the failed operation locally; do not post a final PR comment.' ]]
+}
+
+@test "the split comment reports size without claiming it crossed the threshold" {
+  local section
+  section=$(_summary_section "Additional section: SCOPE_SPLIT_RECOMMENDED only")
+  grep -Fq 'This PR was paused to split its changes into smaller PRs (<new_loc_total> new LOC, configured threshold <threshold>).' \
+    <<<"$section"
 }
 
 @test "summary_split_addendum.md keeps the required split headings and move-not-recreate text" {
@@ -47,8 +169,269 @@ load test_helper
   # The load-bearing dry_run guarantee. These are prose instructions a host
   # follows, so nothing else fails if the wording drifts back to posting.
   grep -qF 'never** on the §4c `DRY_RUN_COMPLETE` path' "${REPO_ROOT}/SKILL.md"
-  grep -q 'DRY_RUN_COMPLETE' "${REPO_ROOT}/docs/step5-summary.md"
+  local section summary
+  section=$(_step5_section)
+  summary=$(_summary_routing_instruction "DRY_RUN_COMPLETE")
+  grep -Fq 'Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field.' <<<"$section"
+  grep -Eq '^Run Step 5 on every terminal status\..* With the effective `dry_run=true`, make no PR writes\..* With the effective `dry_run=false`, post one PR summary comment when the \[routing table\]' <<<"$section"
+  grep -Fq 'Report the outcome and any collected findings locally, including partial partitions for an incomplete review.' <<<"$section"
+  grep -Fq 'On a dry-run `SCOPE_SPLIT_RECOMMENDED` exit, report the saved split recommendation and remaining work from `pr_scope` in the session.' <<<"$section"
+  [[ "$summary" == 'No PR comment. Report all partitions from [§4c](../SKILL.md#4c-synthesize) in the session and return. §4c already recorded the findings through §4i'\''s no-commit path and skipped comment disposition and replies.' ]]
   grep -qF 'not** run on that one' "${REPO_ROOT}/docs/comment-handling.md"
+}
+
+@test "terminal metrics require matching unfinished loop state" {
+  local contract summary routing validation resynthesis synthesis push completion push_prose
+  contract=$(_cached_section SKILL.md "## Automation contract (read this first)")
+  summary=$(_summary_section "Terminal metric write (mandatory)")
+  routing=$(_summary_routing_instruction "SETUP_ERROR")
+  validation=$(_cached_section SKILL.md "#### 4f. Run local validation")
+  resynthesis=$(_cached_section adversary.md "## §4d.0.5 Re-synthesize after adversary")
+  synthesis=$(_cached_section synthesis.md "## Promotion paths")
+  grep -Fq 'For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting.' <<<"$contract"
+  grep -Fq 'Before invoking the metric helper, verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
+  grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
+  [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return.' ]]
+  grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
+  grep -Fq 'If any command fails, pass its exit code and captured stderr to Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"
+  grep -Fxq -- '- Any nonzero status: pass the exit code and captured stderr to Step 5 and exit `SETUP_ERROR`.' <<<"$synthesis"
+  push=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "#### 4h. Push")
+  grep -Fxq 'bash "$SKILL_ROOT/scripts/safe_push.sh" <head_branch> <expected_remote_sha> 2> <diagnostic_file>' <<<"$push"
+  push_prose=$(_cached_section SKILL.md "#### 4h. Push")
+  grep -Fq 'Exit 12 of `safe_push.sh` maps to `EXTERNAL_PUSH`. Report the captured diagnostic in the session.' <<<"$push_prose"
+  grep -Fq 'Other nonzero exits map to `SETUP_ERROR` with the exit code and captured diagnostic.' <<<"$push_prose"
+  completion=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## SUCCESS gate (§4d.1)")
+  grep -Fxq '} 2> "$COMPLETION_DIAGNOSTIC"' <<<"$completion"
+}
+
+@test "setup commands in steps 1 through 3 capture and route diagnostics" {
+  local startup fetch init startup_code init_code
+  local fetch_command='bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>'
+  startup=$(_cached_section SKILL.md "### Step 1: Parse & validate inputs")
+  startup_code=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "### Step 1: Parse & validate inputs")
+  fetch=$(read_markdown_section "${REPO_ROOT}/SKILL.md" \
+    "### Step 2: Verify repo + clean working tree; switch to PR branch" "$fetch_command")
+  init=$(_cached_section SKILL.md "### Step 3: Initialize loop state")
+  init_code=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "### Step 3: Initialize loop state")
+  grep -Fq 'Route a failed authentication or metadata command to `SETUP_ERROR` with its exit code and captured diagnostic.' <<<"$startup"
+  grep -Fxq 'gh auth status 2> <diagnostic_file> &&' <<<"$startup_code"
+  grep -Eq '^ *gh pr view .+ 2> <diagnostic_file>$' <<<"$startup_code"
+  grep -Fq "$fetch_command" <<<"$fetch"
+  grep -Fq 'other nonzero exits route to `SETUP_ERROR` with their captured diagnostics.' <<<"$fetch"
+  grep -Fq 'A nonzero initialization exit routes to `SETUP_ERROR` with its captured diagnostic.' <<<"$init"
+  grep -Fxq 'bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>' <<<"$init_code"
+}
+
+@test "startup and validation helpers retain Git setup diagnostics" {
+  bats_require_minimum_version 1.5.0
+  local expected command
+  local args=()
+  stub_cmd gh '
+    [[ "$1" == --version ]] || exit 99
+    echo "gh version 2.50.0"
+  '
+  stub_cmd git 'echo "fatal: checkout data unavailable" >&2; exit 128'
+  while IFS='|' read -r expected command; do
+    read -r -a args <<<"$command"
+    run --separate-stderr bash "${SCRIPTS}/${args[0]}" "${args[@]:1}"
+    [[ "$status" -eq "$expected" && -z "$output" && "$stderr" == *"checkout data unavailable"* ]]
+  done <<'EOF'
+3|fetch_pr.sh owner repo 1
+4|state_init.sh owner repo 1 15 false
+1|run_local_validation.sh
+EOF
+}
+
+@test "fetch preserves a failed gh version check and its diagnostic" {
+  bats_require_minimum_version 1.5.0
+  stub_cmd gh 'echo "gh launcher unavailable" >&2; exit "$VERSION_CODE"'
+  local code
+  for code in 12 13 14 23; do
+    VERSION_CODE="$code" run --separate-stderr bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+    [[ "$status" -eq 7 && -z "$output" ]]
+    [[ "$stderr" == *"gh launcher unavailable"* && "$stderr" == *"exit $code"* ]]
+  done
+}
+
+@test "the completion recipe captures failing lookups and checker diagnostics" {
+  local recipe diagnostic="${BATS_TEST_TMPDIR}/completion.err" failure code reason real_git
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## SUCCESS gate (§4d.1)")
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  printf '%s\n' '{"iteration":1,"max_iterations":15}' >.git/pr-loop/state.json
+  real_git=$(command -v git)
+  stub_cmd git '
+    if [[ "$FAILURE" == "directory" && "$*" == "rev-parse --git-dir" ]]; then
+      echo "loop Git directory unavailable" >&2
+      exit 19
+    fi
+    if [[ "$FAILURE" == "local" ]]; then
+      echo "local head unavailable" >&2
+      exit 17
+    fi
+    exec "$REAL_GIT" "$@"
+  '
+  stub_cmd gh '
+    if [[ "$FAILURE" == "remote" ]]; then
+      echo "remote head unavailable" >&2
+      exit 18
+    fi
+    if [[ "$FAILURE" == "directory" ]]; then
+      printf '%s\n' 'remote-head'
+    fi
+  '
+
+  while IFS='|' read -r failure code reason; do
+    run env FAILURE="$failure" REAL_GIT="$real_git" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
+      PR_NUMBER=1 ITERATION=1 FINAL_COMMENTS='{}' COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+    [[ "$status" -eq "$code" && -z "$output" && "$(cat "$diagnostic")" == "$reason" ]]
+  done <<'EOF'
+local|17|local head unavailable
+remote|18|remote head unavailable
+directory|19|loop Git directory unavailable
+empty|2|check_exit_conditions: completion requires remote_head
+EOF
+}
+
+@test "command extraction keeps the first UTF-8 Bash fence under the C locale" {
+  local fixture="${BATS_TEST_TMPDIR}/recipe.md"
+  cat >"$fixture" <<'EOF'
+## Recipe
+
+```bash
+printf '%s\n' 'café'
+```
+
+### Example
+
+```bash
+exit 99
+```
+EOF
+  export LC_ALL=C PYTHONCOERCECLOCALE=0 PYTHONUTF8=0
+  run read_markdown_bash "$fixture" "## Recipe"
+  [[ "$status" -eq 0 && "$output" == "printf '%s\n' 'café'" ]]
+}
+
+@test "synthesis preserves jq errors with and without partial output" {
+  local recipe file heading diagnostic="${BATS_TEST_TMPDIR}/synthesis.err"
+  local valid='{"history":[],"suggestion_promotion_threshold":0,"adversary_promotion":false,"adversary_solo_promotion":false}'
+  local prefix jq_status
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  while IFS='|' read -r file heading; do
+    recipe=$(read_markdown_bash "${REPO_ROOT}/docs/$file" "$heading")
+    for prefix in '' "$valid"; do
+      printf '%s\n' "$prefix" '{broken' >.git/pr-loop/state.json
+      # jq versions return different nonzero codes for malformed input.
+      run jq -e . .git/pr-loop/state.json
+      jq_status="$status"
+      [[ "$jq_status" -ne 0 && "$output" == *"parse error"* ]]
+      run env SKILL_ROOT="$REPO_ROOT" findings='[]' panel_addressed='[]' panel_findings='[]' \
+        adversary_findings='[]' demoted='[]' SYNTHESIS_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+      [[ "$status" -eq "$jq_status" && -z "$output" ]]
+      grep -Fq "parse error" "$diagnostic"
+    done
+  done <<'EOF'
+synthesis.md|## Promotion paths
+adversary.md|## §4d.0.5 Re-synthesize after adversary
+EOF
+}
+
+@test "comment and promotion recipes preserve a failed Git directory lookup" {
+  local recipe file heading diagnostic="${BATS_TEST_TMPDIR}/synthesis.err"
+  stub_cmd git 'echo "loop Git directory unavailable" >&2; exit 19'
+  while IFS='|' read -r file heading; do
+    recipe=$(read_markdown_bash "${REPO_ROOT}/docs/$file" "$heading")
+    run env SKILL_ROOT="$REPO_ROOT" findings='[]' panel_addressed='[]' panel_findings='[]' \
+      adversary_findings='[]' demoted='[]' COMMENT_DIAGNOSTIC="$diagnostic" SYNTHESIS_DIAGNOSTIC="$diagnostic" CHECK_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+    [[ "$status" -eq 19 && -z "$output" && "$(cat "$diagnostic")" == "loop Git directory unavailable" ]]
+  done <<'EOF'
+synthesis.md|## Promotion paths
+adversary.md|## §4d.0.5 Re-synthesize after adversary
+comment-handling.md|## entry decision and reviewed baseline
+comment-handling.md|## disposition and reply
+comment-handling.md|## atomic append
+comment-handling.md|## fetch envelope
+exit-conditions.md|## Calling it
+EOF
+}
+
+@test "comment recipes preserve a failed request build without calling the state helper" {
+  local recipe heading diagnostic="${BATS_TEST_TMPDIR}/comment.err" called="${BATS_TEST_TMPDIR}/checker-called"
+  local recipe_python
+  recipe_python=$(command -v python3)
+  make_tmp_repo
+  stub_cmd jq 'echo "jq request build failed" >&2; exit 23'
+  stub_cmd gh 'echo remote-head'
+  stub_cmd python3 '
+    case "$1" in
+      */check_exit_conditions.py|*/pr_loop_state.py)
+        : >"$HANDLER_CALLED"
+        exit 2
+        ;;
+    esac
+    exec "$RECIPE_PYTHON" "$@"
+  '
+  export RECIPE_PYTHON="$recipe_python"
+  while IFS= read -r heading; do
+    recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "$heading")
+    run env SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 ITERATION=1 \
+      HUMAN_COMMENTS='{}' ENTRY='{}' COMMENT_UPDATES='[]' FINAL_COMMENTS='{}' HANDLER_CALLED="$called" \
+      COMMENT_DIAGNOSTIC="$diagnostic" COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+    [[ "$status" -eq 23 && -z "$output" && ! -e "$called" ]]
+    [[ "$(cat "$diagnostic")" == 'jq request build failed' ]]
+  done <<'EOF'
+## entry decision and reviewed baseline
+## disposition and reply
+## atomic append
+## SUCCESS gate (§4d.1)
+EOF
+}
+
+@test "the comment fetch recipe captures local setup failures before using an envelope" {
+  local recipe git_path jq_path bash_path bin="${BATS_TEST_TMPDIR}/bin" diagnostic="${BATS_TEST_TMPDIR}/comments.err"
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## fetch envelope")
+  git_path=$(command -v git)
+  jq_path=$(command -v jq)
+  bash_path=$(command -v bash)
+  make_tmp_repo
+  mkdir -p "$bin" .git/pr-loop
+  ln -s "$git_path" "$bin/git"
+  ln -s "$jq_path" "$bin/jq"
+  ln -s "$bash_path" "$bin/bash"
+  run env PATH="$bin" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 \
+    COMMENT_DIAGNOSTIC="$diagnostic" "$bash_path" -c "$recipe"
+  [[ "$status" -eq 2 && -z "$output" ]]
+  grep -Fq "Could not open file" "$diagnostic"
+  printf '%s\n' '{"pr_author":"owner"}' >.git/pr-loop/state.json
+  run env PATH="$bin" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 \
+    COMMENT_DIAGNOSTIC="$diagnostic" "$bash_path" -c "$recipe"
+  [[ "$status" -eq 7 && -z "$output" ]]
+  grep -Fq "gh CLI not installed" "$diagnostic"
+  ln -s "$(command -v date)" "$bin/date"
+  cat >"$bin/gh" <<'EOF'
+#!/bin/bash
+echo "unexpected GitHub call" >&2
+exit 100
+EOF
+  cat >"$bin/mktemp" <<'EOF'
+#!/bin/bash
+echo "scratch file unavailable" >&2
+exit 23
+EOF
+  chmod u+x "$bin/gh" "$bin/mktemp"
+  run env PATH="$bin" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 \
+    COMMENT_DIAGNOSTIC="$diagnostic" "$bash_path" -c "$recipe"
+  [[ "$status" -eq 23 && -z "$output" && "$(cat "$diagnostic")" == "scratch file unavailable" ]]
+}
+
+@test "a dry-run scope split records completion for matching state before returning" {
+  local summary step5
+  summary=$(_summary_section "Terminal metric write (mandatory)")
+  grep -Fq 'On local-only exits with matching state, including a dry run that ends with a scope split recommendation, run it before returning.' <<<"$summary"
+  step5=$(_cached_section SKILL.md "### Step 3.5: PR-scope check (optional)")
+  grep -Fq 'When the agent recommends a split, the user can **abort** and route `SCOPE_SPLIT_RECOMMENDED` to Step 5' <<<"$step5"
 }
 
 @test "dry-run reports in session rather than printing a setup-error message" {

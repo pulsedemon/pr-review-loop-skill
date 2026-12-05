@@ -10,7 +10,7 @@
 #      declined_agent, agent_failed, continue, abort): these are the
 #      resume-skip branches; missing one means the resume contract is
 #      unreadable.
-#   3. The three agent verdicts appear (under_threshold, atomic,
+#   3. The stored scope verdicts appear (under_threshold, atomic,
 #      request_split), the schema's `pr_scope.verdict.enum`.
 #      `declined_agent` is a `user_decision` value (covered by the
 #      check above), not a verdict.
@@ -49,16 +49,99 @@ CANONICAL="${REPO_ROOT}/${CANONICAL_PATH_FROM_REPO}"
   done
 }
 
-@test "docs/pr-scope.md names every agent verdict (under_threshold, atomic, request_split)" {
-  local v
-  for v in under_threshold atomic request_split; do
-    grep -qwF "$v" "$CANONICAL" || {
-      echo "docs/pr-scope.md missing verdict '${v}'"
-      echo "  the verdict-branch table must list every value the agent can return"
-      echo "  (declined_agent is a user_decision, not a verdict; the user_decision canary above covers it)"
-      return 1
-    }
+@test "scope prompts validate a recommendation before the decision step" {
+  local prose prompt expected
+  prose=$(read_markdown_section "$CANONICAL" "## Substeps" \
+    'user_decision: "declined_agent"' 'action: "continue"' '--agent-error <error>' 'user_decision: "agent_failed"')
+  grep -Fq 'The agent returns `atomic` or `request_split`. Substep 2 can record `under_threshold` before the agent runs.' <<<"$prose"
+  prompt=$(awk '/^3\. / { active=1 } /^4\. / { active=0 } active' <<<"$prose")
+  expected=$(cat <<'EOF'
+3. **Prompt the user.** Ask once: "This PR has <N> new LOC (threshold <T>). Run the PR-scope agent to suggest how it could be split into smaller PRs?"
+- **No** → `finalize` with `user_decision: "declined_agent"`, then `persist` (infers `action: "continue"` from finalize output); continue to Step 4.
+- **Yes** → spawn one subagent with the prompt from `gates/pr-scope.md`, passing PR metadata + body + linked tickets, the full diff against base, the per-file breakdown from step 1, `new_loc_total`, `max_new_loc`, and `excluded_paths`. The agent returns strict JSON matching `gates/pr-scope.md`; validate every gate result with [`scripts/validate_pr_scope_output.py`](../scripts/validate_pr_scope_output.py), then pass the valid result to substep 4.
+Report agent errors, timeouts, or invalid output and supply one `--agent-error <error>` per failed agent when finalizing the decision. If no result is valid, finalize and persist `user_decision: "agent_failed"` before continuing to Step 4.
+- **Non-interactive default:** skip and continue (record `user_decision: "declined_agent"`, proceed to Step 4).
+EOF
+  )
+  [[ "$prompt" == "$expected" ]]
+}
+
+
+_check_scope_routes() {
+  jq -e '
+    [
+      ["verdict: under_threshold", "(substep 2 sets this; agent never returns it)", "not_prompted", "Step 4 silently"],
+      ["verdict: atomic",
+        "Present `summary` to the user as a one-line note (\"scope agent: <summary>\"); `finalize` + `persist`.",
+        "continue", "Step 4"],
+      ["verdict: request_split (continue anyway)",
+        "Present `summary`, each split (name, rationale, file count, estimated_new_loc, depends_on if any), and the `remaining_in_original` list; `finalize` + `persist`.",
+        "continue", "Step 4"],
+      ["verdict: request_split (abort to split)",
+        "Present the split recommendation as above. Pass the `finalize` result to `persist`, which infers the terminal action from `status: \"scope_split_recommended\"`.",
+        "abort", "Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment)."],
+      ["No verdict (substep 3 No path)", "Set when user opts out of running the agent; no `verdict` is recorded.",
+        "declined_agent", "Step 4"],
+      ["No valid agent output", "The agent errored, timed out or returned invalid output; report the error; no `verdict` is recorded; `finalize` + `persist`.",
+        "agent_failed", "Step 4"]
+    ] as $expected |
+    sort == ($expected | sort)
+  '
+}
+
+@test "the scope branch table gives each branch one decision and destination" {
+  local rows
+  rows=$(read_markdown_table "$CANONICAL" Substeps 'Branch|Action|user_decision|Next step' 0 2)
+  _check_scope_routes <<<"$rows"
+}
+
+@test "the scope branch table rejects conflicting routes regardless of label formatting" {
+  local fixture="${BATS_TEST_TMPDIR}/scope.md" rows branch
+  for branch in \
+    '| **``verdict: atomic``** | Stop. | `continue` | Step 5 |' \
+    '| `verdict: request_split` (abort to split) | Stop. | **&#32;abort&#32;** | Post immediately. |' \
+    '| `verdict: request_split` (abort to split) | Stop. | `continue` | Post immediately. |'; do
+    awk -v extra="$branch" '/^ *\| No verdict / { print "   " extra } { print }' "$CANONICAL" >"$fixture"
+    rows=$(read_markdown_table "$fixture" Substeps 'Branch|Action|user_decision|Next step' 0 2)
+    run _check_scope_routes <<<"$rows"
+    [[ "$status" -eq 1 && "$output" == "false" ]]
   done
+}
+
+@test "the scope branch table requires active error reporting and split persistence" {
+  local fixture="${BATS_TEST_TMPDIR}/scope.md" rows branch action
+  for branch in 'No valid agent output' 'abort to split' 'continue anyway'; do
+    if [[ "$branch" == 'No valid agent output' ]]; then
+      action='Continue silently. <!-- report the error; no `verdict` is recorded -->'
+    else
+      action='Post directly before Step 5.'
+    fi
+    awk -F '|' -v OFS='|' -v branch="$branch" -v action="$action" '
+      index($2, branch) { $3 = " " action " " }
+      { print }
+    ' "$CANONICAL" >"$fixture"
+    rows=$(read_markdown_table "$fixture" Substeps 'Branch|Action|user_decision|Next step' 0 2)
+    run _check_scope_routes <<<"$rows"
+    [[ "$status" -eq 1 && "$output" == "false" ]]
+  done
+}
+
+@test "the scope branch table rejects swapped decision and destination columns" {
+  local fixture="${BATS_TEST_TMPDIR}/scope.md"
+  sed 's/`user_decision` | Next step/Next step | `user_decision`/' "$CANONICAL" >"$fixture"
+  run read_markdown_table "$fixture" Substeps 'Branch|Action|user_decision|Next step' 0 2
+  [[ "$status" -ne 0 && "$output" == *"unexpected columns in the Substeps table"* ]]
+}
+
+@test "the scope gate prompt accepts below-threshold reviews" {
+  local inputs
+  inputs=$(read_markdown_section "${REPO_ROOT}/SKILL.md" "## Inputs")
+  grep -Fq '`true` runs the count and offers the scope review at any size. [Step 3.5](#step-35-pr-scope-check-optional) governs the opt-in.' <<<"$inputs"
+
+  local introduction
+  introduction=$(read_markdown_prose "${REPO_ROOT}/gates/pr-scope.md" |
+    awk '/^## / { exit } /^# / || !NF { next } { print; exit }')
+  [[ "$introduction" == 'The orchestrator measured this GitHub PR diff and the user opted in to a split review. Recommend how the PR could be split into smaller, mergeable sub-PRs, or declare it atomic if no reasonable split exists.' ]]
 }
 
 @test "docs/pr-scope.md documents both non-interactive defaults" {
@@ -75,20 +158,4 @@ CANONICAL="${REPO_ROOT}/${CANONICAL_PATH_FROM_REPO}"
     echo "docs/pr-scope.md missing the 'Non-interactive' definition section"
     return 1
   }
-}
-
-@test "docs/pr-scope.md routes a failed scope agent to Step 4 as agent_failed" {
-  local row
-  row=$(grep -E '^[[:space:]]*\| No valid agent output \|' "$CANONICAL") || {
-    echo "docs/pr-scope.md has no '| No valid agent output |' row in the verdict table"
-    return 1
-  }
-  local cell
-  for cell in 'report the error' 'no `verdict` is recorded' '| `agent_failed` |' '| Step 4 |'; do
-    grep -qF -- "$cell" <<<"$row" || {
-      echo "failed-agent row missing: $cell"
-      echo "  without it a host whose scope agent fails improvises the outcome or the record"
-      return 1
-    }
-  done
 }

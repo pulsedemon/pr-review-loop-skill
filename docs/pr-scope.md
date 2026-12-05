@@ -23,17 +23,19 @@ Skip entirely if `pr_scope=false`. Otherwise:
 
 3. **Prompt the user.** Ask once: "This PR has \<N\> new LOC (threshold \<T\>). Run the PR-scope agent to suggest how it could be split into smaller PRs?"
    - **No** → `finalize` with `user_decision: "declined_agent"`, then `persist` (infers `action: "continue"` from finalize output); continue to Step 4.
-   - **Yes** → spawn one subagent with the prompt from `gates/pr-scope.md`, passing PR metadata + body + linked tickets, the full diff against base, the per-file breakdown from step 1, `new_loc_total`, `max_new_loc`, and `excluded_paths`. The agent returns strict JSON matching `gates/pr-scope.md`; validate any `request_split` payload with [`scripts/validate_pr_scope_output.py`](../scripts/validate_pr_scope_output.py), then `finalize` + `persist` with the gate result. An agent that errors, times out or returns invalid output is reported to the user and recorded with `finalize --agent-error <error>`, once per failed agent, beside any valid result; with no valid result, `finalize` with `user_decision: "agent_failed"`, then `persist`, and continue to Step 4.
+   - **Yes** → spawn one subagent with the prompt from `gates/pr-scope.md`, passing PR metadata + body + linked tickets, the full diff against base, the per-file breakdown from step 1, `new_loc_total`, `max_new_loc`, and `excluded_paths`. The agent returns strict JSON matching `gates/pr-scope.md`; validate every gate result with [`scripts/validate_pr_scope_output.py`](../scripts/validate_pr_scope_output.py), then pass the valid result to substep 4.
+
+   Report agent errors, timeouts, or invalid output and supply one `--agent-error <error>` per failed agent when finalizing the decision. If no result is valid, finalize and persist `user_decision: "agent_failed"` before continuing to Step 4.
    - **Non-interactive default:** skip and continue (record `user_decision: "declined_agent"`, proceed to Step 4).
 
-4. **Act on the agent's verdict.** The agent's `verdict` enum is exactly `{under_threshold, atomic, request_split}` (per `templates/state.schema.json` `pr_scope.verdict.enum`); `declined_agent` is a `pr_scope.user_decision` value recorded when the user opts out at substep 3 and is **not** a verdict. The branches:
+4. **Handle the scope decision.** The agent returns `atomic` or `request_split`. Substep 2 can record `under_threshold` before the agent runs. The state schema lists the stored outcomes.
 
    | Branch | Action | `user_decision` | Next step |
    | --- | --- | --- | --- |
    | `verdict: under_threshold` | (substep 2 sets this; agent never returns it) | `not_prompted` | Step 4 silently |
    | `verdict: atomic` | Present `summary` to the user as a one-line note ("scope agent: \<summary\>"); `finalize` + `persist`. | `continue` | Step 4 |
    | `verdict: request_split` (continue anyway) | Present `summary`, each split (name, rationale, file count, estimated_new_loc, depends_on if any), and the `remaining_in_original` list; `finalize` + `persist`. | `continue` | Step 4 |
-   | `verdict: request_split` (abort to split) | Same presentation as above; `finalize` + `persist` with `action: "terminal"` / `status: "scope_split_recommended"`. | `abort` | Exit `SCOPE_SPLIT_RECOMMENDED` → Step 5 (needs-attention comment with split recommendation; **move** files, do not duplicate). |
+   | `verdict: request_split` (abort to split) | Present the split recommendation as above. Pass the `finalize` result to `persist`, which infers the terminal action from `status: "scope_split_recommended"`. | `abort` | Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment). |
    | No verdict (substep 3 No path) | Set when user opts out of running the agent; no `verdict` is recorded. | `declined_agent` | Step 4 |
    | No valid agent output | The agent errored, timed out or returned invalid output; report the error; no `verdict` is recorded; `finalize` + `persist`. | `agent_failed` | Step 4 |
 

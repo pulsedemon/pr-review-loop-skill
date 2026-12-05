@@ -41,6 +41,13 @@ EOF
   [[ "$status" -eq 1 ]]
 }
 
+@test "Git metadata directory reports a validation setup error before detection" {
+  cd .git
+  run bash "${SCRIPTS}/run_local_validation.sh"
+  [[ "$status" -eq 1 && "$output" == *"Git root lookup failed (exit 128)"* ]]
+  [[ "$output" == *"must be run in a work tree"* ]]
+}
+
 @test "node stack with no PM on PATH is a setup error (exit 1)" {
   cat > package.json <<'EOF'
 { "name": "t" }

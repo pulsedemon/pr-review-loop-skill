@@ -6,8 +6,17 @@ cannot drift from `scripts/finding_matcher.py`.
 
 ## Calling it
 
+set `CHECK_INPUT` to the JSON request and `CHECK_DIAGNOSTIC` to a private temporary
+file. pass a failed lookup or checker call to Step 5 as `SETUP_ERROR` with its
+original exit code and diagnostic.
+
 ```bash
-echo '{"blockers": [...]}' | python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" --state "$(git rev-parse --git-dir)/pr-loop/state.json"
+set -eu
+{
+  LOOP_GIT_DIR=$(git rev-parse --git-dir)
+  python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
+    --state "$LOOP_GIT_DIR/pr-loop/state.json" <<<"$CHECK_INPUT"
+} 2> "$CHECK_DIAGNOSTIC"
 ```
 
 the comparison call sites send `blockers` from §4d or `ci_failed_checks` from

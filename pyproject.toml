@@ -13,6 +13,7 @@ dev = [
     "yamllint",
     "pre-commit",
     "pytest",
+    "markdown-it-py>=4.3.0",
 ]
 
 [tool.ruff]

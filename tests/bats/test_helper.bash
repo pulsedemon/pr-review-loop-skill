@@ -20,6 +20,55 @@ inode_of() {
 # shellcheck disable=SC2034  # used by *.bats files that `load` this helper
 SCRIPTS="${REPO_ROOT}/scripts"
 
+read_markdown_prose() {
+  python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" prose "$@"
+}
+
+read_markdown_section() {
+  local file="$1" heading="$2" prose
+  shift 2
+  prose=$(read_markdown_prose "$file" "$@") || return
+  extract_markdown_section "$heading" <<<"$prose"
+}
+
+extract_markdown_section() {
+  awk -v h="$1" -v include_heading="${2:-false}" '
+    BEGIN { level = index(h, " ") }
+    $0 == h { active = 1; if (include_heading == "true") print; next }
+    active && /^#+ / && index($0, " ") <= level { active = 0 }
+    active { print }
+  '
+}
+
+read_markdown_bash() {
+  python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" bash "$@"
+}
+
+write_markdown_prose_files() {
+  python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" prose-files "$@"
+}
+
+read_markdown_table() {
+  python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" table "$@"
+}
+
+read_markdown_links() {
+  python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" links "$@"
+}
+
+# resolve the first active link in the requested section, or in the whole file.
+resolve_markdown_link() {
+  local source="$1" basename="$2" heading="${3:-}" index="${4:-}"
+  local filter='[.[$source][] | select(.basename == $name and ($heading == "" or .section == $heading))][0].destination // empty'
+  if [[ -n "$index" ]]; then
+    jq -r --arg source "$source" --arg name "$basename" --arg heading "$heading" "$filter" "$index"
+  else
+    local links
+    links=$(read_markdown_links "$source") || return
+    jq -r --arg source "$source" --arg name "$basename" --arg heading "$heading" "$filter" <<<"$links"
+  fi
+}
+
 # Create a fresh temp git repo under BATS_TEST_TMPDIR/repo and cd into it.
 # Initializes an empty commit on branch "main" so HEAD is valid.
 make_tmp_repo() {

@@ -12,10 +12,10 @@
 # Exits:
 #   2: usage error
 #   3: not inside a git repo
-#   4: no 'origin' remote
+#   4: origin URL unavailable
 #   5: origin remote does not match <owner>/<repo>
 #   6: working tree is dirty
-#   7: gh CLI missing or older than 2.50.0 (required for `gh pr checks --json`)
+#   7: gh version unavailable or older than 2.50.0 (required for `gh pr checks --json`)
 #   8: invalid state, or unfinished state for a different pr
 #   12: EXTERNAL_PUSH on unsafe resume
 #   13: MAX_ITERATIONS on exhausted resume
@@ -38,7 +38,11 @@ if ! command -v gh >/dev/null 2>&1; then
 fi
 
 GH_MIN="2.50.0"
-GH_VER=$(gh --version 2>/dev/null | head -n1 | awk '{print $3}')
+GH_VERSION_TEXT=$(gh --version) || {
+  echo "ERROR: gh version check failed (exit $?)." >&2
+  exit 7
+}
+GH_VER=$(awk 'NR == 1 { print $3; exit }' <<<"$GH_VERSION_TEXT")
 if [[ -z "$GH_VER" ]]; then
   echo "ERROR: could not determine gh version from 'gh --version'." >&2
   exit 7
@@ -49,7 +53,7 @@ if [[ "$GH_LOWEST" != "$GH_MIN" ]]; then
   exit 7
 fi
 
-if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if ! git rev-parse --is-inside-work-tree >/dev/null; then
   echo "ERROR: not inside a git repository." >&2
   exit 3
 fi
@@ -57,9 +61,9 @@ fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$(git rev-parse --show-toplevel)"
 
-ORIGIN_URL=$(git remote get-url origin 2>/dev/null || true)
+ORIGIN_URL=$(git remote get-url origin) || exit 4
 if [[ -z "$ORIGIN_URL" ]]; then
-  echo "ERROR: current repo has no 'origin' remote." >&2
+  echo "ERROR: current repo has no URL for 'origin'." >&2
   exit 4
 fi
 

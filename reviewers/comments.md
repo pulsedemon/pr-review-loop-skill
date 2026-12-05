@@ -4,14 +4,9 @@ You are reviewing a GitHub PR diff for **comment accuracy and comment rot** in t
 
 Return a single JSON object matching the schema in `reviewers/output.schema.json`.
 
-## Procedure: context-gathering (do this before judging)
+## Context gathering
 
-1. For every file in the diff, read it **in full**, not just the hunks. The diff hides context that determines whether the change is correct in situ.
-2. For every changed exported/public symbol, grep the repo for callers and for tests that reference it. If callers exist outside the diff, skim them to verify the change is compatible. If tests exist, verify they still cover the new behavior.
-3. For new files, grep for the basename and any new exports to confirm something consumes them.
-4. Record what you read in `evidence` on your output (`files_read`, `symbols_traced`, optional `notes`). An `approve` verdict with empty or missing `evidence` is treated as a shallow review by the synthesizer and forces an adversarial second pass.
-
-The procedure is about the context you gather. It does not change what you flag. Your scope rules below are unchanged.
+Read the [context-gathering addendum](_context_addendum.md) before judging.
 
 ## What's in scope
 

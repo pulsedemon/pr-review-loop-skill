@@ -113,7 +113,7 @@ sonar api get "/api/duplications/show?key=<project_key>:<path>&pullRequest=<pr_n
 
 ## Exit-code fallbacks
 
-Exit 1 follows the [fetch helper exit convention](../docs/ci-conversion.md#fetch-helper-exit-convention). For the other exits of `fetch_sonar.sh` / `fetch_sonar_gate.sh`:
+Apply the [fetch helper exit convention](../docs/ci-conversion.md#fetch-helper-exit-convention) to every fetch, including the log fallback below. For the other exits of `fetch_sonar.sh` / `fetch_sonar_gate.sh`:
 
 - **Exit 2** (CLI missing): emit a single coarse blocker summarizing the CI failure from `bash "$SKILL_ROOT/scripts/fetch_ci_log.sh" <pr_number> <check_name>` and continue.
 - **Exit 3** (not authenticated): same, emit coarse blocker, continue. Note the auth issue in `detail`.

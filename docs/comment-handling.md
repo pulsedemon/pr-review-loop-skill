@@ -6,19 +6,27 @@ restating them.
 
 ## fetch envelope
 
-fetch the complete comment envelope at the start of every iteration:
+fetch the complete comment envelope at the start of every iteration. set
+`COMMENT_DIAGNOSTIC` to a private temporary file and preserve the failed
+operation, exit code, and captured stderr for Step 5.
 
 ```bash
-PR_AUTHOR=$(jq -r '.pr_author // ""' "$(git rev-parse --git-dir)/pr-loop/state.json")
-HUMAN_COMMENTS=$(bash "$SKILL_ROOT/scripts/fetch_pr_comments.sh" "$OWNER" "$REPO" "$PR_NUMBER" "$PR_AUTHOR")
+set -euo pipefail
+{
+  LOOP_GIT_DIR=$(git rev-parse --git-dir)
+  PR_AUTHOR=$(jq -r '.pr_author // ""' "$LOOP_GIT_DIR/pr-loop/state.json")
+  HUMAN_COMMENTS=$(bash "$SKILL_ROOT/scripts/fetch_pr_comments.sh" "$OWNER" "$REPO" "$PR_NUMBER" "$PR_AUTHOR")
+} 2> "$COMMENT_DIAGNOSTIC"
 ```
+
+a failed Git-directory lookup, failed author-state read, or nonzero fetcher exit routes to `SETUP_ERROR`.
 
 the result is `{fetched_at, fetch_error, issue_comments, review_comments,
 reviews, review_threads}`. `fetch_error` must be null. a missing page, malformed
 REST response, incomplete GraphQL connection, or disagreement between the REST
 comments and GraphQL threads makes the envelope incomplete and exits
-`REVIEW_INCOMPLETE` before reviewers run. fetcher exit 2 for invalid usage and
-exit 7 for missing `gh` map to `SETUP_ERROR`.
+`REVIEW_INCOMPLETE` before reviewers run. the fetcher emits incomplete
+envelopes on its exit-zero path.
 
 the fetcher applies these rules:
 
@@ -54,10 +62,13 @@ before panel selection, ask the comments phase whether the original fetch
 changed the reviewed discussion:
 
 ```bash
-printf '%s' "$HUMAN_COMMENTS" |
-  jq '{phase:"comments",comments:.}' |
+set -eu
+{
+  LOOP_GIT_DIR=$(git rev-parse --git-dir)
+  COMMENT_CHECK_INPUT=$(jq -e '{phase:"comments",comments:.}' <<<"$HUMAN_COMMENTS")
   python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
-    --state "$(git rev-parse --git-dir)/pr-loop/state.json"
+    --state "$LOOP_GIT_DIR/pr-loop/state.json" <<<"$COMMENT_CHECK_INPUT"
+} 2> "$COMMENT_DIAGNOSTIC"
 ```
 
 consume `continue_full_panel` before panel dispatch. when true, skip delta
@@ -94,11 +105,14 @@ and replies.
 first recompute from the original reviewed `ENTRY`:
 
 ```bash
-printf '%s' "$ENTRY" |
-  jq '{phase:"comments",comments:.human_comments,
-       code_changed:(.head_sha_before != .head_sha_after)}' |
+set -eu
+{
+  LOOP_GIT_DIR=$(git rev-parse --git-dir)
+  COMMENT_CHECK_INPUT=$(jq -e '{phase:"comments",comments:.human_comments,
+       code_changed:(.head_sha_before != .head_sha_after)}' <<<"$ENTRY")
   python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
-    --state "$(git rev-parse --git-dir)/pr-loop/state.json"
+    --state "$LOOP_GIT_DIR/pr-loop/state.json" <<<"$COMMENT_CHECK_INPUT"
+} 2> "$COMMENT_DIAGNOSTIC"
 ```
 
 consume only `disposition_root_ids` here. the panel already reviewed this
@@ -121,35 +135,39 @@ that a concern is unaddressed. inspect the cited code and current behavior.
 unchanged code is not a fix. after a code-changing iteration, call a thread
 addressed only after its fix is committed and pushed, then cite that commit SHA.
 
+### Read the existing reply
+
 before composing a reply, read the existing marker reply with the helper's
 read mode. this read is separate from the filtered panel context and from the
 helper's own rescan before it writes:
 
 ```bash
 EXISTING_REPLY=$(bash "$SKILL_ROOT/scripts/reply_pr_comments.sh" --print-existing \
-  "$OWNER" "$REPO" "$PR_NUMBER" "$ROOT_ID")
+  "$OWNER" "$REPO" "$PR_NUMBER" "$ROOT_ID" 2> "$COMMENT_DIAGNOSTIC")
 ```
 
 it prints the current user's marker reply as `{id, body, html_url}`, or `null`
 when there is none, and writes nothing. exit 1 (failed authentication, fetch,
 or parse, or a foreign or duplicate marker reply) maps to `REVIEW_INCOMPLETE`;
-exits 2 and 7 map to `SETUP_ERROR`. on a fresh run, inspect the commit cited by
+exits 2 (local setup failure) and 7 (missing `gh`) map to `SETUP_ERROR`. on a fresh run, inspect the commit cited by
 an existing reply and current behavior. when the reply remains valid, reuse its
 exact body and SHA. do not replace a supported reply with an invented deferral
 when verification fails. exit `REVIEW_INCOMPLETE` instead.
+
+### Send the disposition
 
 every body starts with `<!-- pr-review-loop-reply -->` and follows
 `templates/comment_reply.md`. call the helper with the thread root id:
 
 ```bash
 bash "$SKILL_ROOT/scripts/reply_pr_comments.sh" \
-  "$OWNER" "$REPO" "$PR_NUMBER" "$ROOT_ID" "$BODY_FILE"
+  "$OWNER" "$REPO" "$PR_NUMBER" "$ROOT_ID" "$BODY_FILE" 2> "$COMMENT_DIAGNOSTIC"
 ```
 
 the helper independently authenticates and scans every REST page. it rejects
 foreign or duplicate marker replies. an absent marker is posted, a changed
 owned marker is patched, and an identical owned marker is a no-op. each exits
-0. exit 1 maps to `REVIEW_INCOMPLETE`. exit 2 for invalid usage and exit 7 for
+0. exit 1 maps to `REVIEW_INCOMPLETE`. exit 2 for local setup failure and exit 7 for
 missing `gh` map to `SETUP_ERROR`. the loop never resolves or reopens a thread.
 
 ## atomic append
@@ -162,10 +180,13 @@ required only for `deferred`.
 append the original reviewed snapshot and all receipts in one state operation:
 
 ```bash
-printf '%s\n' "$ENTRY" "$COMMENT_UPDATES" |
-  jq -s '{entry:.[0],comment_updates:.[1]}' |
+set -eu
+{
+  LOOP_GIT_DIR=$(git rev-parse --git-dir)
+  APPEND_INPUT=$(jq -se '{entry:.[0],comment_updates:.[1]}' <<<"$ENTRY"$'\n'"$COMMENT_UPDATES")
   python3 "$SKILL_ROOT/scripts/pr_loop_state.py" append-history \
-    --state "$(git rev-parse --git-dir)/pr-loop/state.json" --input-json -
+    --state "$LOOP_GIT_DIR/pr-loop/state.json" --input-json - <<<"$APPEND_INPUT"
+} 2> "$COMMENT_DIAGNOSTIC"
 ```
 
 the shared guard rejects an append that lacks a fresh receipt for any required
@@ -174,28 +195,34 @@ root. the helper atomically appends `ENTRY`, advances the iteration, and upserts
 `write_iteration_metric.sh` only after this append, as specified in `SKILL.md`.
 
 on any disposition, reply, or append failure, do not advance the reviewed
-baseline. an incomplete-review record-only path omits `human_comments` because
-that snapshot was not dispositioned. a dry run performs no reply writes and
+baseline or receipt ledger. a failed append routes to `SETUP_ERROR` with its
+exit code and captured diagnostic. an incomplete-review record-only path
+omits `human_comments` because that snapshot was not dispositioned. a dry run performs no reply writes and
 cannot certify reply completion.
 
 ## SUCCESS gate (§4d.1)
 
 after the final CI wait and successful §4i append, fetch a new complete comment
 envelope without writing it into `history[-1].human_comments`. then obtain both
-heads immediately before the completion call. a failed comment fetch returns
-`REVIEW_INCOMPLETE`; a failed head observation returns `SETUP_ERROR`.
+heads immediately before the completion call. use the [fetch envelope](#fetch-envelope)
+capture and exit rules for the final fetch. a failed head observation or
+completion checker returns `SETUP_ERROR`. set
+`COMPLETION_DIAGNOSTIC` to a private temporary file and pass the captured
+diagnostic and exit code to Step 5.
 
 ```bash
-set -euo pipefail
-CURRENT_HEAD=$(git rev-parse HEAD)
-REMOTE_HEAD=$(gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER" --jq .head.sha)
-printf '%s' "$FINAL_COMMENTS" |
-  jq --argjson n "$ITERATION" --arg local "$CURRENT_HEAD" \
+set -eu
+{
+  CURRENT_HEAD=$(git rev-parse HEAD)
+  REMOTE_HEAD=$(gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER" --jq .head.sha)
+  LOOP_GIT_DIR=$(git rev-parse --git-dir)
+  COMMENT_CHECK_INPUT=$(jq -e --argjson n "$ITERATION" --arg local "$CURRENT_HEAD" \
     --arg remote "$REMOTE_HEAD" \
     '{phase:"completion",iteration:$n,comments:.,
-      current_head:$local,remote_head:$remote}' |
+      current_head:$local,remote_head:$remote}' <<<"$FINAL_COMMENTS")
   python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
-    --state "$(git rev-parse --git-dir)/pr-loop/state.json"
+    --state "$LOOP_GIT_DIR/pr-loop/state.json" <<<"$COMMENT_CHECK_INPUT"
+} 2> "$COMPLETION_DIAGNOSTIC"
 ```
 
 `ITERATION` is the iteration just appended. the review and head conditions

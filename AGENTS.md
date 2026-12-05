@@ -1,7 +1,7 @@
 # PR Review Loop (Codex-compatible guidance)
 
 This file provides Codex-specific routing for the PR Review Loop skill. The full contract
-lives in `SKILL.md`; read it for the automation contract, inputs, workflow, exit statuses, and safety rails.
+lives in [`SKILL.md`](SKILL.md).
 
 ## When to invoke
 
@@ -11,29 +11,9 @@ merge, or ship the PR end-to-end. Also: handle reviewer feedback (including
 bot reviewers like Copilot or CodeRabbit) and CI failures on a PR without
 further approval.
 
-## Required tools
+## Preconditions and layout
 
-- `gh` CLI (authenticated)
-- `git`
-- `jq`
-- `sonar` CLI (SonarSource SonarQube CLI, authenticated via `sonar auth
-  login`), only if the repo uses SonarCloud/SonarQube in CI. Relevant
-  subcommands:
-  - `sonar list issues --project <key> --pull-request <N>`
-  - `sonar list projects --query <name>`
-  - `sonar api get "/api/qualitygates/project_status?projectKey=<key>&pullRequest=<N>"`
-  - `sonar verify --file <path>`
-  - `sonar auth status`
-
-## Repo artifacts
-
-- `SKILL.md`: full step-by-step workflow (authoritative)
-- `reviewers/*.md`: reviewer persona prompts
-- `reviewers/adversary.md`: adversarial second-pass reviewer
-- `gates/pr-scope.md`: PR-scope gate persona prompt (Step 3.5)
-- `docs/synthesis.md`, `docs/adversary.md`, `docs/resume.md`, `docs/ci-conversion.md`, `docs/skill-update.md`, `docs/model-overrides.md`: mechanics docs
-- `scripts/`: helper scripts (fetch, validate, promote, metrics; run `sync_skill.sh` at the start of Step 1)
-- `templates/state.schema.json`, `templates/summary_*.md`, `templates/commit_message.md`
+Read the [skill preconditions](SKILL.md#preconditions) and [repository layout](README.md#layout).
 
 ## Codex-specific notes
 

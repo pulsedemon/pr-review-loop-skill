@@ -8,23 +8,29 @@ Findings from different reviewers are deduped using this rule:
 
 > `same_file AND abs(line_a - line_b) <= 5 AND token_overlap(summary_a, summary_b) >= 0.6`
 
-`token_overlap` is Jaccard similarity over lowercased word-sets with English stop-word filtering. The shared implementation lives in `scripts/finding_matcher.py`; `scripts/match_findings.py` exposes the CLI contract, and `scripts/promote_findings.py` uses the same matcher for adversary/panel merge logic. Findings without `file` + `line` are not deduped against anything: they pass through as-is.
+`token_overlap` is Jaccard similarity over lowercased word-sets with English stop-word filtering. The shared implementation lives in `scripts/finding_matcher.py`. When deduping the panel, pass findings without a file or line directly to partitioning. The CLI, `scripts/match_findings.py`, exits 2 when an input lacks `file`, `line`, or `summary`. The adversary merge in `scripts/promote_findings.py` already checks both findings for a file and line before comparing. Blocker progress uses its own [matching rule](exit-conditions.md#how-blockers-are-matched).
 
-`finding_matcher.py` also exports `token_containment`, a scorer for comparing summaries of very different lengths. §4c does not use it and must not: two panel findings are the same length and register, and containment merges distinct findings that share vocabulary. It exists for the offline recall harness, which pairs a terse loop finding against a much longer bot comment. `is_match` takes the scorer and its bounds as keyword-only arguments defaulting to the rule above, so a two-argument call is exactly §4c.
+`finding_matcher.py` also exports `token_containment`, a scorer for comparing summaries of very different lengths. §4c does not use it and must not: two panel findings are the same length and register, and containment merges distinct findings that share vocabulary. It exists for the offline recall harness, which pairs a terse loop finding against a much longer bot comment. The keyword-only defaults of `is_match` implement the §4c comparison for findings with a file and line.
 
 ## Promotion paths
 
 After dedupe, the synthesizer hands the findings to `scripts/promote_findings.py`. The script owns all three opt-in promotion paths and returns the partitioned `{blockers, suggestions, nits, addressed, deferred}` set. Fresh runs leave suggestions unpromoted by default; explicit blockers remain blockers.
 
+Set `SYNTHESIS_DIAGNOSTIC` to a private temporary file.
+
 ```bash
-jq --argjson f "$findings" --argjson dem "$demoted" \
-  '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem}' \
-  "$(git rev-parse --git-dir)/pr-loop/state.json" \
-  | python3 "$SKILL_ROOT/scripts/promote_findings.py"
+set -eu
+{
+  LOOP_GIT_DIR=$(git rev-parse --git-dir)
+  SYNTHESIS_INPUT=$(jq -e --argjson f "$findings" --argjson dem "$demoted" \
+    '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem}' \
+    "$LOOP_GIT_DIR/pr-loop/state.json")
+  python3 "$SKILL_ROOT/scripts/promote_findings.py" <<<"$SYNTHESIS_INPUT"
+} 2> "$SYNTHESIS_DIAGNOSTIC"
 ```
 
 - Exit 0: use the partitioned set as this iteration's action plan.
-- Exit 2: synthesizer error: surface to the harness (treat as `SETUP_ERROR`).
+- Any nonzero status: pass the exit code and captured stderr to Step 5 and exit `SETUP_ERROR`.
 
 The three promotion paths, applied in order per `suggestion`:
 
@@ -37,20 +43,15 @@ What does NOT get promoted:
 - `out_of_scope` findings.
 - `nits`.
 - A single non-adversary persona's suggestion, unless the configured threshold is `1`.
-- Findings without both `file` and `line`: the matcher needs them.
+- In-scope suggestions without a file or line stay in `suggestions[]`.
 
 `partition()` checks `nit` before every promotion path. Agreement alone never
 promotes a nit, even when suggestion promotion is enabled. Explicit blockers
 survive the adversary merge; see [merge behavior](adversary.md).
 
-Emitted by `tests` and `comments` today. Both summary templates render a nits
-section; without one an emitted nit is counted in `n_nits` and then never shown.
-The same holds for the `suggestions[]` partition: an in-scope suggestion no
-promotion path picked up: which is why both templates carry a suggestions
-section too. Neither is rendered from one iteration's partitions: a delta-gated
-panel leaves earlier ones unrevisited, so Step 5 accumulates both across
-`history[]` (see
-[`docs/step5-summary.md`](step5-summary.md#carrying-open-suggestions-and-nits)).
+Both summary templates render open suggestions and nits.
+Step 5 [carries open findings across iterations](step5-summary.md#carrying-open-suggestions-and-nits)
+because a delta-gated panel can leave earlier findings unreviewed.
 
 Multi-source counting is **per-iteration**: `promote_findings.py` counts `source_reviewers` within a single call and never reads `history[]`. A delta-gated partial panel (see [`docs/delta-gate.md`](delta-gate.md)) therefore just feeds fewer findings into one `partition()` call: it does not change the promotion math.
 

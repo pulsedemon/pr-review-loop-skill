@@ -703,8 +703,8 @@ PY
   mkdir -p .git/pr-loop
   echo '{"history":[],"adversary_promotion":true,"adversary_solo_promotion":false,"suggestion_promotion_threshold":0}' > .git/pr-loop/state.json
   local command
-  command=$(awk '/^## §4d.0.5 / { section=1 } section && /^```bash$/ { code=1; next } code && /^```$/ { exit } code' "${REPO_ROOT}/docs/adversary.md")
-  export SKILL_ROOT="$REPO_ROOT" demoted='[]'
+  command=$(read_markdown_bash "${REPO_ROOT}/docs/adversary.md" "## §4d.0.5 Re-synthesize after adversary")
+  export SKILL_ROOT="$REPO_ROOT" demoted='[]' SYNTHESIS_DIAGNOSTIC="${BATS_TEST_TMPDIR}/synthesis.err"
   export panel_addressed='["declined: no location: verified",{"file":"b.py","line":8,"summary":"old promotion","promoted_from":"suggestion","promoted_by":"multi-persona","source_reviewers":["tests","correctness"]}]'
   export panel_findings='[{"file":"a.py","line":7,"severity":"suggestion","scope":"in_scope","summary":"wrong result","detail":"returns zero","source_reviewers":["tests"]}]'
   export adversary_findings
@@ -726,9 +726,11 @@ PY
     panel_addressed=$1
     run --separate-stderr bash -c "$command"
     [[ "$status" -eq 2 ]]
-    [[ -z "$output" ]]
-    [[ "$stderr" == "pr_loop_state: $2"* ]]
-    [[ "$stderr" != *Traceback* ]]
+    [[ -z "$output" && -z "$stderr" ]]
+    local diagnostic
+    diagnostic=$(cat "$SYNTHESIS_DIAGNOSTIC")
+    [[ "$diagnostic" == "pr_loop_state: $2"* ]]
+    [[ "$diagnostic" != *Traceback* ]]
   }
   assert_rejected_notes '[["declined"]]' 'addressed[0]:'
   assert_rejected_notes '["declined",{}]' 'addressed[1]:'
@@ -739,9 +741,9 @@ PY
   panel_addressed='[]'
   panel_findings='{}'
   run --separate-stderr bash -c "$command"
-  [[ "$status" -ne 0 ]]
-  [[ -z "$output" ]]
-  [[ "$stderr" == *panel_findings* ]]
+  [[ "$status" -eq 2 ]]
+  [[ -z "$output" && -z "$stderr" ]]
+  grep -Fq 'panel_findings' "$SYNTHESIS_DIAGNOSTIC"
 }
 
 @test "solo-adversary gate passes when objection is in a different file" {
