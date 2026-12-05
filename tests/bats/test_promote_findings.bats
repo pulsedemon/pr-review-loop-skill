@@ -9,8 +9,9 @@ promote() {
 
 @test "fresh state keeps agreement endorsement and anchored solo suggestions nonblocking" {
   make_tmp_repo
+  git switch -qc feat/x
   stub_cmd gh 'printf "%s\n" '\''{"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feat/x","baseRefName":"main","headRefOid":"abc"}'\'''
-  run bash "${SCRIPTS}/state_init.sh" o r 42
+  LOOP_IDENTITY=null run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
   printf '%s\n' 'value = 1' > sample.py
   local input

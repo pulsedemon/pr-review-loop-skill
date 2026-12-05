@@ -8,6 +8,8 @@ setup() {
   REAL_JQ=$(command -v jq)
   export REAL_JQ
   make_tmp_repo
+  git switch -qc feature
+  export LOOP_IDENTITY=null
   stub_cmd gh 'cat <<JSON
 {"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feature","baseRefName":"main","headRefOid":"deadbeef","body":"","isDraft":false}
 JSON'
@@ -46,6 +48,7 @@ JSON'
 @test "resume same PR is idempotent" {
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
+  LOOP_IDENTITY=$(jq -c '[.owner,.repo,.pr_number,.loop_id]' .git/pr-loop/state.json) \
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"already exists"* ]]
@@ -56,6 +59,7 @@ JSON'
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
   stub_cmd gh 'echo "gh: could not connect to github.com" >&2; exit 1'
+  LOOP_IDENTITY=$(jq -c '[.owner,.repo,.pr_number,.loop_id]' .git/pr-loop/state.json) \
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"already exists"* ]]
@@ -85,6 +89,7 @@ JSON'
   local state=".git/pr-loop/state.json"
   jq '.status = "scope_split_recommended"' "$state" > "$state.tmp" && mv "$state.tmp" "$state"
   echo '{"verdict":"request_split"}' > .git/pr-loop/pr-scope.json
+  LOOP_IDENTITY=$(jq -c '[.owner,.repo,.pr_number,.loop_id]' .git/pr-loop/state.json) \
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"already exists"* ]]
@@ -133,6 +138,7 @@ JSON'
   stub_cmd gh 'cat <<JSON
 {"number":99,"title":"Other","url":"https://github.com/o/r/pull/99","headRefName":"other","baseRefName":"main","headRefOid":"cafef00d","body":"","isDraft":false}
 JSON'
+  git switch -qc other
   run bash "${SCRIPTS}/state_init.sh" o r 99
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"PR #42 completed"* ]]
@@ -291,4 +297,125 @@ JSON'
     [[ "$status" -eq 2 ]]
     [[ "$output" == *"must be exactly"* ]]
   done
+}
+
+@test "init refuses to adopt an unselected unfinished loop" {
+  run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 0 && "$output" == *"Loop identity:"* ]]
+  local state=.git/pr-loop/state.json
+  cp "$state" "${BATS_TEST_TMPDIR}/expected"
+  stub_cmd gh 'echo "unexpected metadata call" >&2; exit 9'
+
+  run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 5 && "$output" == *"unexpected unfinished loop"* ]]
+  LOOP_IDENTITY='["o","r",42,"old"]' run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 5 && "$output" == *"selected loop changed"* ]]
+  [[ "$output" != *"unexpected metadata call"* ]]
+  cmp "$state" "${BATS_TEST_TMPDIR}/expected"
+}
+
+@test "initial settings publish with the new identity and resume keeps them" {
+  LOOP_SETTINGS='{"approvers_required":"tests,correctness","suggestion_promotion_threshold":3}' \
+    run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 0 ]]
+  local state=.git/pr-loop/state.json
+  local identity
+  identity=$(sed -n 's/^Loop identity: //p' <<<"$output")
+  jq -e --argjson expected "$identity" '
+    [.owner,.repo,.pr_number,.loop_id] == $expected and
+    (.loop_id | length) > 0 and .approvers_required_list == ["tests","correctness"] and
+    .suggestion_promotion_threshold == 3
+  ' "$state"
+
+  LOOP_IDENTITY="$identity" LOOP_SETTINGS='{"suggestion_promotion_threshold":8}' \
+    run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 0 && "$output" == *"Loop identity: $identity"* ]]
+  jq -e '.suggestion_promotion_threshold == 3' "$state"
+}
+
+@test "initialization and completion use the same lock through publication" {
+  local state=.git/pr-loop/state.json
+  mkdir -p .git/pr-loop
+  printf '%s\n' '{"owner":"o","repo":"r","pr_number":42,"loop_id":"old","status":"running","history":[]}' > "$state"
+  export LOCK_TEST_READY="${BATS_TEST_TMPDIR}/gh-ready"
+  stub_cmd gh '
+    : > "$LOCK_TEST_READY"
+    read -r release
+    cat <<JSON
+{"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feature","baseRefName":"main","headRefOid":"deadbeef"}
+JSON
+  '
+
+  python3 - "$SCRIPTS" <<'PY'
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+scripts = Path(sys.argv[1])
+state = Path(".git/pr-loop/state.json")
+metrics = state.with_name("metrics.jsonl")
+old = {**os.environ, "LOOP_IDENTITY": '["o","r",42,"old"]', "TERMINAL_STATUS": "SUCCESS"}
+fresh = {**os.environ, "LOOP_IDENTITY": "null"}
+
+
+def wait_until(condition, process):
+    deadline = time.monotonic() + 10
+    while not condition():
+        assert process.poll() is None and time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+def verify_state_locked():
+    with state.with_name("state.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        raise AssertionError("state writer did not hold the shared lock")
+
+
+with metrics.open("a") as metric_lock:
+    fcntl.flock(metric_lock, fcntl.LOCK_EX)
+    old_writer = subprocess.Popen(["bash", scripts / "write_terminal_metric.sh"], env=old)
+    try:
+        wait_until(lambda: "completed_at" in json.loads(state.read_text()), old_writer)
+        verify_state_locked()
+    finally:
+        fcntl.flock(metric_lock, fcntl.LOCK_UN)
+        assert old_writer.wait(timeout=10) == 0
+
+with subprocess.Popen(
+    ["bash", scripts / "state_init.sh", "o", "r", "42"],
+    stdin=subprocess.PIPE, text=True, env=fresh,
+) as initializer:
+    try:
+        wait_until(Path(os.environ["LOCK_TEST_READY"]).exists, initializer)
+        verify_state_locked()
+    finally:
+        initializer.communicate("release\n", timeout=10)
+    assert initializer.returncode == 0
+
+replacement = state.read_bytes()
+assert json.loads(replacement)["loop_id"] != "old"
+subprocess.run(["bash", scripts / "write_terminal_metric.sh"], env=old, check=True)
+assert state.read_bytes() == replacement
+assert [json.loads(line)["pr"] for line in metrics.read_text().splitlines()] == ["o/r#42"]
+PY
+}
+
+@test "fresh init rejects an intervening checkout change before saving state" {
+  git switch -qc another-pr
+  run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 5 && "$output" == *"checkout changed before state initialization"* ]]
+  [[ ! -e .git/pr-loop/state.json ]]
+}
+
+@test "fresh init rejects duplicate required approvers" {
+  LOOP_SETTINGS='{"approvers_required":"tests,tests"}' run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 2 && "$output" == *"must name distinct panel reviewers"* ]]
+  [[ ! -e .git/pr-loop/state.json ]]
 }

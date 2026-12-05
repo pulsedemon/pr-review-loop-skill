@@ -94,9 +94,9 @@ PR Review Loop Progress:
 ### Step 1: Parse & validate inputs
 
 Resolve `SKILL_ROOT` first: the skill install directory, the one containing this SKILL.md ([`docs/skill-update.md`](docs/skill-update.md)), never the PR checkout. Every `scripts/`, `reviewers/`, `gates/`, and `templates/` path in this file is relative to it, and every helper invocation below uses `"$SKILL_ROOT/scripts/..."`.
-Best-effort skill sync: `bash "$SKILL_ROOT/scripts/sync_skill.sh"`. Failures are non-fatal.
+Run best-effort startup sync with `bash "$SKILL_ROOT/scripts/sync_skill.sh"`. If it fast-forwards the install, follow the [reload procedure](docs/skill-update.md#startup-sync) before running target-repository helpers.
 
-Extract `owner`, `repo`, `pr_number` from the URL. Then:
+Extract `owner`, `repo`, `pr_number` from the URL. Before authentication, observe the matching unfinished loop using the [identity handoff](docs/resume.md#loop-identity) and retain `LOOP_IDENTITY` for later commands. Then:
 
 ```bash
 gh auth status 2> <diagnostic_file> &&
@@ -111,15 +111,15 @@ Route a failed authentication or metadata command to `SETUP_ERROR` with its exit
 
 ### Step 2: Verify repo + clean working tree; switch to PR branch
 
-Operates in-place in the user's current checkout. Run `bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>`. The script refuses if cwd isn't a git repo, if `origin` doesn't match `<owner>/<repo>`, or if the working tree has uncommitted/staged changes; on an unfinished run it first checks recorded state against the local and fetched remote heads, refusing any mismatch. Resume requires the recorded branch and never checks out or fast-forwards. Exits 12, 13, and 14 route to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`; other nonzero exits route to `SETUP_ERROR` with their captured diagnostics. Report the captured exit-12 reason in the session and keep the Step 5 comment limited to the verified outcome. On a fresh run it fetches `origin`, switches to the PR's head branch (via `gh pr checkout`), and fast-forwards if already there. The skill operates in the repo root for all subsequent steps. It does NOT create a worktree and does NOT clone elsewhere.
+Operates in-place in the user's current checkout. Run `LOOP_IDENTITY="$LOOP_IDENTITY" bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>`. The script refuses if cwd isn't a git repo, if `origin` doesn't match `<owner>/<repo>`, or if the working tree has uncommitted/staged changes; on an unfinished run it first checks recorded state against the local and fetched remote heads, refusing any mismatch. Resume requires the recorded branch and never checks out or fast-forwards. Exits 12, 13, and 14 route to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`; exit 15 reports a stale selection locally and stops. Other nonzero exits route to `SETUP_ERROR` with their captured diagnostics. Report the captured exit-12 reason in the session and keep the Step 5 comment limited to the verified outcome. On a fresh run it fetches `origin`, switches to the PR's head branch (via `gh pr checkout`), and fast-forwards if already there. Retain the `Loop identity:` value even on an early exit. If the helper emitted no identity, retain the Step 1 value. The skill operates in the repo root for all subsequent steps. It does NOT create a worktree and does NOT clone elsewhere.
 
 ### Step 3: Initialize loop state
 
 ```bash
-bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>
+LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_SETTINGS="$LOOP_SETTINGS" bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>
 ```
 
-A nonzero initialization exit routes to `SETUP_ERROR` with its captured diagnostic. The helper creates `<git-dir>/pr-loop/state.json`, never tracked, following `templates/state.schema.json`. If the script reports state already exists for this PR, resume: Step 3.5 applies its resume rules first (a recorded abort re-emits `SCOPE_SPLIT_RECOMMENDED` → Step 5), then Step 3.6 dispatches; the automation contract allows no reset prompt. A file whose loop already finished Step 5 (`completed_at` set) is reinitialized by the script for any PR, never resumed. If an unfinished one exists for a different PR, refuse. `<git-dir>` is the output of `git rev-parse --git-dir`: `.git` in an ordinary clone, an absolute path such as `/repo/.git/worktrees/<name>` in a linked worktree. On a fresh run, persist explicit promotion overrides before synthesis; on resume, use recorded values.
+A nonzero initialization exit routes to `SETUP_ERROR` with its captured diagnostic. Retain the `Loop identity:` value from successful initialization for the rest of the run. The helper creates `<git-dir>/pr-loop/state.json`, never tracked, following `templates/state.schema.json`. If the script reports state already exists for this PR, resume: Step 3.5 applies its resume rules first (a recorded abort re-emits `SCOPE_SPLIT_RECOMMENDED` → Step 5), then Step 3.6 dispatches; the automation contract allows no reset prompt. A file whose loop already finished Step 5 (`completed_at` set) is reinitialized by the script for any PR, never resumed. If an unfinished one exists for a different PR, refuse. `<git-dir>` is the output of `git rev-parse --git-dir`: `.git` in an ordinary clone, an absolute path such as `/repo/.git/worktrees/<name>` in a linked worktree. Pass explicit initial settings as `LOOP_SETTINGS` per the [identity handoff](docs/resume.md#loop-identity). Resumed loops use recorded values.
 
 ### Step 3.5: PR-scope check (optional)
 
@@ -274,7 +274,7 @@ Exit 12 of `safe_push.sh` maps to `EXTERNAL_PUSH`. Report the captured diagnosti
 
 #### 4i. Append to state
 
-Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) to append this iteration's history entry to `<git-dir>/pr-loop/state.json` and advance the top-level iteration counter. §4i is the unified end-of-iteration record point: it runs after §4h on the normal commit/push path, is invoked from §4d.1 before the `SUCCESS` exit on the approval-without-changes path, and is invoked from §4c before the `DRY_RUN_COMPLETE` exit. The full per-iteration record shape is canonical in [`templates/state.schema.json`](templates/state.schema.json). Notable operational rules:
+Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) with the retained `LOOP_IDENTITY` to append this iteration's history entry to `<git-dir>/pr-loop/state.json` and advance the top-level iteration counter. §4i is the unified end-of-iteration record point: it runs after §4h on the normal commit/push path, is invoked from §4d.1 before the `SUCCESS` exit on the approval-without-changes path, and is invoked from §4c before the `DRY_RUN_COMPLETE` exit. The full per-iteration record shape is canonical in [`templates/state.schema.json`](templates/state.schema.json). Notable operational rules:
 
 - `ci_status` is required on every entry; record `"skipped"` when §4d.1 didn't run, otherwise the actual `success`/`failure`/`timeout`. On a `failure`, you must record the failed check names in `ci_failed_checks`.
 - On the §4d.1 SUCCESS path no commit was produced: `head_sha_before == head_sha_after`. Record this iteration's merged `findings` and `deferred` as on other paths, plus any `addressed` decline notes; omit `addressed` only when it is empty.
@@ -289,14 +289,14 @@ Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) to append this iterat
 **Metric write (mandatory).** After `scripts/pr_loop_state.py append-history` succeeds, run:
 
 ```bash
-OWNER=<owner> REPO=<repo> PR_NUMBER=<pr_number> bash "$SKILL_ROOT/scripts/write_iteration_metric.sh"
+LOOP_IDENTITY="$LOOP_IDENTITY" OWNER=<owner> REPO=<repo> PR_NUMBER=<pr_number> bash "$SKILL_ROOT/scripts/write_iteration_metric.sh"
 ```
 
-The append-history helper has already written the new `history[]` entry and advanced the top-level iteration counter; the metric script reads that updated `<git-dir>/pr-loop/state.json`, constructs the per-iteration record, and pipes it to `scripts/append_metric.py`. If the script exits non-zero, log to stderr and continue: a missing metric record is preferable to losing the iteration. Do not retry.
+The metric script uses the latest history entry in the selected unfinished loop. If the script exits non-zero, log to stderr and continue: a missing metric record is preferable to losing the iteration. Do not retry.
 
 ### Step 5: Post final summary comment
 
-Run Step 5 on every terminal status. Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field. With the effective `dry_run=true`, make no PR writes. Report the outcome and any collected findings locally, including partial partitions for an incomplete review. On a dry-run `SCOPE_SPLIT_RECOMMENDED` exit, report the saved split recommendation and remaining work from `pr_scope` in the session. With the effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one. `SETUP_ERROR` and `REVIEW_INCOMPLETE` print the failed operation locally. `DRY_RUN_COMPLETE` reports the synthesized partitions in the session.
+Run Step 5 on every terminal status. Before routing, read `dry_run` and summary inputs from the [matching unfinished snapshot](docs/step5-summary.md#terminal-metric-write-mandatory), including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field. With the effective `dry_run=true`, make no PR writes. Report the outcome and any collected findings locally, including partial partitions for an incomplete review. On a dry-run `SCOPE_SPLIT_RECOMMENDED` exit, report the saved split recommendation and remaining work from `pr_scope` in the session. With the effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one. `SETUP_ERROR` and `REVIEW_INCOMPLETE` print the failed operation locally. `DRY_RUN_COMPLETE` reports the synthesized partitions in the session.
 
 **Contract:**
 

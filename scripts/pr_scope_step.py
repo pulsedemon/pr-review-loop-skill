@@ -17,6 +17,9 @@ from pr_loop_state import (  # type: ignore[import-not-found]
     json_deep_copy,
     load_state,
     print_json,
+    require_current_loop,
+    selected_identity,
+    state_lock,
     write_state_file,
 )
 from validate_pr_scope_output import (  # type: ignore[import-not-found]
@@ -268,55 +271,55 @@ def persist_pr_scope_outcome(
     state_path: str | Path,
     pr_scope_path: str | Path,
     outcome: dict[str, Any],
+    expected_identity: list[Any] | None,
 ) -> dict[str, Any]:
     """Persist non-skip Step 3.5 outcomes; skip outcomes leave state untouched."""
 
     state_file = Path(state_path)
     pr_scope_file = Path(pr_scope_path)
-    try:
-        state = load_state(state_file)
-    except StateValidationError as exc:
-        raise PrScopeStepError(str(exc)) from exc
+    with state_lock(state_file):
+        try:
+            state = load_state(state_file)
+            require_current_loop(state, expected_identity)
+        except StateValidationError as exc:
+            raise PrScopeStepError(str(exc)) from exc
 
-    action = _resolve_persist_action(outcome)
-    if action == "skip":
+        action = _resolve_persist_action(outcome)
+        if action == "skip":
+            return state
+
+        pr_scope = outcome.get("pr_scope")
+        if not isinstance(pr_scope, dict):
+            raise PrScopeStepError("non-skip Step 3.5 outcomes must include a pr_scope object")
+
+        try:
+            state = apply_pr_scope_update(
+                state=state,
+                pr_scope=pr_scope,
+                status=outcome.get("status"),
+            )
+        except StateValidationError as exc:
+            raise PrScopeStepError(str(exc)) from exc
+        pr_scope_payload = json.dumps(pr_scope, indent=2, sort_keys=True) + "\n"
+        original_state = state_file.read_text(encoding="utf-8")
+
+        try:
+            write_state_file(state_file, state)
+        except StateValidationError as exc:
+            raise PrScopeStepError(f"failed to write state file ({exc})") from exc
+
+        try:
+            atomic_write_text(pr_scope_file, pr_scope_payload, "pr_scope file")
+        except StateValidationError as exc:
+            _restore_original_state(state_file, original_state)
+            raise PrScopeStepError(str(exc)) from exc
         return state
 
-    pr_scope = outcome.get("pr_scope")
-    if not isinstance(pr_scope, dict):
-        raise PrScopeStepError("non-skip Step 3.5 outcomes must include a pr_scope object")
 
+def _restore_original_state(target: Path, payload: str) -> None:
     try:
-        state = apply_pr_scope_update(
-            state=state,
-            pr_scope=pr_scope,
-            status=outcome.get("status"),
-        )
-    except StateValidationError as exc:
-        raise PrScopeStepError(str(exc)) from exc
-    pr_scope_payload = json.dumps(pr_scope, indent=2, sort_keys=True) + "\n"
-    original_state = state_file.read_text(encoding="utf-8") if state_file.exists() else None
-
-    try:
-        write_state_file(state_file, state)
-    except StateValidationError as exc:
-        raise PrScopeStepError(f"failed to write state file ({exc})") from exc
-
-    try:
-        atomic_write_text(pr_scope_file, pr_scope_payload, "pr_scope file")
-    except StateValidationError as exc:
-        _restore_original_state(state_file, original_state)
-        raise PrScopeStepError(str(exc)) from exc
-    return state
-
-
-def _restore_original_state(target: Path, payload: str | None) -> None:
-    try:
-        if payload is None:
-            target.unlink(missing_ok=True)
-            return
         atomic_write_text(target, payload, "state restore file")
-    except (OSError, StateValidationError) as exc:
+    except StateValidationError as exc:
         raise PrScopeStepError(
             f"failed to restore original state after pr_scope write failure ({exc})"
         ) from exc
@@ -430,6 +433,7 @@ def _main(argv: list[str] | None = None) -> int:
                 state_path=args.state,
                 pr_scope_path=args.pr_scope_path,
                 outcome=outcome,
+                expected_identity=selected_identity(),
             )
         )
     except (OSError, PrScopeStepError, StateValidationError) as exc:

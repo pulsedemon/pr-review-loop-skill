@@ -4,6 +4,7 @@ load test_helper
 
 setup() {
   make_tmp_repo
+  export LOOP_IDENTITY=null
 }
 
 prepare_resume() {
@@ -343,4 +344,50 @@ prepare_resume() {
     [[ "$output" == *"completed_at"* ]]
     [[ ! -e "$FETCH_TEST_ACTIONS" ]]
   done
+}
+
+@test "stale setup refuses before fetching or changing the branch" {
+  prepare_resume
+  export FETCH_TEST_TRACE="${BATS_TEST_TMPDIR}/trace"
+  local head
+  head=$(git rev-parse HEAD)
+  jq '.loop_id = "replacement"' .git/pr-loop/state.json > .git/pr-loop/replacement
+  mv .git/pr-loop/replacement .git/pr-loop/state.json
+
+  LOOP_IDENTITY='["owner","repo",1,"old"]' run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 15 && "$output" == *"selected loop changed before repository setup"* ]]
+  [[ ! -e "$FETCH_TEST_TRACE" && ! -e "$FETCH_TEST_ACTIONS" ]]
+  [[ "$(git branch --show-current)" == feature && "$(git rev-parse HEAD)" == "$head" ]]
+}
+
+@test "an unbound setup carries the identity from its early scope abort" {
+  prepare_resume
+  jq '.loop_id = "observed" | .pr_scope = {user_decision:"abort"}' .git/pr-loop/state.json > .git/pr-loop/observed
+  mv .git/pr-loop/observed .git/pr-loop/state.json
+
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 14 && "$output" == *'Loop identity: ["owner","repo",1,"observed"]'* ]]
+  [[ "$output" == *SCOPE_SPLIT_RECOMMENDED* ]]
+}
+
+@test "a new unfinished loop during metadata lookup prevents fresh checkout" {
+  prepare_resume
+  rm .git/pr-loop/state.json
+  stub_cmd gh '
+    case "$*" in
+      --version) echo "gh version 2.50.0" ;;
+      "pr view "*)
+        cat > .git/pr-loop/replacement <<JSON
+{"owner":"owner","repo":"repo","pr_number":2,"loop_id":"new","status":"running","history":[]}
+JSON
+        mv .git/pr-loop/replacement .git/pr-loop/state.json
+        printf "another-pr\tmain\n" ;;
+      "pr checkout "*) echo checkout >> "$FETCH_TEST_ACTIONS" ;;
+      *) exit 1 ;;
+    esac'
+
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 15 && "$output" == *"unfinished loop appeared before checkout"* ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" && "$(git branch --show-current)" == feature ]]
+  jq -e '.pr_number == 2 and .loop_id == "new"' .git/pr-loop/state.json
 }

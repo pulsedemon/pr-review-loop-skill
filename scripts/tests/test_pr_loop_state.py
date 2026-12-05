@@ -49,6 +49,11 @@ _META = {
 
 
 @pytest.fixture
+def selected_loop(monkeypatch):
+    monkeypatch.setenv("LOOP_IDENTITY", '["o","r",9,null]')
+
+
+@pytest.fixture
 def isolated_schema_path(tmp_path, monkeypatch):
     path = tmp_path / "state.schema.json"
     monkeypatch.setattr("pr_loop_state.STATE_SCHEMA_PATH", path)
@@ -1486,10 +1491,13 @@ def test_main_completion_marker_reads_without_schema(
     assert json.loads(capsys.readouterr().out) is True
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize("command", ["append-history", "terminal-metric"])
 def test_main_reports_missing_schema(command, tmp_path, capsys, isolated_schema_path) -> None:
     path = tmp_path / "state.json"
-    original = '{"status":"running","iteration":0,"history":[]}'
+    original = (
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","iteration":0,"history":[]}'
+    )
     path.write_text(original)
     args = (
         ["--input-json", json.dumps({"entry": make_history_entry()})]
@@ -1518,6 +1526,7 @@ def test_schema_load_reports_integer_decode_limit(
     assert "641 digits" in error
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize("field", ["verdict", "user_decision", "status"])
 def test_scope_persist_checks_the_schema_enums(
     field, tmp_path, capsys, isolated_schema_path
@@ -1542,7 +1551,9 @@ def test_scope_persist_checks_the_schema_enums(
     isolated_schema_path.write_text(json.dumps(schema))
     path = tmp_path / "state.json"
     sidecar = tmp_path / "pr-scope.json"
-    original = '{"status":"running","iteration":0,"history":[]}'
+    original = (
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","iteration":0,"history":[]}'
+    )
     path.write_text(original)
     args = [
         "persist",
@@ -1560,6 +1571,7 @@ def test_scope_persist_checks_the_schema_enums(
     assert not sidecar.exists()
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize(
     "enum",
     [_MISSING, "skipped", ["skipped", 1], ["success", "failure", "timeout"]],
@@ -1574,7 +1586,9 @@ def test_append_reports_invalid_ci_enum(enum, tmp_path, capsys, isolated_schema_
         ci_status["enum"] = enum
     isolated_schema_path.write_text(json.dumps(schema))
     path = tmp_path / "state.json"
-    original = '{"status":"running","iteration":0,"history":[]}'
+    original = (
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","iteration":0,"history":[]}'
+    )
     path.write_text(original)
 
     entry = make_history_entry(ci_status="skip" if enum == "skipped" else "skipped")
@@ -1901,6 +1915,7 @@ def test_history_writes_and_reads_in_the_field_resource(
         panel_history(updated)
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize("field", ["addressed", "deferred"])
 @pytest.mark.parametrize("owner", [" ", "retired_persona"])
 def test_new_promotion_records_reject_invalid_owners(
@@ -1914,7 +1929,9 @@ def test_new_promotion_records_reject_invalid_owners(
         "source_reviewers": ["tests", owner],
     }
     state_path = tmp_path / "state.json"
-    original = '{"status":"running","iteration":0,"history":[]}'
+    original = (
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","iteration":0,"history":[]}'
+    )
     state_path.write_text(original)
     entry = make_history_entry(**{field: [record]})
     args = [
@@ -2034,6 +2051,7 @@ def test_schema_crawl_failure_still_allows_setup_metric(
     assert json.loads(capsys.readouterr().out)["terminal_status"] == "SETUP_ERROR"
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize(
     "invalid_reference",
     [
@@ -2053,7 +2071,9 @@ def test_append_rejects_unresolved_deferred_reference(
     _provenance_reference(schema, "deferred")["$ref"] = invalid_reference
     isolated_schema_path.write_text(json.dumps(schema))
     path = tmp_path / "state.json"
-    original = '{"status":"running","iteration":0,"history":[]}'
+    original = (
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","iteration":0,"history":[]}'
+    )
     path.write_text(original)
 
     entry = make_history_entry(deferred=[])
@@ -2063,6 +2083,7 @@ def test_append_rejects_unresolved_deferred_reference(
     assert path.read_text() == original
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize(
     "removed",
     ["mode", "ran", "ran.required_and_property", "ran.property_only", "mode.enum", "full"],
@@ -2089,7 +2110,9 @@ def test_append_reports_invalid_panel_schema(
         del selection[field]
     isolated_schema_path.write_text(json.dumps(schema))
     path = tmp_path / "state.json"
-    original = '{"status":"running","iteration":0,"history":[]}'
+    original = (
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","iteration":0,"history":[]}'
+    )
     path.write_text(original)
 
     args = ["append-history", "--state", str(path), "--input-json", json.dumps({"entry": entry})]
@@ -2127,9 +2150,13 @@ def test_terminal_setup_error_obeys_readable_schema(capsys, isolated_schema_path
     assert "terminal status must be one of" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_main_append_history_returns_updated_state_json(tmp_path, capsys) -> None:
     state_path = tmp_path / "state.json"
-    state_path.write_text('{"status":"running","history":[],"iteration":0}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[],"iteration":0}\n',
+        encoding="utf-8",
+    )
 
     rc = _main(
         [
@@ -2188,6 +2215,9 @@ def comment_receipt(
 
 def state_with_reviewed_comments() -> dict[str, object]:
     return {
+        "owner": "o",
+        "repo": "r",
+        "pr_number": 9,
         "iteration": 1,
         "history": [{"iteration": 1, "human_comments": comment_snapshot()}],
         "comment_ledger": [
@@ -2281,6 +2311,7 @@ def test_dry_run_snapshot_accepts_absent_or_empty_comment_updates(updates) -> No
     assert updated["history"][0]["human_comments"] == comment_snapshot()
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize(
     ("dry_run", "with_snapshot"),
     [(False, False), (True, False), (True, True)],
@@ -2288,7 +2319,14 @@ def test_dry_run_snapshot_accepts_absent_or_empty_comment_updates(updates) -> No
 def test_main_append_input_rejects_updates_without_reviewed_comments_atomically(
     dry_run, with_snapshot, tmp_path, monkeypatch, capsys
 ) -> None:
-    state = {"iteration": 0, "history": [], "dry_run": dry_run}
+    state = {
+        "owner": "o",
+        "repo": "r",
+        "pr_number": 9,
+        "iteration": 0,
+        "history": [],
+        "dry_run": dry_run,
+    }
     state_path = tmp_path / "state.json"
     state_path.write_text(json.dumps(state, separators=(",", ":")) + "\n", encoding="utf-8")
     original = state_path.read_bytes()
@@ -2306,6 +2344,7 @@ def test_main_append_input_rejects_updates_without_reviewed_comments_atomically(
     assert state_path.read_bytes() == original
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize(
     "review_comments",
     [
@@ -2318,7 +2357,9 @@ def test_main_append_input_rejects_malformed_review_comments_atomically(
     review_comments, tmp_path, monkeypatch, capsys
 ) -> None:
     state_path = tmp_path / "state.json"
-    state_path.write_text('{"iteration":0,"history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"iteration":0,"history":[]}\n', encoding="utf-8"
+    )
     original = state_path.read_bytes()
     snapshot = comment_snapshot()
     if review_comments is _MISSING:
@@ -2342,6 +2383,7 @@ def test_main_append_input_rejects_malformed_review_comments_atomically(
     assert state_path.read_bytes() == original
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize(
     ("payload", "message"),
     [
@@ -2367,6 +2409,7 @@ def test_main_append_input_rejects_missing_or_malformed_receipt_atomically(
     assert state_path.read_bytes() == original
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_main_append_input_persists_snapshot_and_ledger_upsert_together(
     tmp_path, monkeypatch, capsys
 ) -> None:
@@ -2439,11 +2482,15 @@ def test_append_history_entry_allows_nameless_non_failure(ci_status: str) -> Non
     assert "ci_failed_checks" not in updated["history"][0]
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_main_append_history_rejects_nameless_failure(tmp_path, capsys) -> None:
     """§4i invokes the CLI, not the function. StateValidationError must surface as
     a clean exit 2, not a traceback."""
     state_path = tmp_path / "state.json"
-    state_path.write_text('{"status":"running","history":[],"iteration":0}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[],"iteration":0}\n',
+        encoding="utf-8",
+    )
     entry = make_history_entry(ci_status="failure")
 
     rc = _main(
@@ -2617,3 +2664,33 @@ def test_state_schema_accepts_null_knobs() -> None:
     document = {**state, **dict.fromkeys(knobs)}
     errors = [error.message for error in Draft202012Validator(schema).iter_errors(document)]
     assert not errors, errors
+
+
+def test_stale_history_append_leaves_replacement_unchanged(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "state.json"
+    state = {
+        "owner": "o",
+        "repo": "r",
+        "pr_number": 9,
+        "loop_id": "replacement",
+        "iteration": 0,
+        "history": [],
+    }
+    path.write_text(json.dumps(state))
+    original = path.read_bytes()
+    args = [
+        "append-history",
+        "--state",
+        str(path),
+        "--input-json",
+        json.dumps({"entry": make_history_entry()}),
+    ]
+    monkeypatch.setenv("LOOP_IDENTITY", '["o","r",9,"old"]')
+
+    assert _main(args) == 2
+    assert "no longer the matching unfinished loop" in capsys.readouterr().err
+    assert path.read_bytes() == original
+
+    monkeypatch.setenv("LOOP_IDENTITY", '["o","r",9,"replacement"]')
+    assert _main(args) == 0
+    assert json.loads(path.read_text())["iteration"] == 1
