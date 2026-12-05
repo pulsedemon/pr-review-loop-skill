@@ -32,7 +32,8 @@ tokens = re.compile(
     r"(?P<fence>^ {0,3}(?P<marker>`{3,}|~{3,})[^\n]*\n.*?"
     r"(?:^ {0,3}(?P=marker)[`~]*[ \t]*(?:\n|\Z)|\Z))"
     r"|(?P<ticks>`+)"
-    r"|<(?P<html>pre|code)\b[^<>]*>.*?(?:</(?P=html)\s*>|\Z)"
+    r"|<(?P<html>pre|code)\b(?:[^<>\"\x27]|\"[^\"]*\"|\x27[^\x27]*\x27)*>"
+    r".*?(?:</(?P=html)\s*>|\Z)"
     r"|<!--.*?(?:-->|\Z)"
     r"|(?P<indent>^(?: {4}|[ \t]*\t)[^\n]*)"
     r"|(?P<non_link>(?<!\\)(?:\\\\)*(?:\\[\[\]]|!\[))",
@@ -76,10 +77,11 @@ sys.stdout.write(source[cursor:])
 # resolve the first active link whose destination has the requested basename.
 resolve_markdown_link() {
   local source="$1" prose="$2" basename="$3"
-  local escaped target
-  escaped=$(printf '%s' "$basename" | sed 's/[.[\*^$()+?{|]/\\&/g')
-  target=$(grep -oE "[[][^]]+[]]\([^()[:space:]]*${escaped}(#[^()[:space:]]*)?([[:space:]][^)]*)?\)" <<<"$prose" |
-    sed -nE '1{s/^[^]]*\]\(//; s/[[:space:]#)].*$//; p;}')
+  local title target
+  title="(\"[^\"]*\"|'[^']*'|\([^()]*\))"
+  target=$(grep -oE "[[][^]]+[]]\([^()[:space:]]+([[:space:]]+${title})?[[:space:]]*\)" <<<"$prose" |
+    sed -E 's/^[^]]*\]\(//; s/[[:space:]#)].*$//' |
+    awk -F / -v name="$basename" '$NF == name && !found { print; found = 1 }')
   [[ -n "$target" ]] || return 0
   if [[ "$target" != /* ]]; then
     target="$(dirname "$source")/$target"

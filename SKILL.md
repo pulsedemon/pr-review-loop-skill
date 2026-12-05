@@ -144,7 +144,7 @@ Before every iteration, send `{"phase":"entry"}` to `scripts/check_exit_conditio
 - Changed files: `git diff --name-only origin/<base>...HEAD`
 - Full PR body + linked tickets (parse URLs/keys from body: JIRA like `ABC-123`, GitHub issues like `#45`)
 - PR comments for the panel: fetch the complete envelope and run its comments-phase entry decision before selection. A failed fetch exits `REVIEW_INCOMPLETE`; `continue_full_panel` overrides delta selection. Persist the original reviewed envelope only through §4i. Canonical fetch, comparison, disposition, reply, append, and completion mechanics: [`docs/comment-handling.md`](docs/comment-handling.md). The §4d.0 adversary does not receive `human_comments`.
-- After the entry decisions, compute `loop_history` once with `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>`. On failure, surface stderr and exit `SETUP_ERROR` before dispatching any gate or panel reviewer.
+- After the entry decisions, compute `loop_history` once with `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>`. On failure, capture stderr for Step 5 and exit `SETUP_ERROR` before dispatching any gate or panel reviewer.
 
 #### 4a.1. Delta-gate pre-pass (iterations ≥ 2)
 
@@ -247,7 +247,7 @@ bash "$SKILL_ROOT/scripts/run_local_validation.sh"
 The script detects the repo stack (Node, Python, Go, Rust, Ruby) and runs the standard test/lint/typecheck commands for it. Stderr carries a per-check pass/fail marker plus the tail of any failing output.
 
 - **0**: all detected validators passed (or nothing to run). Continue to 4g.
-- **1**: harness or setup error. Report the stderr diagnostic and exit `SETUP_ERROR` → Step 5.
+- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.
 - **2**: no recognized stack. Soft pass: log a note in state's history entry under `addressed` (e.g., `"local validation skipped: no recognized stack"`) and continue to 4g.
 - **3**: a validator failed. Read each failed command and its diagnostic tail. Inspect this iteration’s diff and the failing behavior. If the evidence supports an in-scope correction, correct or replace the edit once in this iteration, preserving the original fix and validator coverage. Rerun the full helper. Continue to 4g only on exit 0 after confirming every previously failing check actually ran and passed (npm/pnpm `--if-present` can silently skip a removed script).
 

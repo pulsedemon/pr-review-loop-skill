@@ -7,6 +7,11 @@ _step5_section() {
     awk '/^### Step 5:/ { found=1; next } found && /^#{1,3} / { exit } found'
 }
 
+_summary_section() {
+  read_markdown_prose "${REPO_ROOT}/docs/step5-summary.md" |
+    awk -v heading="$1" '$0 == heading { found=1; next } /^## / { found=0 } found'
+}
+
 @test "SKILL.md Step 5 pins the single marker-tagged summary comment rule" {
   local step5
   step5=$(_step5_section)
@@ -16,10 +21,11 @@ _step5_section() {
 }
 
 @test "docs/step5-summary.md routes scope_split_recommended to split addendum" {
-  local summary
-  summary=$(read_markdown_prose "${REPO_ROOT}/docs/step5-summary.md")
-  grep -qE '^\| `SCOPE_SPLIT_RECOMMENDED` \| Needs-attention template .* populated from the `pr_scope` block in state' <<<"$summary"
-  grep -Fq 'summary_split_addendum.md' <<<"$summary"
+  local routing split
+  routing=$(_summary_section "## Terminal-status routing")
+  split=$(_summary_section '## Additional section: `SCOPE_SPLIT_RECOMMENDED` only')
+  grep -Fxq '| `SCOPE_SPLIT_RECOMMENDED` | Needs-attention template with the **Recommended split** section populated from the `pr_scope` block in state |' <<<"$routing"
+  grep -Fq 'sections with the body in `templates/summary_split_addendum.md`' <<<"$split"
 }
 
 @test "Step 5 uses the routing table for terminal statuses from any step" {
@@ -31,8 +37,7 @@ _step5_section() {
 
 @test "the split comment reports size without claiming it crossed the threshold" {
   local section
-  section=$(read_markdown_prose "${REPO_ROOT}/docs/step5-summary.md" |
-    awk '/^## Additional section: .*SCOPE_SPLIT_RECOMMENDED/ { found=1; next } found && /^## / { exit } found')
+  section=$(_summary_section '## Additional section: `SCOPE_SPLIT_RECOMMENDED` only')
   grep -Fq 'This PR was paused to split its changes into smaller PRs (\<new_loc_total\> new LOC, configured threshold \<threshold\>).' \
     <<<"$section"
 }
@@ -74,7 +79,7 @@ _step5_section() {
   grep -qF 'never** on the §4c `DRY_RUN_COMPLETE` path' "${REPO_ROOT}/SKILL.md"
   local section summary
   section=$(_step5_section)
-  summary=$(read_markdown_prose "${REPO_ROOT}/docs/step5-summary.md")
+  summary=$(_summary_section "## Terminal-status routing")
   grep -Fq 'Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field.' <<<"$section"
   grep -Eq '^Run Step 5 on every terminal status\..* With the effective `dry_run=true`, make no PR writes\..* With the effective `dry_run=false`, post one PR summary comment when the \[routing table\]' <<<"$section"
   grep -Fq 'Report the outcome and any collected findings locally, including partial partitions for an incomplete review.' <<<"$section"
@@ -84,11 +89,12 @@ _step5_section() {
 }
 
 @test "terminal metrics require matching unfinished loop state" {
-  local summary
-  summary=$(read_markdown_prose "${REPO_ROOT}/docs/step5-summary.md")
+  local summary routing
+  summary=$(_summary_section "## Terminal metric write (mandatory)")
+  routing=$(_summary_section "## Terminal-status routing")
   grep -Fq 'verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
   grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
-  grep -qE '^\| `SETUP_ERROR` \| No PR comment\. If the saved loop is eligible, write the terminal metric before printing the diagnostic\.' <<<"$summary"
+  grep -qE '^\| `SETUP_ERROR` \| No PR comment\. If the saved loop is eligible, write the terminal metric before printing the diagnostic\.' <<<"$routing"
 }
 
 @test "dry-run reports in session rather than printing a setup-error message" {

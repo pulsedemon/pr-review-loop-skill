@@ -31,18 +31,33 @@ load test_helper
 @test "the Markdown guard distinguishes active pointers from examples and images" {
   local fixture="${BATS_TEST_TMPDIR}/links.md"
   cat >"$fixture" <<'EOF'
+`unclosed
+
 Read [the rules](_context_addendum.md).
+
+`unclosed
+
 ![example](_context_addendum.md)
 [escaped closer\](_context_addendum.md)
 <!-- [comment](_context_addendum.md) -->
 `[inline example](_context_addendum.md)`
 <pre
- data-kind="example">[HTML example](_context_addendum.md)</pre>
+ data-kind="x > y">[HTML example](_context_addendum.md)</pre>
     [indented example](_context_addendum.md)
 EOF
   local prose
   prose=$(read_markdown_prose "$fixture")
   [[ "$(grep -oE '[[][^]]+[]]\(_context_addendum\.md\)' <<<"$prose")" == '[the rules](_context_addendum.md)' ]]
+}
+
+@test "the resolver uses the destination of a complete Markdown link" {
+  local source="${REPO_ROOT}/reviewers/tests.md"
+  local addendum="_context_addendum.md" resolved
+  resolved=$(resolve_markdown_link "$source" '[rules](_context_addendum.md "context")' "$addendum")
+  [[ "$resolved" == "${REPO_ROOT}/reviewers/$addendum" ]]
+  [[ -z "$(resolve_markdown_link "$source" '[rules](_context_addendum.md unquoted title)' "$addendum")" ]]
+  [[ -z "$(resolve_markdown_link "$source" '[rules](_context_addendum.md "unterminated title)' "$addendum")" ]]
+  [[ -z "$(resolve_markdown_link "$source" '[rules](tests.md "See [context](_context_addendum.md)")' "$addendum")" ]]
 }
 
 WORKING_TREE_ADDENDUM="_working_tree_addendum.md"
@@ -142,10 +157,6 @@ _extract_section() {
       echo "$section" | sed 's/^/    /'
       return 1
     }
-    [[ -f "$resolved" ]] || {
-      echo "working-tree link in $f resolves to '$resolved', which is not a file"
-      return 1
-    }
     [[ "$resolved" = "$expected" ]] || {
       echo "working-tree link in $f resolves to '$resolved', not '$expected'"
       return 1
@@ -208,7 +219,7 @@ _extract_section() {
   prepass=$(sed -n '/^#### 4a\. /,/^#### 4a\.1\. /p' "$skill" |
     sed -n '/^- PR comments for the panel: .*comments-phase entry decision/,$p' |
     grep -F 'python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>')
-  [[ "$prepass" == *'`loop_history`'*'surface stderr and exit `SETUP_ERROR` before dispatching any gate or panel reviewer'* ]] || return 1
+  [[ "$prepass" == *'`loop_history`'*'capture stderr for Step 5 and exit `SETUP_ERROR` before dispatching any gate or panel reviewer'* ]] || return 1
   handoff=$(sed -n '/^#### 4b\. /,/^#### 4c\. /p' "$skill" | grep -F 'persona prompt from')
   [[ "$handoff" == *'`loop_history` computed in §4a, including on a forced full sweep'* ]]
 }
