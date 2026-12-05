@@ -19,6 +19,8 @@ set -euo pipefail
 } 2> "$COMMENT_DIAGNOSTIC"
 ```
 
+a failed Git-directory lookup or author-state read exits `SETUP_ERROR`.
+
 the result is `{fetched_at, fetch_error, issue_comments, review_comments,
 reviews, review_threads}`. `fetch_error` must be null. a missing page, malformed
 REST response, incomplete GraphQL connection, or disagreement between the REST
@@ -60,13 +62,12 @@ before panel selection, ask the comments phase whether the original fetch
 changed the reviewed discussion:
 
 ```bash
-set -euo pipefail
+set -eu
 {
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
-  printf '%s' "$HUMAN_COMMENTS" |
-    jq '{phase:"comments",comments:.}' |
-    python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
-      --state "$LOOP_GIT_DIR/pr-loop/state.json"
+  COMMENT_CHECK_INPUT=$(jq -e '{phase:"comments",comments:.}' <<<"$HUMAN_COMMENTS")
+  python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
+    --state "$LOOP_GIT_DIR/pr-loop/state.json" <<<"$COMMENT_CHECK_INPUT"
 } 2> "$COMMENT_DIAGNOSTIC"
 ```
 
@@ -104,14 +105,13 @@ and replies.
 first recompute from the original reviewed `ENTRY`:
 
 ```bash
-set -euo pipefail
+set -eu
 {
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
-  printf '%s' "$ENTRY" |
-    jq '{phase:"comments",comments:.human_comments,
-         code_changed:(.head_sha_before != .head_sha_after)}' |
-    python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
-      --state "$LOOP_GIT_DIR/pr-loop/state.json"
+  COMMENT_CHECK_INPUT=$(jq -e '{phase:"comments",comments:.human_comments,
+       code_changed:(.head_sha_before != .head_sha_after)}' <<<"$ENTRY")
+  python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
+    --state "$LOOP_GIT_DIR/pr-loop/state.json" <<<"$COMMENT_CHECK_INPUT"
 } 2> "$COMMENT_DIAGNOSTIC"
 ```
 
@@ -141,7 +141,7 @@ helper's own rescan before it writes:
 
 ```bash
 EXISTING_REPLY=$(bash "$SKILL_ROOT/scripts/reply_pr_comments.sh" --print-existing \
-  "$OWNER" "$REPO" "$PR_NUMBER" "$ROOT_ID")
+  "$OWNER" "$REPO" "$PR_NUMBER" "$ROOT_ID" 2> "$COMMENT_DIAGNOSTIC")
 ```
 
 it prints the current user's marker reply as `{id, body, html_url}`, or `null`
@@ -157,7 +157,7 @@ every body starts with `<!-- pr-review-loop-reply -->` and follows
 
 ```bash
 bash "$SKILL_ROOT/scripts/reply_pr_comments.sh" \
-  "$OWNER" "$REPO" "$PR_NUMBER" "$ROOT_ID" "$BODY_FILE"
+  "$OWNER" "$REPO" "$PR_NUMBER" "$ROOT_ID" "$BODY_FILE" 2> "$COMMENT_DIAGNOSTIC"
 ```
 
 the helper independently authenticates and scans every REST page. it rejects
@@ -176,13 +176,13 @@ required only for `deferred`.
 append the original reviewed snapshot and all receipts in one state operation:
 
 ```bash
-set -euo pipefail
+set -eu
 {
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
-  printf '%s\n' "$ENTRY" "$COMMENT_UPDATES" |
-    jq -s '{entry:.[0],comment_updates:.[1]}' |
-    python3 "$SKILL_ROOT/scripts/pr_loop_state.py" append-history \
-      --state "$LOOP_GIT_DIR/pr-loop/state.json" --input-json -
+  APPEND_INPUT=$(jq -n --argjson entry "$ENTRY" --argjson updates "$COMMENT_UPDATES" \
+    '{entry:$entry,comment_updates:$updates}')
+  python3 "$SKILL_ROOT/scripts/pr_loop_state.py" append-history \
+    --state "$LOOP_GIT_DIR/pr-loop/state.json" --input-json - <<<"$APPEND_INPUT"
 } 2> "$COMMENT_DIAGNOSTIC"
 ```
 
@@ -207,18 +207,17 @@ completion checker returns `SETUP_ERROR`. set
 diagnostic and exit code to Step 5.
 
 ```bash
-set -euo pipefail
+set -eu
 {
   CURRENT_HEAD=$(git rev-parse HEAD)
   REMOTE_HEAD=$(gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER" --jq .head.sha)
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
-  printf '%s' "$FINAL_COMMENTS" |
-    jq --argjson n "$ITERATION" --arg local "$CURRENT_HEAD" \
-      --arg remote "$REMOTE_HEAD" \
-      '{phase:"completion",iteration:$n,comments:.,
-        current_head:$local,remote_head:$remote}' |
-    python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
-      --state "$LOOP_GIT_DIR/pr-loop/state.json"
+  COMMENT_CHECK_INPUT=$(jq -e --argjson n "$ITERATION" --arg local "$CURRENT_HEAD" \
+    --arg remote "$REMOTE_HEAD" \
+    '{phase:"completion",iteration:$n,comments:.,
+      current_head:$local,remote_head:$remote}' <<<"$FINAL_COMMENTS")
+  python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
+    --state "$LOOP_GIT_DIR/pr-loop/state.json" <<<"$COMMENT_CHECK_INPUT"
 } 2> "$COMPLETION_DIAGNOSTIC"
 ```
 

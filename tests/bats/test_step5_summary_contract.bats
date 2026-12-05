@@ -261,16 +261,20 @@ EOF
 @test "synthesis preserves jq errors with and without partial output" {
   local recipe file heading diagnostic="${BATS_TEST_TMPDIR}/synthesis.err"
   local valid='{"history":[],"suggestion_promotion_threshold":0,"adversary_promotion":false,"adversary_solo_promotion":false}'
-  local prefix
+  local prefix jq_status
   make_tmp_repo
   mkdir -p .git/pr-loop
   while IFS='|' read -r file heading; do
     recipe=$(read_markdown_bash "${REPO_ROOT}/docs/$file" "$heading")
     for prefix in '' "$valid"; do
       printf '%s\n' "$prefix" '{broken' >.git/pr-loop/state.json
+      # jq versions return different nonzero codes for malformed input.
+      run jq -e . .git/pr-loop/state.json
+      jq_status="$status"
+      [[ "$jq_status" -ne 0 && "$output" == *"parse error"* ]]
       run env SKILL_ROOT="$REPO_ROOT" findings='[]' panel_addressed='[]' panel_findings='[]' \
         adversary_findings='[]' demoted='[]' SYNTHESIS_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
-      [[ "$status" -eq 4 && -z "$output" ]]
+      [[ "$status" -eq "$jq_status" && -z "$output" ]]
       grep -Fq "parse error" "$diagnostic"
     done
   done <<'EOF'
@@ -285,7 +289,7 @@ EOF
   while IFS='|' read -r file heading; do
     recipe=$(read_markdown_bash "${REPO_ROOT}/docs/$file" "$heading")
     run env SKILL_ROOT="$REPO_ROOT" findings='[]' panel_addressed='[]' panel_findings='[]' \
-      adversary_findings='[]' demoted='[]' COMMENT_DIAGNOSTIC="$diagnostic" SYNTHESIS_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+      adversary_findings='[]' demoted='[]' COMMENT_DIAGNOSTIC="$diagnostic" SYNTHESIS_DIAGNOSTIC="$diagnostic" CHECK_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
     [[ "$status" -eq 19 && -z "$output" && "$(cat "$diagnostic")" == "loop Git directory unavailable" ]]
   done <<'EOF'
 synthesis.md|## Promotion paths
@@ -293,6 +297,40 @@ adversary.md|## §4d.0.5 Re-synthesize after adversary
 comment-handling.md|## entry decision and reviewed baseline
 comment-handling.md|## disposition and reply
 comment-handling.md|## atomic append
+comment-handling.md|## fetch envelope
+exit-conditions.md|## Calling it
+EOF
+}
+
+@test "comment recipes preserve a failed request build without calling the state helper" {
+  local recipe heading diagnostic="${BATS_TEST_TMPDIR}/comment.err" called="${BATS_TEST_TMPDIR}/checker-called"
+  local recipe_python
+  recipe_python=$(command -v python3)
+  make_tmp_repo
+  stub_cmd jq 'echo "jq request build failed" >&2; exit 23'
+  stub_cmd gh 'echo remote-head'
+  stub_cmd python3 '
+    case "$1" in
+      */check_exit_conditions.py|*/pr_loop_state.py)
+        : >"$HANDLER_CALLED"
+        exit 2
+        ;;
+    esac
+    exec "$RECIPE_PYTHON" "$@"
+  '
+  export RECIPE_PYTHON="$recipe_python"
+  while IFS= read -r heading; do
+    recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "$heading")
+    run env SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 ITERATION=1 \
+      HUMAN_COMMENTS='{}' ENTRY='{}' COMMENT_UPDATES='[]' FINAL_COMMENTS='{}' HANDLER_CALLED="$called" \
+      COMMENT_DIAGNOSTIC="$diagnostic" COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+    [[ "$status" -eq 23 && -z "$output" && ! -e "$called" ]]
+    [[ "$(cat "$diagnostic")" == 'jq request build failed' ]]
+  done <<'EOF'
+## entry decision and reviewed baseline
+## disposition and reply
+## atomic append
+## SUCCESS gate (§4d.1)
 EOF
 }
 
@@ -304,10 +342,14 @@ EOF
   bash_path=$(command -v bash)
   make_tmp_repo
   mkdir -p "$bin" .git/pr-loop
-  printf '%s\n' '{"pr_author":"owner"}' >.git/pr-loop/state.json
   ln -s "$git_path" "$bin/git"
   ln -s "$jq_path" "$bin/jq"
   ln -s "$bash_path" "$bin/bash"
+  run env PATH="$bin" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 \
+    COMMENT_DIAGNOSTIC="$diagnostic" "$bash_path" -c "$recipe"
+  [[ "$status" -eq 2 && -z "$output" ]]
+  grep -Fq "Could not open file" "$diagnostic"
+  printf '%s\n' '{"pr_author":"owner"}' >.git/pr-loop/state.json
   run env PATH="$bin" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 \
     COMMENT_DIAGNOSTIC="$diagnostic" "$bash_path" -c "$recipe"
   [[ "$status" -eq 7 && -z "$output" ]]

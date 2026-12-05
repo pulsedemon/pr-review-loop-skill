@@ -53,7 +53,10 @@ CANONICAL="${REPO_ROOT}/${CANONICAL_PATH_FROM_REPO}"
   local prose
   prose=$(read_markdown_section "$CANONICAL" "## Substeps")
   grep -Fq 'The agent returns `atomic` or `request_split`. Substep 2 can record `under_threshold` before the agent runs.' <<<"$prose"
-  grep -Fq 'validate every gate result with [`scripts/validate_pr_scope_output.py`](../scripts/validate_pr_scope_output.py), then pass the valid result to substep 4.' <<<"$prose"
+  local yes
+  yes=$(grep -F -- '- **Yes** → spawn one subagent' <<<"$prose")
+  [[ "$yes" == *'then pass the valid result to substep 4.' &&
+    "$yes" != *finalize* && "$yes" != *persist* ]]
 }
 
 _check_scope_routes() {

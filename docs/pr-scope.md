@@ -23,7 +23,9 @@ Skip entirely if `pr_scope=false`. Otherwise:
 
 3. **Prompt the user.** Ask once: "This PR has \<N\> new LOC (threshold \<T\>). Run the PR-scope agent to suggest how it could be split into smaller PRs?"
    - **No** → `finalize` with `user_decision: "declined_agent"`, then `persist` (infers `action: "continue"` from finalize output); continue to Step 4.
-   - **Yes** → spawn one subagent with the prompt from `gates/pr-scope.md`, passing PR metadata + body + linked tickets, the full diff against base, the per-file breakdown from step 1, `new_loc_total`, `max_new_loc`, and `excluded_paths`. The agent returns strict JSON matching `gates/pr-scope.md`; validate every gate result with [`scripts/validate_pr_scope_output.py`](../scripts/validate_pr_scope_output.py), then pass the valid result to substep 4. Report agent errors, timeouts, or invalid output and supply one `--agent-error <error>` per failed agent when finalizing the decision. If no result is valid, finalize and persist `user_decision: "agent_failed"` before continuing to Step 4.
+   - **Yes** → spawn one subagent with the prompt from `gates/pr-scope.md`, passing PR metadata + body + linked tickets, the full diff against base, the per-file breakdown from step 1, `new_loc_total`, `max_new_loc`, and `excluded_paths`. The agent returns strict JSON matching `gates/pr-scope.md`; validate every gate result with [`scripts/validate_pr_scope_output.py`](../scripts/validate_pr_scope_output.py), then pass the valid result to substep 4.
+
+   Report agent errors, timeouts, or invalid output and supply one `--agent-error <error>` per failed agent when finalizing the decision. If no result is valid, finalize and persist `user_decision: "agent_failed"` before continuing to Step 4.
    - **Non-interactive default:** skip and continue (record `user_decision: "declined_agent"`, proceed to Step 4).
 
 4. **Handle the scope decision.** The agent returns `atomic` or `request_split`. Substep 2 can record `under_threshold` before the agent runs. The state schema lists the stored outcomes.

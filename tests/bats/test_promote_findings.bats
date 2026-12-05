@@ -741,7 +741,7 @@ PY
   panel_addressed='[]'
   panel_findings='{}'
   run --separate-stderr bash -c "$command"
-  [[ "$status" -ne 0 ]]
+  [[ "$status" -eq 2 ]]
   [[ -z "$output" && -z "$stderr" ]]
   grep -Fq 'panel_findings' "$SYNTHESIS_DIAGNOSTIC"
 }
