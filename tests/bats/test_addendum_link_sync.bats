@@ -42,7 +42,7 @@ Read [the rules](_context_addendum.md).
 <!-- [comment](_context_addendum.md) -->
 `[inline example](_context_addendum.md)`
 <pre
- data-kind="x > y">[HTML example](_context_addendum.md)</pre>
+ data-kind="x < y">[HTML example](_context_addendum.md)</pre>
     [indented example](_context_addendum.md)
 EOF
   local prose
@@ -58,6 +58,7 @@ EOF
   [[ -z "$(resolve_markdown_link "$source" '[rules](_context_addendum.md unquoted title)' "$addendum")" ]]
   [[ -z "$(resolve_markdown_link "$source" '[rules](_context_addendum.md "unterminated title)' "$addendum")" ]]
   [[ -z "$(resolve_markdown_link "$source" '[rules](tests.md "See [context](_context_addendum.md)")' "$addendum")" ]]
+  [[ -z "$(resolve_markdown_link "$source" '[rules](tests.md "See \"context\" [context](_context_addendum.md)")' "$addendum")" ]]
 }
 
 WORKING_TREE_ADDENDUM="_working_tree_addendum.md"

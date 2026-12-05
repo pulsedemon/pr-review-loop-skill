@@ -72,7 +72,7 @@ jq --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjs
   | jq --argjson addressed "$panel_addressed" '.addressed += ($addressed | map(strings))'
 ```
 
-Pass the §4c `addressed` array as `panel_addressed`, including `[]` when empty. Validate the complete array before retaining its string notes alongside the recomputed promotions. If validation or the promotion pipeline fails, surface stderr and exit `SETUP_ERROR` before using the result.
+Pass the §4c `addressed` array as `panel_addressed`, including `[]` when empty. Validate the complete array before retaining its string notes alongside the recomputed promotions. If validation or the promotion pipeline fails, capture stderr for Step 5 and exit `SETUP_ERROR` before using the result.
 
 The script:
 

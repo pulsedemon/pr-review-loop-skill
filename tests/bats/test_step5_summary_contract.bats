@@ -25,7 +25,7 @@ _summary_section() {
   routing=$(_summary_section "## Terminal-status routing")
   split=$(_summary_section '## Additional section: `SCOPE_SPLIT_RECOMMENDED` only')
   grep -Fxq '| `SCOPE_SPLIT_RECOMMENDED` | Needs-attention template with the **Recommended split** section populated from the `pr_scope` block in state |' <<<"$routing"
-  grep -Fq 'sections with the body in `templates/summary_split_addendum.md`' <<<"$split"
+  grep -qE '^Replace the findings sections with the body in `templates/summary_split_addendum\.md`\.' <<<"$split"
 }
 
 @test "Step 5 uses the routing table for terminal statuses from any step" {
@@ -89,12 +89,15 @@ _summary_section() {
 }
 
 @test "terminal metrics require matching unfinished loop state" {
-  local summary routing
+  local summary routing validation
   summary=$(_summary_section "## Terminal metric write (mandatory)")
   routing=$(_summary_section "## Terminal-status routing")
+  validation=$(read_markdown_prose "${REPO_ROOT}/SKILL.md" |
+    awk '/^#### 4f\./ { found=1; next } /^#### / { found=0 } found')
   grep -Fq 'verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
   grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
   grep -qE '^\| `SETUP_ERROR` \| No PR comment\. If the saved loop is eligible, write the terminal metric before printing the diagnostic\.' <<<"$routing"
+  grep -Fq 'Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
 }
 
 @test "dry-run reports in session rather than printing a setup-error message" {

@@ -78,7 +78,7 @@ sys.stdout.write(source[cursor:])
 resolve_markdown_link() {
   local source="$1" prose="$2" basename="$3"
   local title target
-  title="(\"[^\"]*\"|'[^']*'|\([^()]*\))"
+  title="(\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'|\(([^()\\\\]|\\\\.)*\))"
   target=$(grep -oE "[[][^]]+[]]\([^()[:space:]]+([[:space:]]+${title})?[[:space:]]*\)" <<<"$prose" |
     sed -E 's/^[^]]*\]\(//; s/[[:space:]#)].*$//' |
     awk -F / -v name="$basename" '$NF == name && !found { print; found = 1 }')
