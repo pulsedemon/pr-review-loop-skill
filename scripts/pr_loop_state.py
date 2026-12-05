@@ -76,7 +76,7 @@ class StateSchemaError(StateValidationError):
 
 
 @functools.cache
-def _load_state_schema() -> tuple[SchemaIndex, set[str]]:
+def _load_state_schema() -> tuple[SchemaIndex, Draft202012Validator, set[str]]:
     """defer the schema read so _main can report failures as exit 2."""
     try:
         schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -92,13 +92,14 @@ def _load_state_schema() -> tuple[SchemaIndex, set[str]]:
     except OverflowError as exc:
         raise StateSchemaError(f"{STATE_SCHEMA_PATH}: invalid state schema: {exc}") from exc
     try:
-        return index_schema(schema, STATE_SCHEMA_PATH), set()
+        indexed = index_schema(schema, STATE_SCHEMA_PATH)
     except ValueError as exc:
         raise StateSchemaError(str(exc)) from exc
+    return indexed, Draft202012Validator(schema, registry=indexed.registry), set()
 
 
 def _schema_at(pointer: str) -> Any:
-    schema, _ = _load_state_schema()
+    schema, _, _ = _load_state_schema()
     node = schema.document
     try:
         for key in pointer.split("/")[1:]:
@@ -354,7 +355,7 @@ def _check_history_items(indexed: SchemaIndex, validator: Draft202012Validator, 
 
 
 def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
-    schema, checked_items = _load_state_schema()
+    schema, validator, checked_items = _load_state_schema()
     pointer = f"{_HISTORY_PROPERTIES}/{field}"
     if item:
         pointer += "/items"
@@ -362,7 +363,6 @@ def validate_history_field(field: str, value: Any, label: str, *, item: bool = F
     if location is None:
         raise StateSchemaError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}")
     try:
-        validator = Draft202012Validator(schema.document, registry=schema.registry)
         if field in ("findings", "addressed", "deferred") and field not in checked_items:
             _check_history_items(schema, validator, field)
             checked_items.add(field)

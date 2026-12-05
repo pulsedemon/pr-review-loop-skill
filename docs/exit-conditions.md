@@ -144,10 +144,10 @@ See [`ci-conversion.md`](ci-conversion.md) for how `ci_wait.sh` exit codes map t
 
 ## When history is unusable
 
-Missing, empty, or malformed `history[]` fires **neither** exit. Malformed means the whole entry, not
-the bad item: dropping one unparseable finding or promotion record would leave a smaller set that a
-current set could match exactly, firing `NO_PROGRESS` on a blocker set that genuinely shrank. An
-unusable entry is skipped whole, and the other lookback entry is still consulted.
+Missing or empty `history[]` gives both checks no prior evidence. The `NO_PROGRESS` lookback skips an
+entry with an unparseable finding or promotion record because dropping just that record could make a
+shrinking blocker set appear to repeat. It still consults the other lookback entry. `CI_STUCK` uses
+the failure status and check names independently of finding records.
 
 `NO_PROGRESS` validates saved findings against the full
 [`history[].findings` schema](../templates/state.schema.json) before filtering for blockers.

@@ -62,14 +62,9 @@ def _merge_adversary(panel: list, adversary: list) -> list:
     merged = [dict(p, source_reviewers=list(p.get("source_reviewers", []))) for p in panel]
     for adv in adversary:
         matched = False
-        located = has_location(adv)
-        for index, p in enumerate(merged):
-            if (
-                not located
-                or not has_location(p)
-                or p.get("scope") != adv.get("scope")
-                or not _is_match(p, adv)
-            ):
+        candidates = enumerate(merged) if has_location(adv) else ()
+        for index, p in candidates:
+            if not has_location(p) or p.get("scope") != adv.get("scope") or not _is_match(p, adv):
                 continue
             if (
                 p.get("severity") in ("suggestion", "nit")

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pr_loop_state
+import promote_findings
 import pytest
 from check_exit_conditions import main as check_exit
 from collect_open_findings import main as collect_findings
@@ -266,6 +267,22 @@ def test_adversary_merge_preserves_distinct_findings_without_files():
         "`?:10`: cover empty input in parser",
         "`?:10`: cover empty input in validator",
     ]
+
+
+def test_unlocated_adversary_findings_skip_pair_comparisons(monkeypatch):
+    unlocated = [dict(FINDING, scope="out_of_scope", line=line) for line in range(3)]
+    for finding in unlocated:
+        del finding["file"]
+    checks = []
+    has_location = promote_findings.has_location
+
+    def track_location(finding):
+        checks.append(finding)
+        return has_location(finding)
+
+    monkeypatch.setattr(promote_findings, "has_location", track_location)
+    assert promote_findings._merge_adversary([], unlocated) == unlocated
+    assert checks == unlocated
 
 
 def test_promotion_does_not_count_or_hide_a_same_location_nit(tmp_path):
