@@ -7,9 +7,9 @@ ROUTING_INDEX="${BATS_FILE_TMPDIR}/terminal-statuses.json"
 
 _summary_routing_index() {
   local rows
-  rows=$(read_markdown_table "$1" "Terminal-status routing" Status) || return
+  rows=$(read_markdown_table "$1" "Terminal-status routing" Status 0) || return
   jq 'reduce (.[] | .[0] as $statuses | .[1] as $instruction |
-    $statuses | split(",")[] | {key: gsub("[`[:space:]]"; ""), value: $instruction}) as $entry
+    $statuses | split(",")[] | {key: gsub("^\\s+|\\s+$"; ""), value: $instruction}) as $entry
     ({}; if has($entry.key) then error("duplicate terminal status " + $entry.key)
      else . + {($entry.key): $entry.value} end)' <<<"$rows"
 }
@@ -30,14 +30,14 @@ _summary_routing_instruction() {
   jq -er --arg status "$1" '.[$status]' "$ROUTING_INDEX"
 }
 
-@test "terminal routing rejects a status repeated in a grouped row" {
+@test "terminal routing rejects a formatted duplicate status in a grouped row" {
   local fixture="${BATS_TEST_TMPDIR}/routing.md"
   cat >"$fixture" <<'EOF'
 ## Terminal-status routing
 
 | Status | PR comment template |
 | --- | --- |
-| `MAX_ITERATIONS`, `SETUP_ERROR` | Needs-attention template |
+| `MAX_ITERATIONS`, **``SETUP_ERROR``** | Needs-attention template |
 | `SETUP_ERROR` | No PR comment |
 EOF
   run _summary_routing_index "$fixture"
@@ -126,12 +126,14 @@ EOF
 }
 
 @test "terminal metrics require matching unfinished loop state" {
-  local summary routing validation resynthesis synthesis
+  local contract summary routing validation resynthesis synthesis
+  contract=$(read_markdown_section "${REPO_ROOT}/SKILL.md" "## Automation contract (read this first)")
   summary=$(_summary_section "Terminal metric write (mandatory)")
   routing=$(_summary_routing_instruction "SETUP_ERROR")
   validation=$(read_markdown_section "${REPO_ROOT}/SKILL.md" "#### 4f. Run local validation")
   resynthesis=$(read_markdown_section "${REPO_ROOT}/docs/adversary.md" "## §4d.0.5 Re-synthesize after adversary")
   synthesis=$(read_markdown_section "${REPO_ROOT}/docs/synthesis.md" "## Promotion paths")
+  grep -Fq 'For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting.' <<<"$contract"
   grep -Fq 'Before invoking the metric helper, verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
   grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
   [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic.'* ]]

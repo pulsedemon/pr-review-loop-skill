@@ -106,7 +106,16 @@ from pathlib import Path
 from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
 
-file, heading, first_column = sys.argv[1:]
+file, heading, first_column, *plain_columns = sys.argv[1:]
+plain_columns = {int(column) for column in plain_columns}
+
+def inline_text(inline):
+    return "".join(token.content for token in inline.walk() if token.type in ("text", "code_inline"))
+
+def read_row(row):
+    cells = (cell.children[0] for cell in row.children)
+    return [inline_text(cell) if index in plain_columns else cell.content for index, cell in enumerate(cells)]
+
 root = SyntaxTreeNode(MarkdownIt().enable("table").parse(Path(file).read_text(encoding="utf-8")))
 def tables(node):
     if node.type == "table":
@@ -119,18 +128,14 @@ active = False
 rows = []
 for node in root.children:
     if node.type == "heading" and node.tag in ("h1", "h2"):
-        active = node.tag == "h2" and node.children[0].content == heading
+        active = node.tag == "h2" and inline_text(node.children[0]) == heading
     if active:
         for table in tables(node):
             head, *bodies = table.children
             header, = head.children
-            if header.children[0].children[0].content != first_column:
+            if inline_text(header.children[0].children[0]) != first_column:
                 continue
-            rows.extend(
-                [cell.children[0].content for cell in row.children]
-                for body in bodies
-                for row in body.children
-            )
+            rows.extend(read_row(row) for body in bodies for row in body.children)
 print(json.dumps(rows))
 ' "$@"
 }

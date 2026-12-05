@@ -55,17 +55,38 @@ CANONICAL="${REPO_ROOT}/${CANONICAL_PATH_FROM_REPO}"
   grep -Fq 'The agent returns `atomic` or `request_split`. Substep 2 can record `under_threshold` before the agent runs.' <<<"$prose"
 }
 
+_check_scope_abort_route() {
+  jq -e '
+    map(select(.[2] == "abort")) |
+    length == 1 and .[0][0] == "verdict: request_split (abort to split)" and
+    .[0][3] == "Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment)."
+  '
+}
+
 @test "the scope branch table includes all verdicts and hands aborts to Step 5" {
   local rows
-  rows=$(read_markdown_table "$CANONICAL" Substeps Branch)
+  rows=$(read_markdown_table "$CANONICAL" Substeps Branch 0 2)
   jq -e '
-    any(.[]; .[0] == "`verdict: under_threshold`") and
-    any(.[]; .[0] == "`verdict: atomic`") and
-    any(.[]; .[0] == "`verdict: request_split` (continue anyway)") and
-    ([.[] | select(.[2] == "`abort`")] | length == 1) and
-    any(.[]; .[0] == "`verdict: request_split` (abort to split)" and .[2] == "`abort`" and
-      .[3] == "Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment).")
+    any(.[]; .[0] == "verdict: under_threshold") and
+    any(.[]; .[0] == "verdict: atomic") and
+    any(.[]; .[0] == "verdict: request_split (continue anyway)")
   ' <<<"$rows"
+  _check_scope_abort_route <<<"$rows"
+}
+
+@test "the scope branch table rejects a formatted duplicate abort decision" {
+  local fixture="${BATS_TEST_TMPDIR}/scope.md" rows
+  cat >"$fixture" <<'EOF'
+## Substeps
+
+| Branch | Action | user_decision | Next step |
+| --- | --- | --- | --- |
+| `verdict: request_split` (abort to split) | Save the decision. | `abort` | Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment). |
+| `verdict: request_split` (abort to split) | Stop. | **``abort``** | Post immediately. |
+EOF
+  rows=$(read_markdown_table "$fixture" Substeps Branch 0 2)
+  run _check_scope_abort_route <<<"$rows"
+  [[ "$status" -eq 1 && "$output" == "false" ]]
 }
 
 @test "the scope gate prompt accepts below-threshold reviews" {
