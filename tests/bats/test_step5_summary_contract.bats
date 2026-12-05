@@ -256,6 +256,39 @@ EOF
   done
 }
 
+@test "the completion recipe uses the retained iteration to approve reviewed feedback" {
+  local recipe head final_comments diagnostic="${BATS_TEST_TMPDIR}/completion.err"
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## SUCCESS gate (§4d.1)")
+  make_tmp_repo
+  head=$(git rev-parse HEAD)
+  mkdir -p .git/pr-loop
+  final_comments=$(PYTHONPATH="${SCRIPTS}/tests" python3 -B - "$head" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from completion_fixtures import comments, state_reviewed_by
+
+feedback = comments(issues=[{"id": "issue-1", "body": "Reviewed feedback"}])
+state = state_reviewed_by(("tests", "security"), baseline=feedback)
+state["history"][-1].update(head_sha_before=sys.argv[1], head_sha_after=sys.argv[1])
+Path(".git/pr-loop/state.json").write_text(json.dumps(state), encoding="utf-8")
+print(json.dumps(feedback))
+PY
+  )
+  stub_cmd gh '
+    [[ "$*" == "api repos/owner/repo/pulls/1 --jq .head.sha" ]] || exit 99
+    printf "%s\n" "$REVIEWED_HEAD"
+  '
+
+  unset ITERATION
+  run env REVIEWED_HEAD="$head" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
+    PR_NUMBER=1 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
+    COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+  [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
+  jq -e '.terminal_status == null and .continue_full_panel == false and .reason == "comment handling complete"' <<<"$output"
+}
+
 @test "the completion recipe captures failing lookups and checker diagnostics" {
   local recipe diagnostic="${BATS_TEST_TMPDIR}/completion.err" failure code reason real_git
   recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## SUCCESS gate (§4d.1)")
@@ -286,7 +319,7 @@ EOF
 
   while IFS='|' read -r failure code reason; do
     run env FAILURE="$failure" REAL_GIT="$real_git" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
-      PR_NUMBER=1 ITERATION=1 FINAL_COMMENTS='{}' COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+      PR_NUMBER=1 LOOP_ITERATION=1 FINAL_COMMENTS='{}' COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
     [[ "$status" -eq "$code" && -z "$output" && "$(cat "$diagnostic")" == "$reason" ]]
   done <<'EOF'
 local|17|local head unavailable
@@ -379,7 +412,7 @@ EOF
   export RECIPE_PYTHON="$recipe_python"
   while IFS= read -r heading; do
     recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "$heading")
-    run env SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 ITERATION=1 \
+    run env SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 LOOP_ITERATION=1 \
       HUMAN_COMMENTS='{}' ENTRY='{}' COMMENT_UPDATES='[]' FINAL_COMMENTS='{}' HANDLER_CALLED="$called" \
       COMMENT_DIAGNOSTIC="$diagnostic" COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
     [[ "$status" -eq 23 && -z "$output" && ! -e "$called" ]]

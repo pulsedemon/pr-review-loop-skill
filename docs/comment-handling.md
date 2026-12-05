@@ -219,7 +219,7 @@ set -eu
   CURRENT_HEAD=$(git rev-parse HEAD)
   REMOTE_HEAD=$(gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER" --jq .head.sha)
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
-  COMMENT_CHECK_INPUT=$(jq -e --argjson n "$ITERATION" --arg local "$CURRENT_HEAD" \
+  COMMENT_CHECK_INPUT=$(jq -e --argjson n "$LOOP_ITERATION" --arg local "$CURRENT_HEAD" \
     --arg remote "$REMOTE_HEAD" \
     '{phase:"completion",iteration:$n,comments:.,
       current_head:$local,remote_head:$remote}' <<<"$FINAL_COMMENTS")
@@ -228,9 +228,9 @@ set -eu
 } 2> "$COMPLETION_DIAGNOSTIC"
 ```
 
-`ITERATION` is the iteration just appended. the review and head conditions
-are canonical in
-[`exit-conditions.md`](exit-conditions.md#required-reviews-at-completion).
+`LOOP_ITERATION` is the completed count retained after the append. The
+[completion conditions](exit-conditions.md#required-reviews-at-completion)
+cover the required reviews and heads.
 
 the completion result means:
 
