@@ -32,15 +32,15 @@ tokens = re.compile(
     r"(?:^ {0,3}(?P=marker)[`~]*[ \t]*(?:\n|\Z)|\Z))"
     r"|(?P<inline>(?<!`)(?P<ticks>`+)(?!`)"
     r"(?:(?!\n[ \t]*\n).)*?(?<!`)(?P=ticks)(?!`))"
-    r"|<(?P<html>pre|code)\b[^>]*>.*?(?:</(?P=html)\s*>|\Z)"
+    r"|<(?P<html>pre|code)\b[^<>\n]*>.*?(?:</(?P=html)\s*>|\Z)"
     r"|<!--.*?(?:-->|\Z)"
     r"|(?P<indent>^(?: {4}|[ \t]*\t)[^\n]*)"
-    r"|(?P<escape>(?<!\\)(?:\\\\)*\\[\[\]])",
+    r"|(?P<non_link>(?<!\\)(?:\\\\)*(?:\\[\[\]]|!\[))",
     re.M | re.S | re.I,
 )
 
 def visible(match):
-    if match["escape"]:
+    if match["non_link"]:
         return match[0][:-2] + f"&#{ord(match[0][-1])};"
     if match["inline"]:
         literal = match[0].strip("`")

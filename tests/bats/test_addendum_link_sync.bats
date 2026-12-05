@@ -28,6 +28,22 @@
 
 load test_helper
 
+@test "the Markdown guard distinguishes active pointers from examples and images" {
+  local fixture="${BATS_TEST_TMPDIR}/links.md"
+  cat >"$fixture" <<'EOF'
+Read [the rules](_context_addendum.md).
+![example](_context_addendum.md)
+[escaped closer\](_context_addendum.md)
+<!-- [comment](_context_addendum.md) -->
+`[inline example](_context_addendum.md)`
+<pre>[HTML example](_context_addendum.md)</pre>
+    [indented example](_context_addendum.md)
+EOF
+  local prose
+  prose=$(read_markdown_prose "$fixture")
+  [[ "$(grep -oE '[[][^]]+[]]\(_context_addendum\.md\)' <<<"$prose")" == '[the rules](_context_addendum.md)' ]]
+}
+
 WORKING_TREE_ADDENDUM="_working_tree_addendum.md"
 HUMAN_COMMENTS_ADDENDUM="_human_comments_addendum.md"
 LOOP_HISTORY_ADDENDUM="_loop_history_addendum.md"

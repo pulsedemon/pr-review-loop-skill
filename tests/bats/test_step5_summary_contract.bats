@@ -70,12 +70,14 @@ _step5_section() {
   # The load-bearing dry_run guarantee. These are prose instructions a host
   # follows, so nothing else fails if the wording drifts back to posting.
   grep -qF 'never** on the §4c `DRY_RUN_COMPLETE` path' "${REPO_ROOT}/SKILL.md"
-  local section
+  local section summary
   section=$(_step5_section)
+  summary=$(read_markdown_prose "${REPO_ROOT}/docs/step5-summary.md")
   grep -Fq 'Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field.' <<<"$section"
   grep -Eq '^Run Step 5 on every terminal status\..* With the effective `dry_run=true`, make no PR writes\..* Otherwise, post one PR summary comment when the \[routing table\]' <<<"$section"
   grep -Fq 'Report the outcome and any collected findings locally, including partial partitions for an incomplete review.' <<<"$section"
-  grep -Fq '| `DRY_RUN_COMPLETE` | No PR comment. Report all partitions from [§4c]' "${REPO_ROOT}/docs/step5-summary.md"
+  grep -Fq 'On `SCOPE_SPLIT_RECOMMENDED`, report the saved split recommendation and remaining work from `pr_scope` in the session.' <<<"$section"
+  grep -qE '^\| `DRY_RUN_COMPLETE` \| No PR comment\. Report all partitions from \[§4c\]' <<<"$summary"
   grep -qF 'not** run on that one' "${REPO_ROOT}/docs/comment-handling.md"
 }
 
@@ -84,7 +86,7 @@ _step5_section() {
   summary=$(read_markdown_prose "${REPO_ROOT}/docs/step5-summary.md")
   grep -Fq 'verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
   grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
-  grep -Fq 'If the saved loop is eligible, write the terminal metric before printing the diagnostic.' <<<"$summary"
+  grep -qE '^\| `SETUP_ERROR` \| No PR comment\. If the saved loop is eligible, write the terminal metric before printing the diagnostic\.' <<<"$summary"
 }
 
 @test "dry-run reports in session rather than printing a setup-error message" {
