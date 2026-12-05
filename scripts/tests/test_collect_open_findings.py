@@ -415,6 +415,7 @@ def test_a_malformed_provenance_list_preserves_the_finding(field):
         ("reviewer_errors", 7),
         ("reviewer_errors", [{}]),
         ("reviewer_errors", [{"reviewer": "security"}]),
+        ("reviewer_errors", [{"reviewer": "security", "error": " "}]),
         ("reviewer_errors", None),
         ("shallow_review", 7),
         ("shallow_review", [None]),
@@ -560,17 +561,40 @@ def test_saved_deferral_with_invalid_metadata_cannot_settle_a_suggestion():
     assert collect(current(3), history)["suggestions"] == []
 
 
-def test_live_deferral_with_invalid_metadata_is_rejected(tmp_path):
+@pytest.mark.parametrize(
+    ("invalid", "diagnostic"),
+    [({"detail": None}, "findings[0].detail"), ({"severity": None}, "invalid severity")],
+)
+def test_live_deferral_with_invalid_metadata_is_rejected(tmp_path, invalid, diagnostic):
     original = finding()
     state_file = tmp_path / "state.json"
     state_file.write_text(json.dumps({"history": [entry(1, findings=[original])]}))
-    deferred = dict(original, scope="out_of_scope", detail=None)
+    deferred = dict(original, scope="out_of_scope", **invalid)
 
-    result = run_cli(current(2, findings=[deferred]), state_file)
+    result = run_cli(current(2, findings=[deferred], ran=["tests"]), state_file)
 
     assert result.returncode == 2
     assert result.stdout == ""
-    assert "findings[0].detail" in result.stderr
+    assert diagnostic in result.stderr
+
+
+def test_missing_live_partitions_cannot_withdraw_an_earlier_suggestion(tmp_path):
+    original = finding()
+    nit = finding(severity="nit", file="src/other.py", summary="use the existing parser helper")
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({"history": [entry(1, findings=[original, nit])]}))
+    payload = current(2, ran=["tests"])
+    del payload["suggestions"]
+
+    incomplete = run_cli(payload, state_file)
+    assert incomplete.returncode == 0, incomplete.stderr
+    output = json.loads(incomplete.stdout)
+    assert summaries(output["suggestions"]) == [original["summary"]]
+    assert output["nits"] == []
+
+    complete = run_cli({**payload, "suggestions": []}, state_file)
+    assert complete.returncode == 0, complete.stderr
+    assert json.loads(complete.stdout)["suggestions"] == []
 
 
 @pytest.mark.parametrize(
@@ -731,6 +755,7 @@ def test_cli_does_not_infer_a_completed_review_from_malformed_panel_names(state_
     [
         ("reviewer_errors", [{}]),
         ("reviewer_errors", [{"reviewer": "security"}]),
+        ("reviewer_errors", [{"reviewer": "security", "error": " "}]),
         ("shallow_review", [None]),
     ],
 )

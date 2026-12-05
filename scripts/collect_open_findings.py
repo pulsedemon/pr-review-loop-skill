@@ -66,7 +66,6 @@ from functools import cache
 from pathlib import Path
 
 from finding_contract import (
-    SEVERITIES,
     base_summary,
     finding_key,
     located_fields_ok,
@@ -269,7 +268,7 @@ def _no_verdict(entry: dict, *, nullable: bool = False) -> set[str] | None:
     names = set(shallow)
     for record in errors:
         name = record.get("reviewer") if isinstance(record, dict) else None
-        if not isinstance(name, str) or not name.strip():
+        if not isinstance(name, str) or not name.strip() or not record["error"].strip():
             return None
         names.add(name)
     adversary = entry.get(ADVERSARY)
@@ -294,7 +293,7 @@ def _owners_ran(item: dict, rnd: dict) -> bool:
     finding with a *narrower* list, and taking the newest instance's list would
     let that persona alone retire what the panel co-owns.
     """
-    if not item["owners"]:
+    if not item["owners"] or item["finding"]["severity"] in rnd.get("unavailable_severities", ()):
         return False
     return all(_owner_ran(name, rnd) for name in item["owners"])
 
@@ -588,11 +587,7 @@ def _current_round(data: dict) -> dict:
     suggestions = _partition(data.get("suggestions") or [], "suggestion")
     nits = _partition(data.get("nits") or [], "nit")
     blockers = data.get("blockers") or []
-    deferred = [
-        f
-        for f in data.get("findings") or []
-        if f.get("scope") == "out_of_scope" and f.get("severity") in SEVERITIES
-    ]
+    deferred = [f for f in data.get("findings") or [] if f.get("scope") == "out_of_scope"]
     if deferred:
         validate_persisted_findings(
             [
@@ -619,11 +614,13 @@ def _current_round(data: dict) -> dict:
         # adversary can have reviewed this iteration. It is not a panel persona
         # and never appears in panel_ran.
         ran.add(ADVERSARY)
+    unavailable = {
+        severity for severity in OPEN_SEVERITIES if not isinstance(data.get(f"{severity}s"), list)
+    }
     return {
         "iteration": data["iteration"],
-        "partitions_available": all(
-            isinstance(data.get(key), list) for key in ("suggestions", "nits", "blockers")
-        ),
+        "partitions_available": not unavailable and isinstance(data.get("blockers"), list),
+        "unavailable_severities": unavailable,
         # blockers and deferrals settle earlier items without entering the open sets.
         "findings": [*blockers, *deferred, *suggestions, *nits],
         "candidates": [*suggestions, *nits],

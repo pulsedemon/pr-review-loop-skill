@@ -67,7 +67,7 @@ echo '{"iteration": <n>, "suggestions": [...], "nits": [...], "blockers": [...],
 
 stdin is this iteration's synthesized partitions, passed through from `promote_findings.py` unchanged, plus the raw findings used to build this iteration's history and what §4a.1 and §4c know about who reviewed. Retain out-of-scope findings for this input before rendering their deferral strings. The script walks `history[]` and returns `{suggestions, nits, carried}`.
 
-For a history-only resume, pass `{"iteration": <n>}`. Supplying all three of `suggestions`, `nits`, and `blockers` marks the live partitions as available. Pass any `deferred` findings separately, including when all three arrays are empty.
+For a history-only resume, pass `{"iteration": <n>}`. A live round can withdraw a suggestion or nit by omission only when its corresponding array is present. Supply all three of `suggestions`, `nits`, and `blockers` to complete an older approval whose findings were omitted. Pass any `deferred` findings separately, including when all three arrays are empty.
 
 | Field | What to pass |
 | --- | --- |

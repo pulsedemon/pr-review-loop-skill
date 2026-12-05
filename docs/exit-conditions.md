@@ -108,9 +108,8 @@ Compares the current blocker set against `history[-1]` and `history[-2]`, each *
 [`synthesis.md`](synthesis.md)) plus one fallback. Reviewers reword the same finding between runs, so
 string equality lets a stuck loop keep going.
 
-Synthesis requires both `file` and `line` before calling `is_match`. The helper compares two absent
-`file` values as equal when both lines are present. The lookback checks the locations first, then
-compares normalized summaries by exact equality when either side lacks a location. This also lets
+Synthesis requires both `file` and `line` before calling `is_match`. The lookback checks locations
+first, then compares normalized summaries by exact equality when either side lacks a location. This lets
 CI-derived blockers without a line match a repeat.
 
 Four details in that fallback are load-bearing:
