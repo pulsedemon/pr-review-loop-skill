@@ -55,7 +55,7 @@ _extract_persona_move_c() {
   local file="$1"
   read_markdown_prose "$file" | awk '
     /^## Procedure move C/ { capturing = 1 }
-    capturing && /^## / && !/^## Procedure move C/ { capturing = 0 }
+    capturing && /^#{1,2} / && !/^## Procedure move C/ { capturing = 0 }
     capturing { print }
   '
 }

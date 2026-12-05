@@ -31,14 +31,19 @@ from markdown_it import MarkdownIt
 
 original = sys.stdin.read()
 lines = original.splitlines(keepends=True)
-for block in MarkdownIt().enable("table").parse(original):
+blocks = MarkdownIt().enable("table").parse(original)
+for i, block in enumerate(blocks):
     if block.type in ("html_block", "fence", "code_block"):
         start, end = block.map
         lines[start:end] = ["\n"] * (end - start)
+    elif block.type == "heading_open" and block.level == 0:
+        start, end = block.map
+        heading = "#" * int(block.tag[1:]) + " " + blocks[i + 1].content
+        lines[start:end] = [heading + "\n"] + ["\n"] * (end - start - 1)
 source = "".join(lines)
 tokens = re.compile(
     r"(?P<ticks>`+)"
-    r"|<(?P<html>code)\b(?:[^<>\"\x27]|\"[^\"]*\"|\x27[^\x27]*\x27)*>"
+    r"|<(?P<html>pre|code)\b(?:[^<>\"\x27]|\"[^\"]*\"|\x27[^\x27]*\x27)*>"
     r".*?(?:</(?P=html)\s*>|\Z)"
     r"|<!--.*?(?:-->|\Z)"
     r"|(?P<escaped_tick>(?<!\\)(?:\\\\)*\\`)",
@@ -47,14 +52,18 @@ tokens = re.compile(
 
 next_delimiter = {}
 previous = {}
-for delimiter in re.finditer(r"`+|\n[ \t]*\n", source):
-    if delimiter[0].startswith("\n"):
+for delimiter in re.finditer(r"(?P<escape>\\*)(?P<run>`+)|\n[ \t]*\n", source):
+    if not delimiter["run"]:
         previous.clear()
         continue
-    size = len(delimiter[0])
-    if size in previous:
-        next_delimiter[previous[size]] = delimiter.start()
-    previous[size] = delimiter.start()
+    size = len(delimiter["run"])
+    start = delimiter.start("run")
+    opening = previous.pop(size, None)
+    if opening is not None:
+        next_delimiter[opening] = start
+    escaped = len(delimiter["escape"]) % 2
+    if size > escaped:
+        previous[size - escaped] = start + escaped
 
 cursor = 0
 while match := tokens.search(source, cursor):
@@ -84,6 +93,7 @@ resolve_markdown_link() {
   local source="$1" basename="$2" heading="${3:-}"
   python3 -c '
 import os
+import re
 import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -93,14 +103,17 @@ from markdown_it import MarkdownIt
 source, basename, heading = sys.argv[1:]
 blocks = MarkdownIt().parse(Path(source).read_text(encoding="utf-8"))
 section = ""
+code_depth = 0
 for i, block in enumerate(blocks):
-    if block.type == "heading_open" and block.tag in ("h1", "h2"):
-        section = f"{block.markup} {blocks[i + 1].content}"
-        continue
-    if heading and heading != section:
+    if block.type == "heading_open" and block.level == 0 and block.tag in ("h1", "h2"):
+        section = "#" * int(block.tag[1:]) + " " + blocks[i + 1].content
         continue
     for token in block.children or []:
-        if token.type != "link_open":
+        if token.type == "html_inline":
+            tag = re.match(r"<(/?)(?:pre|code)\b", token.content, re.I)
+            if tag and not token.content.endswith("/>"):
+                code_depth = max(0, code_depth + (-1 if tag[1] else 1))
+        if token.type != "link_open" or code_depth or (heading and heading != section):
             continue
         url = urlsplit(token.attrGet("href"))
         if url.scheme or url.netloc:

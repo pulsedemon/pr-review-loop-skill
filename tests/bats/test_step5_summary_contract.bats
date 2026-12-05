@@ -12,6 +12,26 @@ _summary_section() {
     awk -v heading="$1" '$0 == heading { found=1; next } /^## / { found=0 } found'
 }
 
+_summary_routing_table() {
+  python3 -c '
+import sys
+from pathlib import Path
+
+from markdown_it import MarkdownIt
+
+source = Path(sys.argv[1]).read_text(encoding="utf-8")
+blocks = MarkdownIt().enable("table").parse(source)
+in_routing = False
+for i, block in enumerate(blocks):
+    if block.type == "heading_open" and block.level == 0 and block.tag in ("h1", "h2"):
+        in_routing = block.tag == "h2" and blocks[i + 1].content == "Terminal-status routing"
+    if in_routing and block.type == "table_open" and block.level == 0:
+        start, end = block.map
+        sys.stdout.write("".join(source.splitlines(keepends=True)[start:end]))
+        break
+' "${REPO_ROOT}/docs/step5-summary.md"
+}
+
 @test "SKILL.md Step 5 pins the single marker-tagged summary comment rule" {
   local step5
   step5=$(_step5_section)
@@ -22,7 +42,7 @@ _summary_section() {
 
 @test "docs/step5-summary.md routes scope_split_recommended to split addendum" {
   local routing split
-  routing=$(_summary_section "## Terminal-status routing")
+  routing=$(_summary_routing_table)
   split=$(_summary_section '## Additional section: `SCOPE_SPLIT_RECOMMENDED` only')
   grep -Fxq '| `SCOPE_SPLIT_RECOMMENDED` | Needs-attention template with the **Recommended split** section populated from the `pr_scope` block in state |' <<<"$routing"
   grep -qE '^Replace the findings sections with the body in `templates/summary_split_addendum\.md`\.' <<<"$split"
@@ -79,7 +99,7 @@ _summary_section() {
   grep -qF 'never** on the §4c `DRY_RUN_COMPLETE` path' "${REPO_ROOT}/SKILL.md"
   local section summary
   section=$(_step5_section)
-  summary=$(_summary_section "## Terminal-status routing")
+  summary=$(_summary_routing_table)
   grep -Fq 'Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field.' <<<"$section"
   grep -Eq '^Run Step 5 on every terminal status\..* With the effective `dry_run=true`, make no PR writes\..* With the effective `dry_run=false`, post one PR summary comment when the \[routing table\]' <<<"$section"
   grep -Fq 'Report the outcome and any collected findings locally, including partial partitions for an incomplete review.' <<<"$section"
@@ -91,7 +111,7 @@ _summary_section() {
 @test "terminal metrics require matching unfinished loop state" {
   local summary routing validation resynthesis synthesis
   summary=$(_summary_section "## Terminal metric write (mandatory)")
-  routing=$(_summary_section "## Terminal-status routing")
+  routing=$(_summary_routing_table)
   validation=$(read_markdown_prose "${REPO_ROOT}/SKILL.md" |
     awk '/^#### 4f\./ { found=1; next } /^#### / { found=0 } found')
   resynthesis=$(read_markdown_prose "${REPO_ROOT}/docs/adversary.md" |

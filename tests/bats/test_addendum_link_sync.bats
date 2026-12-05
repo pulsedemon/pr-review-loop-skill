@@ -74,13 +74,15 @@ EOF
   touch "${BATS_TEST_TMPDIR}/$addendum"
   expected="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/$addendum"
   cat >"$source" <<'EOF'
-## Context gathering
+## Context gathering ##
 
 [rules](_context_addendum.md "context")
 
 ## Output
 
-There is no context link here.
+> ## Context gathering
+
+<code>[example](_context_addendum.md)</code>
 EOF
   [[ "$(resolve_markdown_link "$source" "$addendum" "## Context gathering")" == "$expected" ]]
   [[ -z "$(resolve_markdown_link "$source" "$addendum" "## Output")" ]]
@@ -135,7 +137,7 @@ _extract_section() {
   local file="$1" heading="$2"
   awk -v h="$heading" '
     $0 == h { capturing = 1; print; next }
-    capturing && /^## / { capturing = 0 }
+    capturing && /^#{1,2} / { capturing = 0 }
     capturing { print }
   ' "${BATS_FILE_TMPDIR}/prose/${file##*/}"
 }
@@ -488,6 +490,10 @@ _extract_section() {
   for p in comments correctness performance readability requirements security tests; do
     f="${REPO_ROOT}/reviewers/${p}.md"
     section=$(_extract_section "$f" "## Context gathering")
+    [[ -n "$section" ]] || {
+      echo "Context gathering section missing in $f"
+      return 1
+    }
     resolved=$(resolve_markdown_link "$f" "$CONTEXT_ADDENDUM" "## Context gathering")
     [[ "$resolved" = "$expected" ]] || {
       echo "context link in $f resolves to '$resolved', expected '$expected'"
