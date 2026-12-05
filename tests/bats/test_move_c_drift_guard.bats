@@ -49,8 +49,7 @@ CANONICAL="${REPO_ROOT}/${CANONICAL_PATH_FROM_REPO}"
 # comment explaining why — don't silently bump it.
 PERSONA_MOVE_C_MAX_LINES=10
 
-# Extract the Move C section from a reviewer file. Starts at the
-# "## Procedure move C" heading, ends at the next "## " heading.
+# extract the Move C section up to the next H1 or H2.
 _extract_persona_move_c() {
   local file="$1"
   read_markdown_prose "$file" | awk '

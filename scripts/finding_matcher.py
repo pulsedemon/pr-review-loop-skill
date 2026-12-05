@@ -100,8 +100,8 @@ def is_match(
     `scorer` on the two summaries >= `threshold`.
 
     The defaults are the §4c rule: <= 5 lines and Jaccard token-overlap on
-    lowercased stop-word-filtered summaries >= 0.6. They are keyword-only, so
-    a two-argument call is always exactly §4c. Callers comparing populations
+    lowercased stop-word-filtered summaries >= 0.6. The defaults apply the
+    §4c comparison to findings with a file and line. Callers comparing populations
     §4c never sees (the recall harness pairs a loop finding against a bot
     comment, which is both longer and written in the opposite register) pass
     their own; see `token_containment`.

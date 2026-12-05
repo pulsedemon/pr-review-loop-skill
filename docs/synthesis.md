@@ -10,7 +10,7 @@ Findings from different reviewers are deduped using this rule:
 
 `token_overlap` is Jaccard similarity over lowercased word-sets with English stop-word filtering. The shared implementation lives in `scripts/finding_matcher.py`. When deduping the panel, pass findings without a file or line directly to partitioning. The CLI, `scripts/match_findings.py`, exits 2 when an input lacks `file`, `line`, or `summary`. The adversary merge in `scripts/promote_findings.py` already checks both findings for a file and line before comparing. Blocker progress uses its own [matching rule](exit-conditions.md#how-blockers-are-matched).
 
-`finding_matcher.py` also exports `token_containment`, a scorer for comparing summaries of very different lengths. §4c does not use it and must not: two panel findings are the same length and register, and containment merges distinct findings that share vocabulary. It exists for the offline recall harness, which pairs a terse loop finding against a much longer bot comment. `is_match` takes the scorer and its bounds as keyword-only arguments defaulting to the rule above, so a two-argument call is exactly §4c.
+`finding_matcher.py` also exports `token_containment`, a scorer for comparing summaries of very different lengths. §4c does not use it and must not: two panel findings are the same length and register, and containment merges distinct findings that share vocabulary. It exists for the offline recall harness, which pairs a terse loop finding against a much longer bot comment. The keyword-only defaults of `is_match` implement the §4c comparison for findings with a file and line.
 
 ## Promotion paths
 

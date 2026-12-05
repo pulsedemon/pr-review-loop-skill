@@ -56,21 +56,39 @@ Read [fenced example](_context_addendum.md).
 <!-- Raw HTML -->
 Read [raw HTML example](_context_addendum.md).
 </div>
+
+> Follow [the retired procedure](_context_addendum.md).
+
+\```retired instructions``
+
+Example output: <pre>value
+
+</pre>
+
+## Active heading
 EOF
-  local addendum="_context_addendum.md" expected prose
+  local addendum="_context_addendum.md" expected prose resolved
   touch "${BATS_TEST_TMPDIR}/$addendum"
   expected="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/$addendum"
   [[ "$(resolve_markdown_link "$fixture" "$addendum")" == "$expected" ]]
   sed '/^Read \[the rules\]/d' "$fixture" >"${fixture}.inactive"
-  [[ -z "$(resolve_markdown_link "${fixture}.inactive" "$addendum")" ]]
+  resolved=$(resolve_markdown_link "${fixture}.inactive" "$addendum")
+  [[ -z "$resolved" ]]
   prose=$(read_markdown_prose "$fixture")
   [[ "$prose" == *'[the rules]'* ]]
+  [[ "$prose" == *'## Active heading'* ]]
   [[ "$prose" != *'[fenced example]'* && "$prose" != *'[raw HTML example]'* ]]
+  [[ "$prose" != *'the retired procedure'* && "$prose" != *'retired instructions'* ]]
+}
+
+@test "the resolver fails when its Markdown source is missing" {
+  run resolve_markdown_link "${BATS_TEST_TMPDIR}/missing.md" _context_addendum.md
+  [[ "$status" -ne 0 && "$output" == *FileNotFoundError* ]]
 }
 
 @test "the resolver uses the destination of a complete Markdown link" {
   local source="${BATS_TEST_TMPDIR}/links.md"
-  local addendum="_context_addendum.md" expected input
+  local addendum="_context_addendum.md" expected input resolved
   touch "${BATS_TEST_TMPDIR}/$addendum"
   expected="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/$addendum"
   cat >"$source" <<'EOF'
@@ -89,7 +107,8 @@ EOF
   [[ "$(resolve_markdown_link "$source" "$addendum" "## Context gathering")" == "$expected" ]]
   [[ "$(resolve_markdown_link "$source" "$addendum" "## Output")" == "$expected" ]]
   sed '/^\[rules\]/d' "$source" >"${source}.quoted"
-  [[ -z "$(resolve_markdown_link "${source}.quoted" "$addendum" "## Context gathering")" ]]
+  resolved=$(resolve_markdown_link "${source}.quoted" "$addendum" "## Context gathering")
+  [[ -z "$resolved" ]]
   for input in \
     '[rules](_context_addendum.md/)' \
     '[rules](_context_addendum.md unquoted title)' \
@@ -101,7 +120,8 @@ EOF
     '[rules]<!-- hidden -->(_context_addendum.md)' \
     '[rules](_context<!-- hidden -->_addendum.md)'; do
     printf '%s\n' "$input" >"$source"
-    [[ -z "$(resolve_markdown_link "$source" "$addendum")" ]]
+    resolved=$(resolve_markdown_link "$source" "$addendum")
+    [[ -z "$resolved" ]]
   done
 }
 
@@ -143,7 +163,7 @@ _resolve_persona_link() {
   resolve_markdown_link "$@" "${BATS_FILE_TMPDIR}/prompt-links.json"
 }
 
-# Extract an H2 section by exact heading, ending at the next "## " heading.
+# extract an H2 section up to the next H1 or H2.
 _extract_section() {
   local file="$1" heading="$2"
   awk -v h="$heading" '
@@ -527,7 +547,9 @@ _extract_section() {
   procedure=$(read_markdown_prose "${REPO_ROOT}/reviewers/${CONTEXT_ADDENDUM}")
   grep -Fq 'For every file in the diff, read it **in full**' <<<"$procedure"
   grep -Fq 'grep the repo for callers and for tests that reference it' <<<"$procedure"
+  grep -Fq 'skim them to verify the change is compatible' <<<"$procedure"
+  grep -Fq 'verify they still cover the new behavior' <<<"$procedure"
   grep -Fq 'grep for the basename and any new exports to confirm something consumes them' <<<"$procedure"
   grep -Fq 'Record what you read in `evidence`' <<<"$procedure"
-  grep -Fq 'missing or empty `evidence.files_read` is flagged as a shallow review' <<<"$procedure"
+  grep -Fq 'An `approve` verdict with missing or empty `evidence.files_read` is flagged as a shallow review' <<<"$procedure"
 }

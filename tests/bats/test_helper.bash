@@ -33,7 +33,7 @@ original = sys.stdin.read()
 lines = original.splitlines(keepends=True)
 blocks = MarkdownIt().enable("table").parse(original)
 for i, block in enumerate(blocks):
-    if block.type in ("html_block", "fence", "code_block"):
+    if block.type in ("blockquote_open", "html_block", "fence", "code_block"):
         start, end = block.map
         if block.type == "html_block" and re.match(r"\s*</(?:pre|code)\b", block.content, re.I):
             continue
@@ -111,7 +111,12 @@ for source in sys.argv[1:]:
     index[source] = links
     section = ""
     code_depth = 0
+    quote_depth = 0
     for i, block in enumerate(blocks):
+        if block.type in ("blockquote_open", "blockquote_close"):
+            quote_depth += block.nesting
+        if quote_depth:
+            continue
         if block.type == "heading_open" and block.level == 0 and block.tag in ("h1", "h2"):
             text = "".join(t.content for t in blocks[i + 1].children if t.type in ("text", "code_inline"))
             section = "#" * int(block.tag[1:]) + " " + text
@@ -139,15 +144,16 @@ print(json.dumps(index))
 ' "$@"
 }
 
-# resolve the first active link under the requested H2, or in the whole file.
+# resolve the first active link in the requested section, or in the whole file.
 resolve_markdown_link() {
   local source="$1" basename="$2" heading="${3:-}" index="${4:-}"
   local filter='[.[$source][] | select(.basename == $name and ($heading == "" or .section == $heading))][0].destination // empty'
   if [[ -n "$index" ]]; then
     jq -r --arg source "$source" --arg name "$basename" --arg heading "$heading" "$filter" "$index"
   else
-    read_markdown_links "$source" |
-      jq -r --arg source "$source" --arg name "$basename" --arg heading "$heading" "$filter"
+    local links
+    links=$(read_markdown_links "$source") || return
+    jq -r --arg source "$source" --arg name "$basename" --arg heading "$heading" "$filter" <<<"$links"
   fi
 }
 

@@ -83,7 +83,7 @@ for i, block in enumerate(blocks):
                 cells = []
             if cell.type == "td_open":
                 cells.append(blocks[j + 1].content)
-            if cell.type == "tr_close" and len(cells) == 2 and cells[0] == f"`{status}`":
+            if cell.type == "tr_close" and len(cells) == 2 and f"`{status}`" in cells[0].split(", "):
                 print(cells[1])
         break
 ' "${REPO_ROOT}/docs/step5-summary.md" "$1"
@@ -106,10 +106,15 @@ for i, block in enumerate(blocks):
 }
 
 @test "Step 5 uses the routing table for terminal statuses from any step" {
-  local section
+  local section status
   section=$(_step5_section)
   grep -Fq 'Run Step 5 on every terminal status.' <<<"$section"
   grep -Fq 'With the effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one.' <<<"$section"
+  [[ "$(_summary_routing_instruction SUCCESS)" == 'Ready-to-merge template' ]]
+  for status in MAX_ITERATIONS NO_PROGRESS TESTS_REGRESSED CI_STUCK EXTERNAL_PUSH; do
+    [[ "$(_summary_routing_instruction "$status")" == 'Needs-attention template' ]]
+  done
+  [[ "$(_summary_routing_instruction REVIEW_INCOMPLETE)" == *'Report the failed operation locally; do not post a final PR comment.' ]]
 }
 
 @test "the split comment reports size without claiming it crossed the threshold" {
@@ -174,7 +179,7 @@ for i, block in enumerate(blocks):
   resynthesis=$(_active_section "${REPO_ROOT}/docs/adversary.md" h2 "§4d.0.5 Re-synthesize after adversary")
   synthesis=$(read_markdown_prose "${REPO_ROOT}/docs/synthesis.md" |
     awk '/^## Promotion paths$/ { found=1; next } /^## / { found=0 } found')
-  grep -Fq 'verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
+  grep -Fq 'Before invoking the metric helper, verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
   grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
   [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic.'* ]]
   grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
