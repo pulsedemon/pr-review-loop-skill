@@ -228,9 +228,7 @@ setup() {
 }
 
 @test "a history finding violating any required field makes the entry unusable" {
-  # _well_formed has to cover every field the severity filter reads. A finding
-  # that passes a partial check is dropped by the filter, and the smaller set
-  # fires NO_PROGRESS on a blocker set that really shrank.
+  # filtering a malformed finding can leave a smaller set that falsely repeats.
   local a; a=$(blocker "src/parse.ts" 31 "$NULLDEREF")
   local base='{reviewer:"correctness",severity:"blocker",scope:"in_scope",file:"src/db.ts",line:88,summary:"unchecked error from fetch"}'
   local mutation
@@ -352,13 +350,18 @@ setup() {
 }
 
 @test "malformed check names do not hide the last usable CI failure" {
-  write_state "$STATE" '[{"iteration":1,"ci_status":"failure","ci_failed_checks":["build"]},{"iteration":2,"ci_status":"failure","ci_failed_checks":["lint",null]}]'
-  run check_exit '{"ci_failed_checks":["build"]}' "$STATE"
-  [[ "$status" -eq 0 ]]
-  [[ "$(status_of "$output")" == "CI_STUCK" ]]
-  run check_exit '{"ci_failed_checks":["lint"]}' "$STATE"
-  [[ "$status" -eq 0 ]]
-  [[ "$(status_of "$output")" == "null" ]]
+  local malformed
+  for malformed in 'null' '" "'; do
+    write_state "$STATE" "$(jq -nc --argjson malformed "$malformed" '
+      [{iteration:1,ci_status:"failure",ci_failed_checks:["build"]},
+       {iteration:2,ci_status:"failure",ci_failed_checks:["lint",$malformed]}]')"
+    run check_exit '{"ci_failed_checks":["build"]}' "$STATE"
+    [[ "$status" -eq 0 ]]
+    [[ "$(status_of "$output")" == "CI_STUCK" ]]
+    run check_exit '{"ci_failed_checks":["lint"]}' "$STATE"
+    [[ "$status" -eq 0 ]]
+    [[ "$(status_of "$output")" == "null" ]]
+  done
 }
 
 @test "intervening skipped iterations do not clear a failing check" {
