@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
+from pr_loop_state import LoopConflict
 from pr_scope_step import (  # type: ignore[import-not-found]
     PrScopeStepError,
     _main,
@@ -14,6 +16,15 @@ from pr_scope_step import (  # type: ignore[import-not-found]
     persist_pr_scope_outcome,
     plan_pr_scope_step,
 )
+
+LEGACY_IDENTITY = ["o", "r", 9, None]
+
+
+@pytest.fixture
+def selected_loop(monkeypatch):
+    monkeypatch.setenv("LOOP_IDENTITY", json.dumps(LEGACY_IDENTITY))
+    monkeypatch.setenv("LOOP_ITERATION", "0")
+
 
 COUNT_STDOUT = """282
 180\t0\tsrc/feature/foo.ts
@@ -345,10 +356,14 @@ def test_plan_pr_scope_step_resume_abort_re_emits_terminal_status() -> None:
 def test_persist_pr_scope_outcome_infers_action_from_finalize_output(tmp_path) -> None:
     state_path = tmp_path / "state.json"
     pr_scope_path = tmp_path / "pr-scope.json"
-    state_path.write_text('{"status":"running","history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n', encoding="utf-8"
+    )
 
     updated_state = persist_pr_scope_outcome(
         state_path=state_path,
+        expected_identity=LEGACY_IDENTITY,
+        expected_iteration=0,
         pr_scope_path=pr_scope_path,
         outcome={
             "status": None,
@@ -390,11 +405,15 @@ def test_finalize_records_agent_errors_beside_recommendation() -> None:
 @pytest.mark.parametrize("errors", [[" "], [""], "launch refused", [3]])
 def test_persist_rejects_blank_agent_error(tmp_path, errors: object) -> None:
     state_path = tmp_path / "state.json"
-    state_path.write_text('{"status":"running","history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n', encoding="utf-8"
+    )
 
     with pytest.raises(PrScopeStepError, match="agent_errors"):
         persist_pr_scope_outcome(
             state_path=state_path,
+            expected_identity=LEGACY_IDENTITY,
+            expected_iteration=0,
             pr_scope_path=tmp_path / "pr-scope.json",
             outcome={
                 "status": None,
@@ -427,7 +446,9 @@ def test_finalize_drops_resumed_verdict(decision: str) -> None:
 
 def test_persist_agent_failed_record_matches_state_schema(tmp_path) -> None:
     state_path = tmp_path / "state.json"
-    state_path.write_text('{"status":"running","history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n', encoding="utf-8"
+    )
     outcome = finalize_pr_scope_decision(
         pr_scope=make_pr_scope_record(),
         user_decision="agent_failed",
@@ -435,7 +456,11 @@ def test_persist_agent_failed_record_matches_state_schema(tmp_path) -> None:
     )
 
     updated_state = persist_pr_scope_outcome(
-        state_path=state_path, pr_scope_path=tmp_path / "pr-scope.json", outcome=outcome
+        state_path=state_path,
+        pr_scope_path=tmp_path / "pr-scope.json",
+        outcome=outcome,
+        expected_identity=LEGACY_IDENTITY,
+        expected_iteration=0,
     )
 
     schema_path = Path(__file__).resolve().parents[2] / "templates" / "state.schema.json"
@@ -630,10 +655,14 @@ def test_finalize_pr_scope_decision_clears_stale_split_fields_on_atomic_verdict(
 def test_persist_pr_scope_outcome_writes_state_and_pr_scope_file(tmp_path) -> None:
     state_path = tmp_path / "state.json"
     pr_scope_path = tmp_path / "pr-scope.json"
-    state_path.write_text('{"status":"running","history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n', encoding="utf-8"
+    )
 
     updated_state = persist_pr_scope_outcome(
         state_path=state_path,
+        expected_identity=LEGACY_IDENTITY,
+        expected_iteration=0,
         pr_scope_path=pr_scope_path,
         outcome={
             "action": "continue",
@@ -659,7 +688,9 @@ def test_persist_pr_scope_outcome_writes_state_and_pr_scope_file(tmp_path) -> No
 def test_persist_pr_scope_outcome_persists_prompt_action(tmp_path) -> None:
     state_path = tmp_path / "state.json"
     pr_scope_path = tmp_path / "pr-scope.json"
-    state_path.write_text('{"status":"running","history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n', encoding="utf-8"
+    )
     pr_scope = {
         "threshold": 1000,
         "new_loc_total": 1248,
@@ -669,6 +700,8 @@ def test_persist_pr_scope_outcome_persists_prompt_action(tmp_path) -> None:
 
     updated_state = persist_pr_scope_outcome(
         state_path=state_path,
+        expected_identity=LEGACY_IDENTITY,
+        expected_iteration=0,
         pr_scope_path=pr_scope_path,
         outcome={"action": "prompt", "pr_scope": pr_scope},
     )
@@ -682,16 +715,18 @@ def test_persist_pr_scope_outcome_persists_prompt_action(tmp_path) -> None:
 def test_persist_pr_scope_outcome_skip_leaves_state_untouched(tmp_path) -> None:
     state_path = tmp_path / "state.json"
     pr_scope_path = tmp_path / "pr-scope.json"
-    original = '{"status":"running","history":[]}\n'
+    original = '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n'
     state_path.write_text(original, encoding="utf-8")
 
     updated_state = persist_pr_scope_outcome(
         state_path=state_path,
+        expected_identity=LEGACY_IDENTITY,
+        expected_iteration=0,
         pr_scope_path=pr_scope_path,
         outcome={"action": "skip", "pr_scope": None},
     )
 
-    assert updated_state == {"status": "running", "history": []}
+    assert updated_state == json.loads(original)
     assert state_path.read_text(encoding="utf-8") == original
     assert not pr_scope_path.exists()
 
@@ -699,11 +734,15 @@ def test_persist_pr_scope_outcome_skip_leaves_state_untouched(tmp_path) -> None:
 def test_persist_pr_scope_outcome_rejects_unknown_action(tmp_path) -> None:
     state_path = tmp_path / "state.json"
     pr_scope_path = tmp_path / "pr-scope.json"
-    state_path.write_text('{"status":"running","history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n', encoding="utf-8"
+    )
 
     with pytest.raises(PrScopeStepError, match="outcome.action must be one of"):
         persist_pr_scope_outcome(
             state_path=state_path,
+            expected_identity=LEGACY_IDENTITY,
+            expected_iteration=0,
             pr_scope_path=pr_scope_path,
             outcome={
                 "action": "typo",
@@ -715,10 +754,14 @@ def test_persist_pr_scope_outcome_rejects_unknown_action(tmp_path) -> None:
 def test_persist_pr_scope_outcome_records_terminal_status(tmp_path) -> None:
     state_path = tmp_path / "state.json"
     pr_scope_path = tmp_path / "pr-scope.json"
-    state_path.write_text('{"status":"running","history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n', encoding="utf-8"
+    )
 
     updated_state = persist_pr_scope_outcome(
         state_path=state_path,
+        expected_identity=LEGACY_IDENTITY,
+        expected_iteration=0,
         pr_scope_path=pr_scope_path,
         outcome={
             "action": "terminal",
@@ -739,12 +782,14 @@ def test_persist_pr_scope_outcome_records_terminal_status(tmp_path) -> None:
 
 def test_persist_pr_scope_outcome_leaves_state_unchanged_if_pr_scope_write_fails(tmp_path) -> None:
     state_path = tmp_path / "state.json"
-    original = '{"status":"running","history":[]}\n'
+    original = '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n'
     state_path.write_text(original, encoding="utf-8")
 
     with pytest.raises(PrScopeStepError, match="failed to write pr_scope file"):
         persist_pr_scope_outcome(
             state_path=state_path,
+            expected_identity=LEGACY_IDENTITY,
+            expected_iteration=0,
             pr_scope_path=tmp_path / "missing-dir" / "pr-scope.json",
             outcome={
                 "action": "continue",
@@ -760,7 +805,7 @@ def test_persist_pr_scope_outcome_reports_pr_scope_replace_failure(
 ) -> None:
     state_path = tmp_path / "state.json"
     pr_scope_path = tmp_path / "pr-scope.json"
-    original = '{"status":"running","history":[]}\n'
+    original = '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n'
     state_path.write_text(original, encoding="utf-8")
 
     original_replace = Path.replace
@@ -775,6 +820,8 @@ def test_persist_pr_scope_outcome_reports_pr_scope_replace_failure(
     with pytest.raises(PrScopeStepError, match="failed to write pr_scope file"):
         persist_pr_scope_outcome(
             state_path=state_path,
+            expected_identity=LEGACY_IDENTITY,
+            expected_iteration=0,
             pr_scope_path=pr_scope_path,
             outcome={
                 "action": "continue",
@@ -783,7 +830,7 @@ def test_persist_pr_scope_outcome_reports_pr_scope_replace_failure(
         )
 
     assert state_path.read_text(encoding="utf-8") == original
-    assert [path.name for path in tmp_path.iterdir()] == ["state.json"]
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["state.json", "state.lock"]
 
 
 def test_persist_pr_scope_outcome_restores_state_if_pr_scope_replace_fails(
@@ -791,7 +838,7 @@ def test_persist_pr_scope_outcome_restores_state_if_pr_scope_replace_fails(
 ) -> None:
     state_path = tmp_path / "state.json"
     pr_scope_path = tmp_path / "pr-scope.json"
-    original_state = '{"status":"running","history":[]}\n'
+    original_state = '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n'
     state_path.write_text(original_state, encoding="utf-8")
     original_pr_scope = '{"threshold":1000,"new_loc_total":50}\n'
     pr_scope_path.write_text(original_pr_scope, encoding="utf-8")
@@ -800,6 +847,9 @@ def test_persist_pr_scope_outcome_restores_state_if_pr_scope_replace_fails(
     calls: list[tuple[Path, Path]] = []
 
     def failing_replace(self: Path, target: Path) -> Path:
+        with state_path.with_name("state.lock").open("a") as contender:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
         calls.append((self, target))
         if target == pr_scope_path:
             raise OSError("simulated pr_scope replace failure")
@@ -810,6 +860,8 @@ def test_persist_pr_scope_outcome_restores_state_if_pr_scope_replace_fails(
     with pytest.raises(PrScopeStepError, match="failed to write pr_scope file"):
         persist_pr_scope_outcome(
             state_path=state_path,
+            expected_identity=LEGACY_IDENTITY,
+            expected_iteration=0,
             pr_scope_path=pr_scope_path,
             outcome={
                 "action": "continue",
@@ -828,7 +880,7 @@ def test_persist_pr_scope_outcome_reports_state_restore_failure(
 ) -> None:
     state_path = tmp_path / "state.json"
     pr_scope_path = tmp_path / "pr-scope.json"
-    original_state = '{"status":"running","history":[]}\n'
+    original_state = '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n'
     state_path.write_text(original_state, encoding="utf-8")
 
     original_replace = Path.replace
@@ -848,6 +900,8 @@ def test_persist_pr_scope_outcome_reports_state_restore_failure(
     with pytest.raises(PrScopeStepError, match="failed to restore original state"):
         persist_pr_scope_outcome(
             state_path=state_path,
+            expected_identity=LEGACY_IDENTITY,
+            expected_iteration=0,
             pr_scope_path=pr_scope_path,
             outcome={
                 "action": "continue",
@@ -856,7 +910,8 @@ def test_persist_pr_scope_outcome_reports_state_restore_failure(
         )
 
 
-def test_main_plan_outputs_under_threshold_outcome(tmp_path, capsys) -> None:
+@pytest.mark.parametrize("threshold", ["1000", "1000.0"])
+def test_main_plan_outputs_under_threshold_outcome(tmp_path, capsys, threshold) -> None:
     stdout_path = tmp_path / "count.stdout"
     stderr_path = tmp_path / "count.stderr"
     stdout_path.write_text(COUNT_STDOUT, encoding="utf-8")
@@ -868,7 +923,7 @@ def test_main_plan_outputs_under_threshold_outcome(tmp_path, capsys) -> None:
             "--pr-scope-mode",
             "auto",
             "--threshold",
-            "1000",
+            threshold,
             "--count-stdout-file",
             str(stdout_path),
             "--count-stderr-file",
@@ -877,9 +932,11 @@ def test_main_plan_outputs_under_threshold_outcome(tmp_path, capsys) -> None:
     )
 
     assert rc == 0
-    out = capsys.readouterr().out
-    assert '"action":"continue"' in out
-    assert '"user_decision":"not_prompted"' in out
+    outcome = json.loads(capsys.readouterr().out)
+    assert outcome["action"] == "continue"
+    assert outcome["pr_scope"]["user_decision"] == "not_prompted"
+    assert type(outcome["pr_scope"]["threshold"]) is int
+    assert outcome["pr_scope"]["threshold"] == 1000
 
 
 def test_main_finalize_outputs_request_split_abort(capsys) -> None:
@@ -918,13 +975,15 @@ def test_main_finalize_outputs_request_split_abort(capsys) -> None:
 def test_persist_pr_scope_outcome_raises_on_invalid_status(tmp_path) -> None:
     state_path = tmp_path / "state.json"
     state_path.write_text(
-        '{"iteration":0,"max_iterations":5,"status":"running","history":[]}',
+        '{"owner":"o","repo":"r","pr_number":9,"iteration":0,"max_iterations":5,"status":"running","history":[]}',
         encoding="utf-8",
     )
 
     with pytest.raises(PrScopeStepError, match="status must be one of"):
         persist_pr_scope_outcome(
             state_path=state_path,
+            expected_identity=LEGACY_IDENTITY,
+            expected_iteration=0,
             pr_scope_path=tmp_path / "pr-scope.json",
             outcome={
                 "action": "terminal",
@@ -934,10 +993,11 @@ def test_persist_pr_scope_outcome_raises_on_invalid_status(tmp_path) -> None:
         )
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_main_persist_returns_2_on_invalid_status(tmp_path, capsys) -> None:
     state_path = tmp_path / "state.json"
     state_path.write_text(
-        '{"iteration":0,"max_iterations":5,"status":"running","history":[]}',
+        '{"owner":"o","repo":"r","pr_number":9,"iteration":0,"max_iterations":5,"status":"running","history":[]}',
         encoding="utf-8",
     )
 
@@ -977,10 +1037,13 @@ def test_main_finalize_returns_2_on_malformed_gate_result_json(capsys) -> None:
     assert "pr_scope_step: failed to parse gate_result JSON" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_main_persist_updates_state_and_scope_files_with_long_basenames(tmp_path) -> None:
     state_path = tmp_path / ("s" * 248 + ".json")
     pr_scope_path = tmp_path / ("p" * 248 + ".json")
-    state_path.write_text('{"status":"running","history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n', encoding="utf-8"
+    )
 
     rc = _main(
         [
@@ -999,10 +1062,13 @@ def test_main_persist_updates_state_and_scope_files_with_long_basenames(tmp_path
     assert '"user_decision": "not_prompted"' in pr_scope_path.read_text(encoding="utf-8")
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_main_persist_updates_state_and_pr_scope_files_for_prompt_action(tmp_path) -> None:
     state_path = tmp_path / "state.json"
     pr_scope_path = tmp_path / "pr-scope.json"
-    state_path.write_text('{"status":"running","history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n', encoding="utf-8"
+    )
 
     rc = _main(
         [
@@ -1191,10 +1257,13 @@ def test_main_finalize_returns_2_when_pr_scope_input_is_missing(capsys) -> None:
     )
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_main_persist_accepts_outcome_from_file(tmp_path) -> None:
     state_path = tmp_path / "state.json"
     pr_scope_path = tmp_path / "pr-scope.json"
-    state_path.write_text('{"status":"running","history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n', encoding="utf-8"
+    )
     outcome_path = tmp_path / "outcome.json"
     outcome_path.write_text(
         json.dumps({"action": "continue", "pr_scope": _UNDER_THRESHOLD_PR_SCOPE}),
@@ -1218,9 +1287,12 @@ def test_main_persist_accepts_outcome_from_file(tmp_path) -> None:
     assert '"user_decision": "not_prompted"' in pr_scope_path.read_text(encoding="utf-8")
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_main_persist_rejects_both_inline_and_file_outcome(tmp_path, capsys) -> None:
     state_path = tmp_path / "state.json"
-    state_path.write_text('{"status":"running","history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n', encoding="utf-8"
+    )
     outcome_path = tmp_path / "outcome.json"
     outcome_path.write_text('{"action":"skip"}', encoding="utf-8")
 
@@ -1245,9 +1317,12 @@ def test_main_persist_rejects_both_inline_and_file_outcome(tmp_path, capsys) -> 
     )
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_main_persist_returns_2_when_outcome_input_is_missing(tmp_path, capsys) -> None:
     state_path = tmp_path / "state.json"
-    state_path.write_text('{"status":"running","history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[]}\n', encoding="utf-8"
+    )
 
     rc = _main(
         [
@@ -1264,3 +1339,71 @@ def test_main_persist_returns_2_when_outcome_input_is_missing(tmp_path, capsys) 
         "pr_scope_step: one of --outcome-json or --outcome-json-file is required"
         in capsys.readouterr().err
     )
+
+
+def test_persist_rejects_stale_loop_before_writing_state_or_sidecar(tmp_path):
+    state = tmp_path / "state.json"
+    sidecar = tmp_path / "pr-scope.json"
+    original = '{"owner":"o","repo":"r","pr_number":9,"loop_id":"replacement","history":[]}'
+    state.write_text(original)
+    sidecar.write_text('{"new_loc_total":13}')
+    outcome = {"action": "continue", "pr_scope": _UNDER_THRESHOLD_PR_SCOPE}
+
+    with pytest.raises(LoopConflict, match="no longer the matching unfinished loop"):
+        persist_pr_scope_outcome(
+            state_path=state,
+            pr_scope_path=sidecar,
+            outcome=outcome,
+            expected_identity=["o", "r", 9, "old"],
+            expected_iteration=0,
+        )
+
+    assert state.read_text() == original
+    assert sidecar.read_text() == '{"new_loc_total":13}'
+
+
+def test_delayed_scope_abort_leaves_a_newer_iteration_unchanged(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    state = tmp_path / "state.json"
+    sidecar = tmp_path / "pr-scope.json"
+    original = {
+        "owner": "o",
+        "repo": "r",
+        "pr_number": 9,
+        "iteration": 1,
+        "history": [{"iteration": 1}],
+        "status": "running",
+        "pr_scope": _UNDER_THRESHOLD_PR_SCOPE,
+    }
+    state.write_text(json.dumps(original))
+    sidecar.write_text(json.dumps(_UNDER_THRESHOLD_PR_SCOPE))
+    monkeypatch.setenv("LOOP_IDENTITY", json.dumps(LEGACY_IDENTITY))
+    monkeypatch.setenv("LOOP_ITERATION", "0")
+    outcome = {
+        "action": "terminal",
+        "status": "scope_split_recommended",
+        "pr_scope": {
+            **_UNDER_THRESHOLD_PR_SCOPE,
+            "verdict": "request_split",
+            "summary": "split the fixture",
+            "user_decision": "abort",
+        },
+    }
+    before = state.read_bytes(), sidecar.read_bytes()
+    assert (
+        _main(
+            [
+                "persist",
+                "--state",
+                str(state),
+                "--pr-scope-path",
+                str(sidecar),
+                "--outcome-json",
+                json.dumps(outcome),
+            ]
+        )
+        == 15
+    )
+    assert "selected loop advanced" in capsys.readouterr().err
+    assert (state.read_bytes(), sidecar.read_bytes()) == before

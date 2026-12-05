@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import fcntl
 import io
 import json
 import os
@@ -46,6 +47,12 @@ _META = {
     "headRefOid": "deadbeef",
     "author": {"login": "alice"},
 }
+
+
+@pytest.fixture
+def selected_loop(monkeypatch):
+    monkeypatch.setenv("LOOP_IDENTITY", '["o","r",9,null]')
+    monkeypatch.setenv("LOOP_ITERATION", "0")
 
 
 @pytest.fixture
@@ -143,24 +150,86 @@ def test_resume_decision_rejects_inconsistent_state(updates: dict) -> None:
         resume_decision(state=state, current_head="initial", remote_head="initial")
 
 
-def test_main_resume_decision_reads_without_writing(tmp_path, capsys, isolated_schema_path) -> None:
+def test_bound_selector_locks_read_but_releases_before_output(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "state.json"
+    path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"loop_id":"selected","iteration":1,'
+        '"pr_scope":{"user_decision":"continue"}}'
+    )
+    monkeypatch.setenv("LOOP_IDENTITY", '["o","r",9,"selected"]')
+    read_state = loop_state._read_state
+    print_json = loop_state.print_json
+
+    def check_read(state_path, *, missing_ok):
+        with path.with_name("state.lock").open("a") as contender:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return read_state(state_path, missing_ok=missing_ok)
+
+    def check_output(value):
+        with path.with_name("state.lock").open("a") as contender:
+            fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return print_json(value)
+
+    monkeypatch.setattr(loop_state, "_read_state", check_read)
+    monkeypatch.setattr(loop_state, "print_json", check_output)
+    assert (
+        _main(
+            [
+                "select-loop",
+                "--state",
+                str(path),
+                "--owner",
+                "o",
+                "--repo",
+                "r",
+                "--pr-number",
+                "9",
+                "--iteration",
+                "1",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["state"]["pr_scope"]["user_decision"] == "continue"
+
+
+def test_main_resume_decision_uses_published_scope_without_writing(
+    tmp_path, capsys, isolated_schema_path, monkeypatch
+) -> None:
     path = tmp_path / "state.json"
     original = json.dumps(
         {
+            "owner": "o",
+            "repo": "r",
+            "pr_number": 9,
             "iteration": 1,
             "max_iterations": 2,
+            "pr_scope": {"user_decision": "continue"},
             "history": [
                 make_history_entry(iteration=1, ci_status="pending", head_sha_after="head")
             ],
         }
     )
     path.write_text(original)
+    selection = json.loads(original)
+    selection["pr_scope"]["user_decision"] = "abort"
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"state": selection})))
+    original_decision = loop_state.resume_decision
+
+    def check_locked_decision(**kwargs):
+        with path.with_name("state.lock").open("a") as contender:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return original_decision(**kwargs)
+
+    monkeypatch.setattr(loop_state, "resume_decision", check_locked_decision)
 
     assert (
         _main(
             [
                 "resume-decision",
-                "--state",
+                "--live-state",
                 str(path),
                 "--current-head",
                 "head",
@@ -174,15 +243,18 @@ def test_main_resume_decision_reads_without_writing(tmp_path, capsys, isolated_s
     assert path.read_text() == original
 
 
-def test_main_resume_decision_reports_malformed_state(tmp_path, capsys) -> None:
+def test_main_resume_decision_reports_malformed_state(tmp_path, capsys, monkeypatch) -> None:
     path = tmp_path / "state.json"
     path.write_text("{broken")
+    monkeypatch.setattr(
+        "sys.stdin", io.StringIO('{"state":{"owner":"o","repo":"r","pr_number":9}}')
+    )
 
     assert (
         _main(
             [
                 "resume-decision",
-                "--state",
+                "--live-state",
                 str(path),
                 "--current-head",
                 "head",
@@ -290,48 +362,67 @@ def test_build_initial_state_rejects_missing_meta_key() -> None:
         ),
     ],
 )
-def test_main_init_state_returns_2_on_malformed_meta_json(raw, capsys) -> None:
-    rc = _main(
+def test_start_loop_rejects_malformed_meta_json(raw, monkeypatch, tmp_path, capsys) -> None:
+    monkeypatch.setenv("LOOP_IDENTITY", "null")
+    monkeypatch.setattr("pr_loop_state.subprocess.check_output", lambda *args, **kwargs: raw)
+    state = tmp_path / "state.json"
+    result = _main(
         [
-            "init-state",
+            "start-loop",
+            "--state",
+            str(state),
             "--owner",
             "o",
             "--repo",
             "r",
+            "--pr-number",
+            "42",
             "--max-iterations",
             "5",
-            "--started-at",
-            "2026-05-20T02:01:51Z",
-            "--meta-json",
-            raw,
         ]
     )
+    assert result == 2
+    assert "pr_loop_state: failed to parse meta JSON" in capsys.readouterr().err
+    assert not state.exists()
 
-    assert rc == 2
-    err = capsys.readouterr().err
-    assert "pr_loop_state: failed to parse meta JSON" in err
 
+@pytest.mark.parametrize("command", ["start-loop", "append-history", "increment-forced-adversary"])
+def test_state_publish_holds_the_shared_lock(command, monkeypatch, tmp_path) -> None:
+    state_path = tmp_path / "state.json"
+    args = [command, "--state", str(state_path)]
+    if command == "start-loop":
+        monkeypatch.setenv("LOOP_IDENTITY", "null")
 
-def test_main_init_state_returns_2_on_incomplete_meta_json(capsys) -> None:
-    rc = _main(
-        [
-            "init-state",
-            "--owner",
-            "o",
-            "--repo",
-            "r",
-            "--max-iterations",
-            "5",
-            "--started-at",
-            "2026-05-20T02:01:51Z",
-            "--meta-json",
-            '{"number":42}',
-        ]
-    )
+        def check_output(argv, **kwargs):
+            if argv[:2] == ["gh", "pr"]:
+                return json.dumps(_META)
+            return {
+                ("git", "rev-parse", "--abbrev-ref", "HEAD"): _META["headRefName"],
+                ("git", "rev-parse", "HEAD"): _META["headRefOid"],
+            }[tuple(argv)]
 
-    assert rc == 2
-    err = capsys.readouterr().err
-    assert "pr_loop_state: meta JSON missing required key(s)" in err
+        monkeypatch.setattr("pr_loop_state.subprocess.check_output", check_output)
+        args += ["--owner", "o", "--repo", "r", "--pr-number", "42", "--max-iterations", "5"]
+    else:
+        monkeypatch.setenv("LOOP_IDENTITY", '["o","r",9,null]')
+        monkeypatch.setenv("LOOP_ITERATION", "0")
+        state_path.write_text('{"owner":"o","repo":"r","pr_number":9,"iteration":0,"history":[]}')
+        if command == "append-history":
+            args += ["--input-json", json.dumps({"entry": make_history_entry()})]
+
+    replaced = []
+    original_replace = Path.replace
+
+    def checked_replace(source, target):
+        with state_path.with_name("state.lock").open("a") as contender:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        replaced.append(target)
+        return original_replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", checked_replace)
+    assert _main(args) == 0
+    assert replaced == [state_path]
 
 
 def test_build_iteration_metric_counts_findings_and_promotions() -> None:
@@ -393,10 +484,7 @@ def test_build_iteration_metric_counts_findings_and_promotions() -> None:
     }
 
     metric = build_iteration_metric(
-        state=state,
-        owner="o",
-        repo="r",
-        pr_number=9,
+        state={"owner": "o", "repo": "r", "pr_number": 9, **state},
         timestamp="2026-05-20T02:04:14Z",
     )
 
@@ -434,6 +522,9 @@ def test_build_iteration_metric_counts_findings_and_promotions() -> None:
 def test_build_iteration_metric_models_empty_when_routing_absent() -> None:
     metric = build_iteration_metric(
         state={
+            "owner": "o",
+            "repo": "r",
+            "pr_number": 9,
             "iteration": 1,
             "history": [
                 {
@@ -444,9 +535,6 @@ def test_build_iteration_metric_models_empty_when_routing_absent() -> None:
                 }
             ],
         },
-        owner="o",
-        repo="r",
-        pr_number=9,
         timestamp="2026-05-20T02:04:14Z",
     )
 
@@ -456,6 +544,9 @@ def test_build_iteration_metric_models_empty_when_routing_absent() -> None:
 def test_build_iteration_metric_models_skip_malformed_phase_entries() -> None:
     metric = build_iteration_metric(
         state={
+            "owner": "o",
+            "repo": "r",
+            "pr_number": 9,
             "iteration": 1,
             "history": [
                 {
@@ -471,9 +562,6 @@ def test_build_iteration_metric_models_skip_malformed_phase_entries() -> None:
                 }
             ],
         },
-        owner="o",
-        repo="r",
-        pr_number=9,
         timestamp="2026-05-20T02:04:14Z",
     )
 
@@ -484,6 +572,9 @@ def test_build_iteration_metric_rejects_non_dict_model_routing() -> None:
     with pytest.raises(ValueError, match="history\\[-1\\] field 'model_routing' must be an object"):
         build_iteration_metric(
             state={
+                "owner": "o",
+                "repo": "r",
+                "pr_number": 9,
                 "iteration": 1,
                 "history": [
                     {
@@ -495,9 +586,6 @@ def test_build_iteration_metric_rejects_non_dict_model_routing() -> None:
                     }
                 ],
             },
-            owner="o",
-            repo="r",
-            pr_number=9,
             timestamp="2026-05-20T02:04:14Z",
         )
 
@@ -505,10 +593,7 @@ def test_build_iteration_metric_rejects_non_dict_model_routing() -> None:
 def test_build_iteration_metric_requires_non_empty_history() -> None:
     with pytest.raises(ValueError, match="history\\[\\] is empty"):
         build_iteration_metric(
-            state={"iteration": 2, "history": []},
-            owner="o",
-            repo="r",
-            pr_number=9,
+            state={"owner": "o", "repo": "r", "pr_number": 9, "iteration": 2, "history": []},
             timestamp="2026-05-20T02:04:14Z",
         )
 
@@ -516,6 +601,9 @@ def test_build_iteration_metric_requires_non_empty_history() -> None:
 def test_build_iteration_metric_treats_explicit_nulls_as_defaults() -> None:
     metric = build_iteration_metric(
         state={
+            "owner": "o",
+            "repo": "r",
+            "pr_number": 9,
             "iteration": 2,
             "shallow_adversary_runs": None,
             "history": [
@@ -527,9 +615,6 @@ def test_build_iteration_metric_treats_explicit_nulls_as_defaults() -> None:
                 }
             ],
         },
-        owner="o",
-        repo="r",
-        pr_number=9,
         timestamp="2026-05-20T02:04:14Z",
     )
 
@@ -540,6 +625,9 @@ def test_build_iteration_metric_treats_explicit_nulls_as_defaults() -> None:
 def test_build_iteration_metric_treats_false_adversary_fields_as_absent() -> None:
     metric = build_iteration_metric(
         state={
+            "owner": "o",
+            "repo": "r",
+            "pr_number": 9,
             "iteration": 2,
             "history": [
                 {
@@ -552,9 +640,6 @@ def test_build_iteration_metric_treats_false_adversary_fields_as_absent() -> Non
                 }
             ],
         },
-        owner="o",
-        repo="r",
-        pr_number=9,
         timestamp="2026-05-20T02:04:14Z",
     )
 
@@ -565,6 +650,9 @@ def test_build_iteration_metric_rejects_wrong_nested_types() -> None:
     with pytest.raises(ValueError, match="history\\[-1\\] field 'findings' must be a list"):
         build_iteration_metric(
             state={
+                "owner": "o",
+                "repo": "r",
+                "pr_number": 9,
                 "iteration": 2,
                 "history": [
                     {
@@ -575,9 +663,6 @@ def test_build_iteration_metric_rejects_wrong_nested_types() -> None:
                     }
                 ],
             },
-            owner="o",
-            repo="r",
-            pr_number=9,
             timestamp="2026-05-20T02:04:14Z",
         )
 
@@ -889,6 +974,9 @@ def test_build_iteration_metric_rejects_bool_iteration() -> None:
     with pytest.raises(ValueError, match="non-negative integer"):
         build_iteration_metric(
             state={
+                "owner": "o",
+                "repo": "r",
+                "pr_number": 9,
                 "iteration": True,
                 "history": [
                     {
@@ -899,9 +987,6 @@ def test_build_iteration_metric_rejects_bool_iteration() -> None:
                     }
                 ],
             },
-            owner="o",
-            repo="r",
-            pr_number=9,
             timestamp="2026-05-20T02:04:14Z",
         )
 
@@ -1476,25 +1561,51 @@ def test_precommit_check_accepts_notes_and_rejects_failed_promotions(monkeypatch
     assert "addressed[0]" in capsys.readouterr().err
 
 
-def test_main_completion_marker_reads_without_schema(
+def test_completed_loop_selection_reads_without_schema(
     tmp_path, capsys, isolated_schema_path
 ) -> None:
     path = tmp_path / "state.json"
     path.write_text('{"status":"success","completed_at":"2026-08-19T00:00:00Z"}')
 
-    assert _main(["completion-marker", "--state", str(path)]) == 0
-    assert json.loads(capsys.readouterr().out) is True
+    assert (
+        _main(
+            [
+                "select-loop",
+                "--observe",
+                "--state",
+                str(path),
+                "--owner",
+                "o",
+                "--repo",
+                "r",
+                "--pr-number",
+                "9",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out) is None
 
 
-@pytest.mark.parametrize("command", ["append-history", "terminal-metric"])
+@pytest.mark.usefixtures("selected_loop")
+@pytest.mark.parametrize("command", ["append-history", "complete-loop"])
 def test_main_reports_missing_schema(command, tmp_path, capsys, isolated_schema_path) -> None:
     path = tmp_path / "state.json"
-    original = '{"status":"running","iteration":0,"history":[]}'
+    original = (
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","iteration":0,"history":[]}'
+    )
     path.write_text(original)
     args = (
         ["--input-json", json.dumps({"entry": make_history_entry()})]
         if command == "append-history"
-        else ["--terminal-status", "SUCCESS", "--timestamp", "2026-08-19T00:00:00Z"]
+        else [
+            "--iteration",
+            "0",
+            "--terminal-status",
+            "SUCCESS",
+            "--timestamp",
+            "2026-08-19T00:00:00Z",
+        ]
     )
 
     assert _main([command, "--state", str(path), *args]) == 2
@@ -1518,6 +1629,7 @@ def test_schema_load_reports_integer_decode_limit(
     assert "641 digits" in error
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize("field", ["verdict", "user_decision", "status"])
 def test_scope_persist_checks_the_schema_enums(
     field, tmp_path, capsys, isolated_schema_path
@@ -1542,7 +1654,9 @@ def test_scope_persist_checks_the_schema_enums(
     isolated_schema_path.write_text(json.dumps(schema))
     path = tmp_path / "state.json"
     sidecar = tmp_path / "pr-scope.json"
-    original = '{"status":"running","iteration":0,"history":[]}'
+    original = (
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","iteration":0,"history":[]}'
+    )
     path.write_text(original)
     args = [
         "persist",
@@ -1560,6 +1674,7 @@ def test_scope_persist_checks_the_schema_enums(
     assert not sidecar.exists()
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize(
     "enum",
     [_MISSING, "skipped", ["skipped", 1], ["success", "failure", "timeout"]],
@@ -1574,7 +1689,9 @@ def test_append_reports_invalid_ci_enum(enum, tmp_path, capsys, isolated_schema_
         ci_status["enum"] = enum
     isolated_schema_path.write_text(json.dumps(schema))
     path = tmp_path / "state.json"
-    original = '{"status":"running","iteration":0,"history":[]}'
+    original = (
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","iteration":0,"history":[]}'
+    )
     path.write_text(original)
 
     entry = make_history_entry(ci_status="skip" if enum == "skipped" else "skipped")
@@ -1901,6 +2018,7 @@ def test_history_writes_and_reads_in_the_field_resource(
         panel_history(updated)
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize("field", ["addressed", "deferred"])
 @pytest.mark.parametrize("owner", [" ", "retired_persona"])
 def test_new_promotion_records_reject_invalid_owners(
@@ -1914,7 +2032,9 @@ def test_new_promotion_records_reject_invalid_owners(
         "source_reviewers": ["tests", owner],
     }
     state_path = tmp_path / "state.json"
-    original = '{"status":"running","iteration":0,"history":[]}'
+    original = (
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","iteration":0,"history":[]}'
+    )
     state_path.write_text(original)
     entry = make_history_entry(**{field: [record]})
     args = [
@@ -2002,6 +2122,7 @@ def test_schema_reports_duplicate_resource_ids(monkeypatch, capsys, isolated_sch
     assert "/$defs/second" in error
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_schema_crawl_failure_still_allows_setup_metric(
     monkeypatch, capsys, isolated_schema_path
 ) -> None:
@@ -2017,10 +2138,14 @@ def test_schema_crawl_failure_still_allows_setup_metric(
 
     path = isolated_schema_path.with_name("state.json")
     path.write_text('{"owner":"o","repo":"r","pr_number":9,"iteration":0,"history":[]}')
+    records = []
+    monkeypatch.setattr("pr_loop_state.append_record", lambda record: records.append(record) or 0)
     assert (
         _main(
             [
-                "terminal-metric",
+                "complete-loop",
+                "--iteration",
+                "0",
                 "--state",
                 str(path),
                 "--terminal-status",
@@ -2031,9 +2156,10 @@ def test_schema_crawl_failure_still_allows_setup_metric(
         )
         == 0
     )
-    assert json.loads(capsys.readouterr().out)["terminal_status"] == "SETUP_ERROR"
+    assert records[0]["terminal_status"] == "SETUP_ERROR"
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize(
     "invalid_reference",
     [
@@ -2053,7 +2179,9 @@ def test_append_rejects_unresolved_deferred_reference(
     _provenance_reference(schema, "deferred")["$ref"] = invalid_reference
     isolated_schema_path.write_text(json.dumps(schema))
     path = tmp_path / "state.json"
-    original = '{"status":"running","iteration":0,"history":[]}'
+    original = (
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","iteration":0,"history":[]}'
+    )
     path.write_text(original)
 
     entry = make_history_entry(deferred=[])
@@ -2063,6 +2191,7 @@ def test_append_rejects_unresolved_deferred_reference(
     assert path.read_text() == original
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize(
     "removed",
     ["mode", "ran", "ran.required_and_property", "ran.property_only", "mode.enum", "full"],
@@ -2089,7 +2218,9 @@ def test_append_reports_invalid_panel_schema(
         del selection[field]
     isolated_schema_path.write_text(json.dumps(schema))
     path = tmp_path / "state.json"
-    original = '{"status":"running","iteration":0,"history":[]}'
+    original = (
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","iteration":0,"history":[]}'
+    )
     path.write_text(original)
 
     args = ["append-history", "--state", str(path), "--input-json", json.dumps({"entry": entry})]
@@ -2103,6 +2234,7 @@ def test_append_reports_invalid_panel_schema(
     assert path.read_text() == original
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_terminal_setup_error_obeys_readable_schema(capsys, isolated_schema_path) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
     schema["properties"]["status"]["enum"].remove("setup_error")
@@ -2113,7 +2245,9 @@ def test_terminal_setup_error_obeys_readable_schema(capsys, isolated_schema_path
     assert (
         _main(
             [
-                "terminal-metric",
+                "complete-loop",
+                "--iteration",
+                "0",
                 "--state",
                 str(path),
                 "--terminal-status",
@@ -2127,9 +2261,13 @@ def test_terminal_setup_error_obeys_readable_schema(capsys, isolated_schema_path
     assert "terminal status must be one of" in capsys.readouterr().err
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_main_append_history_returns_updated_state_json(tmp_path, capsys) -> None:
     state_path = tmp_path / "state.json"
-    state_path.write_text('{"status":"running","history":[],"iteration":0}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[],"iteration":0}\n',
+        encoding="utf-8",
+    )
 
     rc = _main(
         [
@@ -2188,6 +2326,9 @@ def comment_receipt(
 
 def state_with_reviewed_comments() -> dict[str, object]:
     return {
+        "owner": "o",
+        "repo": "r",
+        "pr_number": 9,
         "iteration": 1,
         "history": [{"iteration": 1, "human_comments": comment_snapshot()}],
         "comment_ledger": [
@@ -2281,6 +2422,7 @@ def test_dry_run_snapshot_accepts_absent_or_empty_comment_updates(updates) -> No
     assert updated["history"][0]["human_comments"] == comment_snapshot()
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize(
     ("dry_run", "with_snapshot"),
     [(False, False), (True, False), (True, True)],
@@ -2288,7 +2430,14 @@ def test_dry_run_snapshot_accepts_absent_or_empty_comment_updates(updates) -> No
 def test_main_append_input_rejects_updates_without_reviewed_comments_atomically(
     dry_run, with_snapshot, tmp_path, monkeypatch, capsys
 ) -> None:
-    state = {"iteration": 0, "history": [], "dry_run": dry_run}
+    state = {
+        "owner": "o",
+        "repo": "r",
+        "pr_number": 9,
+        "iteration": 0,
+        "history": [],
+        "dry_run": dry_run,
+    }
     state_path = tmp_path / "state.json"
     state_path.write_text(json.dumps(state, separators=(",", ":")) + "\n", encoding="utf-8")
     original = state_path.read_bytes()
@@ -2306,6 +2455,7 @@ def test_main_append_input_rejects_updates_without_reviewed_comments_atomically(
     assert state_path.read_bytes() == original
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize(
     "review_comments",
     [
@@ -2318,7 +2468,9 @@ def test_main_append_input_rejects_malformed_review_comments_atomically(
     review_comments, tmp_path, monkeypatch, capsys
 ) -> None:
     state_path = tmp_path / "state.json"
-    state_path.write_text('{"iteration":0,"history":[]}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"iteration":0,"history":[]}\n', encoding="utf-8"
+    )
     original = state_path.read_bytes()
     snapshot = comment_snapshot()
     if review_comments is _MISSING:
@@ -2342,6 +2494,7 @@ def test_main_append_input_rejects_malformed_review_comments_atomically(
     assert state_path.read_bytes() == original
 
 
+@pytest.mark.usefixtures("selected_loop")
 @pytest.mark.parametrize(
     ("payload", "message"),
     [
@@ -2355,6 +2508,7 @@ def test_main_append_input_rejects_malformed_review_comments_atomically(
 def test_main_append_input_rejects_missing_or_malformed_receipt_atomically(
     payload, message, tmp_path, monkeypatch, capsys
 ) -> None:
+    monkeypatch.setenv("LOOP_ITERATION", "1")
     state_path = tmp_path / "state.json"
     state = state_with_reviewed_comments()
     state_path.write_text(json.dumps(state, separators=(",", ":")) + "\n", encoding="utf-8")
@@ -2367,9 +2521,11 @@ def test_main_append_input_rejects_missing_or_malformed_receipt_atomically(
     assert state_path.read_bytes() == original
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_main_append_input_persists_snapshot_and_ledger_upsert_together(
     tmp_path, monkeypatch, capsys
 ) -> None:
+    monkeypatch.setenv("LOOP_ITERATION", "1")
     state_path = tmp_path / ("s" * os.pathconf(tmp_path, "PC_NAME_MAX"))
     state_path.write_text(json.dumps(state_with_reviewed_comments()) + "\n", encoding="utf-8")
     current = comment_snapshot("late objection")
@@ -2439,11 +2595,15 @@ def test_append_history_entry_allows_nameless_non_failure(ci_status: str) -> Non
     assert "ci_failed_checks" not in updated["history"][0]
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_main_append_history_rejects_nameless_failure(tmp_path, capsys) -> None:
     """§4i invokes the CLI, not the function. StateValidationError must surface as
     a clean exit 2, not a traceback."""
     state_path = tmp_path / "state.json"
-    state_path.write_text('{"status":"running","history":[],"iteration":0}\n', encoding="utf-8")
+    state_path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"status":"running","history":[],"iteration":0}\n',
+        encoding="utf-8",
+    )
     entry = make_history_entry(ci_status="failure")
 
     rc = _main(
@@ -2617,3 +2777,42 @@ def test_state_schema_accepts_null_knobs() -> None:
     document = {**state, **dict.fromkeys(knobs)}
     errors = [error.message for error in Draft202012Validator(schema).iter_errors(document)]
     assert not errors, errors
+
+
+@pytest.mark.parametrize(("generation", "selected_count"), [("old", "1"), ("replacement", "0")])
+def test_stale_history_append_leaves_replacement_unchanged(
+    generation,
+    selected_count,
+    tmp_path,
+    monkeypatch,
+    capsys,
+):
+    path = tmp_path / "state.json"
+    state = {
+        "owner": "o",
+        "repo": "r",
+        "pr_number": 9,
+        "loop_id": "replacement",
+        "iteration": 1,
+        "history": [make_history_entry(iteration=1)],
+    }
+    path.write_text(json.dumps(state))
+    original = path.read_bytes()
+    args = [
+        "append-history",
+        "--state",
+        str(path),
+        "--input-json",
+        json.dumps({"entry": make_history_entry()}),
+    ]
+    monkeypatch.setenv("LOOP_IDENTITY", json.dumps(["o", "r", 9, generation]))
+    monkeypatch.setenv("LOOP_ITERATION", selected_count)
+
+    assert _main(args) == 15
+    assert "selected loop" in capsys.readouterr().err
+    assert path.read_bytes() == original
+
+    monkeypatch.setenv("LOOP_IDENTITY", '["o","r",9,"replacement"]')
+    monkeypatch.setenv("LOOP_ITERATION", "1")
+    assert _main(args) == 0
+    assert json.loads(path.read_text())["iteration"] == 2

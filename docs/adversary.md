@@ -38,11 +38,21 @@ a fresh valid final adversary response.
 The cap is 2.
 <!-- regen:adversary-caps:end -->
 
-The cap value is generator-managed: edit `cap` in `manifests/adversary-caps.yaml`, then run `scripts/regen.sh`; the docstring of `scripts/regen_adversary_caps.py` lists the surfaces it writes. At runtime no validator checks the counter values stored in `state.json` against their schema `maximum`: the host enforces the cap at the §4d gate in `SKILL.md`, and the schema `maximum` records it. Shell scripts refer to `ADVERSARY_CAP`, and Markdown surfaces (`SKILL.md`, `CLAUDE.md`) refer to "the cap" or "its cap." Frozen historical specs under `docs/superpowers/` and the recall-harness report at `tools/recall-harness/REPORT.md` may still name the literal: they are excluded from the drift guard by design. Manual test fixtures under `tests/scenarios/` may name the literal directly because they encode specific cap-boundary expectations. At runtime, `state_init.sh` cross-checks `ADVERSARY_CAP` against the schema `maximum` for both counter fields and prints both values to stderr on mismatch (exit 6). The drift guard in `tests/run.sh` enforces the canonical-home rule for contract prose.
+The cap value is generator-managed: edit `cap` in `manifests/adversary-caps.yaml`, then run `scripts/regen.sh`; the docstring of `scripts/regen_adversary_caps.py` lists the surfaces it writes. The host checks the cap at the §4d gate in `SKILL.md`. The forced counter update also checks the schema maximum before writing. Shell scripts refer to `ADVERSARY_CAP`, and Markdown surfaces (`SKILL.md`, `CLAUDE.md`) refer to "the cap" or "its cap." Frozen historical specs under `docs/superpowers/` and the recall-harness report at `tools/recall-harness/REPORT.md` may still name the literal: they are excluded from the drift guard by design. Manual test fixtures under `tests/scenarios/` may name the literal directly because they encode specific cap-boundary expectations. At runtime, `state_init.sh` cross-checks `ADVERSARY_CAP` against the schema `maximum` for both counter fields and prints both values to stderr on mismatch (exit 6). The drift guard in `tests/run.sh` enforces the canonical-home rule for contract prose.
 
 ## Forced-path counter
 
 On the forced path (entered from `blockers > 0` with `shallow_review` non-empty), increment `shallow_adversary_runs` by 1 in state immediately after the adversary runs (whether it returned findings, returned none, or errored). The counter is loop-scoped, capped at `ADVERSARY_CAP` (gate in `SKILL.md` §4d), and never decrements.
+
+Run the counter update with the retained identity before routing the result.
+Exit 15 ends locally when the selection changes. Other write failures route to `SETUP_ERROR` with their diagnostic.
+
+```bash
+set -eu
+LOOP_GIT_DIR=$(git rev-parse --git-dir)
+LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" python3 "$SKILL_ROOT/scripts/pr_loop_state.py" \
+  increment-forced-adversary --state "$LOOP_GIT_DIR/pr-loop/state.json"
+```
 
 ## Branching after §4d.0 runs
 

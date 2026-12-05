@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# state_init.sh — bootstrap loop state inside <git-dir>/pr-loop/state.json
-# Usage: state_init.sh <owner> <repo> <pr_number> [max_iterations] [dry_run]
-# Must be run inside a git repo (typically after fetch_pr.sh).
-# State is stored under .git/ so it is never tracked by the repo.
+# state_init.sh: bootstrap loop state on the selected pr's head branch.
+# Usage: LOOP_IDENTITY=<selection> state_init.sh <owner> <repo> <pr_number> [max_iterations] [dry_run]
+# Bound resumes also require the retained LOOP_ITERATION.
+# state lives under the git directory for this checkout.
 #
 # Exit codes (per-script ladder; the orchestrator may bucket by script):
 #   0  success (state initialized, or unfinished state already exists for this PR)
 #   2  usage error (wrong arg count, or dry_run not exactly true/false), or
-#      a state validation error from pr_loop_state.py
+#      invalid fresh initialization input
 #   3  missing dependency (jq not on PATH)
 #   4  not inside a git repo
-#   5  state file is invalid, or holds an unfinished loop for a different PR
+#   5  invalid or stale state, invalid bound count, or mismatched fresh checkout
 #   6  helper scripts/_adversary_caps.sh missing/unreadable or failed to
 #      source (e.g., its preset-value guard tripped because ADVERSARY_CAP
 #      was preset to a conflicting value), OR ADVERSARY_CAP
@@ -18,11 +18,17 @@
 #      schema cap could not be read (jq invocation failed — file missing or
 #      malformed JSON — or the path is missing/null/non-numeric)
 #   7  gh pr view failed for the given owner/repo/PR
+#   15 bound iteration or checkout changed before initialization
 
 set -euo pipefail
 
 if [[ $# -lt 3 ]]; then
   echo "Usage: $0 <owner> <repo> <pr_number> [max_iterations] [dry_run]" >&2
+  exit 2
+fi
+
+if [[ -z "${LOOP_IDENTITY+x}" ]]; then
+  echo "state_init: LOOP_IDENTITY is required. Reload the skill or restart the host." >&2
   exit 2
 fi
 
@@ -110,66 +116,10 @@ for FIELD in shallow_adversary_runs shallow_approval_adversary_runs; do
 done
 
 GIT_DIR=$(git rev-parse --git-dir)
-STATE_DIR="${GIT_DIR}/pr-loop"
-STATE_FILE="${STATE_DIR}/state.json"
-TMP_STATE=""
-
-mkdir -p "$STATE_DIR"
-cleanup_tmp_state() {
-  if [[ -n "${TMP_STATE:-}" && -e "$TMP_STATE" ]]; then
-    rm -f "$TMP_STATE"
-  fi
-}
-trap cleanup_tmp_state EXIT
-
-# Resume and refuse exit BEFORE any network call, so a transient gh/auth
-# failure cannot mask resumable state with exit 7. gh pr view runs only on the
-# fresh-init path below: no state file, or a completed one just removed.
-if [[ -f "$STATE_FILE" ]]; then
-  # completed_at is written by write_terminal_metric.sh at Step 5. do not key
-  # on status: pr_scope_step.py stores scope_split_recommended before Step 5,
-  # and that loop must resume so the split summary still gets posted.
-  COMPLETED=$(python3 "${HERE}/pr_loop_state.py" completion-marker --state "$STATE_FILE") || exit 5
-  EXISTING_PR=$(jq -r '.pr_number // empty' "$STATE_FILE")
-  if [[ "$COMPLETED" == true ]]; then
-    EXISTING_STATUS=$(jq -r '.status // "unknown"' "$STATE_FILE")
-    COMPLETED_AT=$(jq -r '.completed_at' "$STATE_FILE")
-    echo "Previous loop for PR #${EXISTING_PR} completed (${EXISTING_STATUS}) at ${COMPLETED_AT}; reinitializing."
-    rm -f "$STATE_FILE" "${STATE_DIR}/pr-scope.json"
-  elif jq -e --arg owner "$OWNER" --arg repo "$REPO" --arg pr "$PR" '
-    .owner == $owner and .repo == $repo and (.pr_number | tostring) == $pr
-  ' "$STATE_FILE" >/dev/null; then
-    echo "State already exists for PR #$PR at $STATE_FILE"
-    # the sidecar alone is not a decision: docs/pr-scope.md decides from
-    # pr_scope.user_decision whether to skip, re-plan, or re-emit the abort.
-    echo "Resume: apply Step 3.5's resume rules (docs/pr-scope.md), then dispatch per Step 3.6."
-    exit 0
-  else
-    EXISTING_SLUG=$(jq -r '"\(.owner)/\(.repo)"' "$STATE_FILE")
-    echo "ERROR: $STATE_FILE holds an unfinished loop for a different PR (#$EXISTING_PR) in ${EXISTING_SLUG}." >&2
-    echo "Finish that loop or remove the file first." >&2
-    exit 5
-  fi
-fi
-
-META=$(gh pr view "$PR" --repo "${OWNER}/${REPO}" \
-  --json number,title,url,headRefName,baseRefName,headRefOid,body,isDraft,author) || {
-  echo "ERROR: gh pr view failed for ${OWNER}/${REPO}#${PR}." >&2
-  echo "       Verify the PR number, repo, and that 'gh auth status' is healthy." >&2
-  exit 7
-}
-
-LOOP_STARTED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-TMP_STATE=$(mktemp "${STATE_FILE}.tmp.XXXXXX")
-
-python3 "${HERE}/pr_loop_state.py" init-state \
+exec python3 "${HERE}/pr_loop_state.py" start-loop \
+  --state "${GIT_DIR}/pr-loop/state.json" \
   --owner "$OWNER" \
   --repo "$REPO" \
+  --pr-number "$PR" \
   --max-iterations "$MAX_ITER" \
-  ${DRY_RUN_FLAG[@]+"${DRY_RUN_FLAG[@]}"} \
-  --started-at "$LOOP_STARTED_AT" \
-  --meta-json "$META" >"$TMP_STATE"
-mv "$TMP_STATE" "$STATE_FILE"
-TMP_STATE=""
-
-echo "Initialized $STATE_FILE"
+  ${DRY_RUN_FLAG[@]+"${DRY_RUN_FLAG[@]}"}

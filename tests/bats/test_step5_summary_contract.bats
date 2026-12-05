@@ -119,7 +119,7 @@ EOF
   local section status
   section=$(_step5_section)
   grep -Fq 'Run Step 5 on every terminal status.' <<<"$section"
-  grep -Fq 'With the effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one.' <<<"$section"
+  grep -Fq 'With a matching unfinished snapshot and effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one.' <<<"$section"
   [[ "$(_summary_routing_instruction SUCCESS)" == 'Ready-to-merge template' ]]
   for status in MAX_ITERATIONS NO_PROGRESS TESTS_REGRESSED CI_STUCK EXTERNAL_PUSH; do
     [[ "$(_summary_routing_instruction "$status")" == 'Needs-attention template' ]]
@@ -172,8 +172,8 @@ EOF
   local section summary
   section=$(_step5_section)
   summary=$(_summary_routing_instruction "DRY_RUN_COMPLETE")
-  grep -Fq 'Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field.' <<<"$section"
-  grep -Eq '^Run Step 5 on every terminal status\..* With the effective `dry_run=true`, make no PR writes\..* With the effective `dry_run=false`, post one PR summary comment when the \[routing table\]' <<<"$section"
+  grep -Fq 'Before routing, read `dry_run` and summary inputs from the [matching unfinished snapshot](docs/step5-summary.md#terminal-metric-write-mandatory), including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field.' <<<"$section"
+  grep -Eq '^Run Step 5 on every terminal status\..* With the effective `dry_run=true`, make no PR writes\..* With a matching unfinished snapshot and effective `dry_run=false`, post one PR summary comment when the \[routing table\]' <<<"$section"
   grep -Fq 'Report the outcome and any collected findings locally, including partial partitions for an incomplete review.' <<<"$section"
   grep -Fq 'On a dry-run `SCOPE_SPLIT_RECOMMENDED` exit, report the saved split recommendation and remaining work from `pr_scope` in the session.' <<<"$section"
   [[ "$summary" == 'No PR comment. Report all partitions from [§4c](../SKILL.md#4c-synthesize) in the session and return. §4c already recorded the findings through §4i'\''s no-commit path and skipped comment disposition and replies.' ]]
@@ -189,8 +189,11 @@ EOF
   resynthesis=$(_cached_section adversary.md "## §4d.0.5 Re-synthesize after adversary")
   synthesis=$(_cached_section synthesis.md "## Promotion paths")
   grep -Fq 'For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting.' <<<"$contract"
-  grep -Fq 'Before invoking the metric helper, verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
-  grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
+  grep -Fq 'Use the retained `LOOP_IDENTITY` from setup.' <<<"$summary"
+  grep -Fq 'at a different iteration, report locally. Use the returned `state` snapshot' <<<"$summary"
+  local recipe
+  recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Terminal metric write (mandatory)")
+  grep -Fxq 'LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"' <<<"$recipe"
   [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return.' ]]
   grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
   grep -Fq 'If any command fails, pass its exit code and captured stderr to Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"
@@ -206,7 +209,7 @@ EOF
 
 @test "setup commands in steps 1 through 3 capture and route diagnostics" {
   local startup fetch init startup_code init_code
-  local fetch_command='bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>'
+  local fetch_command='LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="${LOOP_ITERATION:-}" bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>'
   startup=$(_cached_section SKILL.md "### Step 1: Parse & validate inputs")
   startup_code=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "### Step 1: Parse & validate inputs")
   fetch=$(read_markdown_section "${REPO_ROOT}/SKILL.md" \
@@ -217,9 +220,9 @@ EOF
   grep -Fxq 'gh auth status 2> <diagnostic_file> &&' <<<"$startup_code"
   grep -Eq '^ *gh pr view .+ 2> <diagnostic_file>$' <<<"$startup_code"
   grep -Fq "$fetch_command" <<<"$fetch"
-  grep -Fq 'other nonzero exits route to `SETUP_ERROR` with their captured diagnostics.' <<<"$fetch"
-  grep -Fq 'A nonzero initialization exit routes to `SETUP_ERROR` with its captured diagnostic.' <<<"$init"
-  grep -Fxq 'bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>' <<<"$init_code"
+  grep -Fq 'Other nonzero exits route to `SETUP_ERROR` with their captured diagnostics.' <<<"$fetch"
+  grep -Fq 'Other nonzero initialization exits route to `SETUP_ERROR` with the captured diagnostic.' <<<"$init"
+  grep -Fxq 'LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="${LOOP_ITERATION:-}" LOOP_SETTINGS="$LOOP_SETTINGS" bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>' <<<"$init_code"
 }
 
 @test "startup and validation helpers retain Git setup diagnostics" {
@@ -233,7 +236,7 @@ EOF
   stub_cmd git 'echo "fatal: checkout data unavailable" >&2; exit 128'
   while IFS='|' read -r expected command; do
     read -r -a args <<<"$command"
-    run --separate-stderr bash "${SCRIPTS}/${args[0]}" "${args[@]:1}"
+    LOOP_IDENTITY=null run --separate-stderr bash "${SCRIPTS}/${args[0]}" "${args[@]:1}"
     [[ "$status" -eq "$expected" && -z "$output" && "$stderr" == *"checkout data unavailable"* ]]
   done <<'EOF'
 3|fetch_pr.sh owner repo 1
@@ -247,7 +250,7 @@ EOF
   stub_cmd gh 'echo "gh launcher unavailable" >&2; exit "$VERSION_CODE"'
   local code
   for code in 12 13 14 23; do
-    VERSION_CODE="$code" run --separate-stderr bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+    LOOP_IDENTITY=null VERSION_CODE="$code" run --separate-stderr bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
     [[ "$status" -eq 7 && -z "$output" ]]
     [[ "$stderr" == *"gh launcher unavailable"* && "$stderr" == *"exit $code"* ]]
   done
@@ -448,11 +451,22 @@ EOF
 }
 
 @test "step5 routing covers the all-skipped CI case, not just no-checks" {
-  # ci_wait.sh exits 0 when every check concluded as `skip`, recording
-  # ci_status "success". Routing on that alone renders "CI is green." for
-  # checks that never ran, the same false claim the exit-4 rule removes.
-  grep -qF 'only skipped' "${REPO_ROOT}/docs/step5-summary.md"
-  grep -qF 'last_ci_status.json' "${REPO_ROOT}/docs/step5-summary.md"
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  local recipe snapshot="${BATS_TEST_TMPDIR}/ci.json"
+  recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Template: ready to merge (internal status SUCCESS)")
+  printf '%s\n' '[{"bucket":"pass"}]' >.git/pr-loop/last_ci_status.json
+  printf '%s\n' '[{"bucket":"skipping"}]' >"$snapshot"
+  CI_SNAPSHOT="$snapshot" run bash -c "$recipe"
+  [[ "$status" -eq 0 && "$output" == "All CI checks were skipped." ]]
+
+  printf '%s\n' '[{"bucket":"skipping"},{"bucket":"pass"}]' >"$snapshot"
+  CI_SNAPSHOT="$snapshot" run bash -c "$recipe"
+  [[ "$status" -eq 0 && "$output" == "CI is green." ]]
+
+  : >"$snapshot"
+  CI_SNAPSHOT="$snapshot" run bash -c "$recipe"
+  [[ "$status" -ne 0 && "$output" == *"invalid CI snapshot"* ]]
 }
 
 @test "the commit step requires validation of the final addressed array" {
@@ -484,4 +498,87 @@ EOF
     "${REPO_ROOT}/docs/step5-summary.md"
   grep -qF '<blockers found and how each was addressed; other findings by severity>' \
     "${REPO_ROOT}/templates/summary_ready.md"
+}
+
+@test "the forced counter recipe works without a saved Git directory" {
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  printf '%s\n' '{"owner":"o","repo":"r","pr_number":9,"loop_id":"selected","iteration":1,"history":[{"iteration":1,"head_sha_before":"base","head_sha_after":"reviewed","findings":[]}]}' > .git/pr-loop/state.json
+  local recipe
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/adversary.md" "## Forced-path counter")
+
+  cp .git/pr-loop/state.json initial-state.json
+  run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' LOOP_ITERATION=0 SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
+  [[ "$status" -eq 15 ]]
+  cmp initial-state.json .git/pr-loop/state.json
+  run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' LOOP_ITERATION=1 SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
+  [[ "$status" -eq 0 && -z "$output" ]]
+  jq -e '.shallow_adversary_runs == 1' .git/pr-loop/state.json
+
+  local cap
+  cap=$(jq -r '.properties.shallow_adversary_runs.maximum' "${REPO_ROOT}/templates/state.schema.json")
+  jq --argjson before "$((cap - 1))" '.shallow_adversary_runs = $before' .git/pr-loop/state.json > state-before-cap.json
+  cp state-before-cap.json .git/pr-loop/state.json
+  run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' LOOP_ITERATION=1 SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
+  [[ "$status" -eq 0 ]]
+  jq -e --argjson cap "$cap" '.shallow_adversary_runs == $cap' .git/pr-loop/state.json
+  cp .git/pr-loop/state.json state-at-cap.json
+  run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' LOOP_ITERATION=1 SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
+  [[ "$status" -eq 2 && "$output" == *"cannot increment shallow_adversary_runs"* ]]
+  cmp state-at-cap.json .git/pr-loop/state.json
+}
+
+@test "entry and panel history refuse a superseded iteration" {
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  printf '%s\n' '{"owner":"o","repo":"r","pr_number":9,"loop_id":"selected","iteration":2,"max_iterations":2,"history":[{"iteration":1,"head_sha_before":"base","head_sha_after":"earlier","findings":[],"addressed":["first decision"]},{"iteration":2,"head_sha_before":"earlier","head_sha_after":"later","findings":[]}]}' \
+    > .git/pr-loop/state.json
+  local recipe
+  recipe=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "### Step 4: Iteration loop")
+  LOOP_IDENTITY='["o","r",9,"selected"]' LOOP_ITERATION=0 SKILL_ROOT="$REPO_ROOT" run bash -c "$recipe"
+  [[ "$status" -eq 15 && "$output" == *"selected loop advanced"* ]]
+
+  LOOP_IDENTITY='["o","r",9,"selected"]' run python3 "${SCRIPTS}/pr_loop_state.py" panel-history \
+    --state .git/pr-loop/state.json --selected-iteration 0
+  [[ "$status" -eq 15 && "$output" == *"selected loop advanced"* ]]
+
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## entry decision and reviewed baseline")
+  LOOP_IDENTITY='["o","r",9,"selected"]' LOOP_ITERATION=0 SKILL_ROOT="$REPO_ROOT" \
+    COMMENT_DIAGNOSTIC="${BATS_TEST_TMPDIR}/comments.err" HUMAN_COMMENTS='{"fetch_error":null,"issue_comments":[],"review_comments":[],"reviews":[],"review_threads":[]}' \
+    run bash -c "$recipe"
+  [[ "$status" -eq 15 ]]
+  grep -qF 'selected loop advanced' "${BATS_TEST_TMPDIR}/comments.err"
+
+  LOOP_IDENTITY='["o","r",9,"selected"]' run python3 "${SCRIPTS}/pr_loop_state.py" panel-history \
+    --state .git/pr-loop/state.json --selected-iteration 2
+  [[ "$status" -eq 0 ]]
+  jq -e '.previous_entry.head_sha_after == "later" and
+    .loop_history.notes == [{"iteration":1,"note":"first decision"}]' <<<"$output"
+}
+
+@test "the summary finding recipe consumes the retained snapshot" {
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  local state=.git/pr-loop/state.json
+  cat >"$state" <<'JSON'
+{"owner":"o","repo":"r","pr_number":9,"loop_id":"selected","iteration":1,"dry_run":true,"history":[{"iteration":1,"findings_recorded":true,"findings":[{"reviewer":"tests","severity":"nit","scope":"in_scope","file":"src/x","line":1,"summary":"original finding"}]}]}
+JSON
+  local selection recipe snapshot="${BATS_TEST_TMPDIR}/summary-state.json"
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/resume.md" "## Loop identity")
+  selection=$(env -u LOOP_IDENTITY SKILL_ROOT="$REPO_ROOT" OWNER=o REPO=r PR_NUMBER=9 bash -c "$recipe")
+  jq -e '.identity == ["o","r",9,"selected"] and .iteration == 1' <<<"$selection"
+  [[ "$(env -u LOOP_IDENTITY SKILL_ROOT="$REPO_ROOT" OWNER=o REPO=r PR_NUMBER=99 bash -c "$recipe")" == null ]]
+  LOOP_IDENTITY=$(jq -c .identity <<<"$selection") python3 "${SCRIPTS}/pr_loop_state.py" select-loop \
+    --state "$state" --owner o --repo r --pr-number 9 --iteration 1 | jq '.state' >"$snapshot"
+  jq '.iteration = 2 | .history += [{iteration:2,findings:[]}]' "$snapshot" >"$state"
+  LOOP_IDENTITY='["o","r",9,"selected"]' run python3 "${SCRIPTS}/pr_loop_state.py" select-loop \
+    --state "$state" --owner o --repo r --pr-number 9 --iteration 1
+  [[ "$status" -eq 15 && "$output" == *"selected loop advanced"* ]]
+  jq '.loop_id = "replacement" | .dry_run = false | .history[0].findings[0].summary = "replacement finding"' "$snapshot" >"$state"
+
+  recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Carrying open suggestions and nits" | sed -n 's/^  | //p')
+  run env SKILL_ROOT="$REPO_ROOT" SUMMARY_STATE="$snapshot" bash -c "$recipe" <<<'{"iteration":1}'
+  [[ "$status" -eq 0 ]]
+  jq -e '.nits | map(.summary) == ["original finding"]' <<<"$output"
+  jq -e '.dry_run == true' "$snapshot"
 }

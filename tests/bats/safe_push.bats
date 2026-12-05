@@ -168,6 +168,8 @@ setup_remote() {
 @test "honors a rejecting pre-push hook" {
   local expected
   expected="$(setup_remote feat/x)"
+  git --git-dir="${BATS_TEST_TMPDIR}/remote.git" update-ref \
+    refs/heads/extra/refs/heads/feat/x "$(git rev-parse HEAD^)"
   git commit -q --allow-empty -m "iteration commit"
   cat >.git/hooks/pre-push <<'HOOK'
 #!/usr/bin/env bash

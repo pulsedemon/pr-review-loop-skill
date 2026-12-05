@@ -4,16 +4,22 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import functools
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
+from append_metric import append_record
 from comment_context import comment_projection, disposition_roots, reviewed_comments
 from finding_contract import classification_error, finding_key, owners, source_reviewers_error
 from jsonschema import Draft202012Validator
@@ -73,6 +79,10 @@ class StateValidationError(ValueError):
 
 class StateSchemaError(StateValidationError):
     """raised when the installed state schema cannot validate a record."""
+
+
+class LoopConflict(StateValidationError):
+    """raised when saved state or the checkout no longer matches the selection."""
 
 
 @functools.cache
@@ -195,6 +205,7 @@ def build_initial_state(
         "head_branch": meta["headRefName"],
         "initial_head_sha": meta["headRefOid"],
         "pr_author": pr_author,
+        "loop_id": uuid4().hex,
         "loop_started_at": started_at,
         "iteration": 0,
         "max_iterations": max_iterations,
@@ -215,16 +226,96 @@ def build_initial_state(
 
 def load_state(path: str | Path) -> dict[str, Any]:
     """Read and parse state.json."""
+    state = _read_state(path, missing_ok=False)
+    assert state is not None
+    return state
+
+
+def _read_state(path: str | Path, *, missing_ok: bool) -> dict[str, Any] | None:
     try:
         with Path(path).open(encoding="utf-8") as fh:
             data = json.load(fh)
     except OSError as exc:
+        if missing_ok and isinstance(exc, FileNotFoundError):
+            return None
         raise StateValidationError(f"failed to read state.json ({exc})") from exc
     except ValueError as exc:
         raise StateValidationError(f"failed to parse state.json ({exc})") from exc
     if not isinstance(data, dict):
         raise StateValidationError("state.json top level must be an object")
     return data
+
+
+def loop_identity(state: dict[str, Any]) -> list[Any]:
+    owner, repo, number = (_required_field(state, key) for key in ("owner", "repo", "pr_number"))
+    generation = state.get("loop_id")
+    identity = [owner, repo, number, generation]
+    if not _valid_identity(identity) or ("loop_id" in state and generation is None):
+        raise StateValidationError("invalid loop identity in state.json")
+    return identity
+
+
+def _valid_identity(identity: Any) -> bool:
+    return (
+        isinstance(identity, list)
+        and len(identity) == 4
+        and all(isinstance(part, str) and part for part in identity[:2])
+        and type(identity[2]) is int
+        and identity[2] > 0
+        and (identity[3] is None or isinstance(identity[3], str) and bool(identity[3]))
+    )
+
+
+def selected_identity(*, allow_unbound: bool = False) -> list[Any] | None:
+    raw = os.environ.get("LOOP_IDENTITY")
+    if raw is None:
+        raise StateValidationError(
+            "LOOP_IDENTITY is required. Reload the skill or restart the host."
+        )
+    identity = _load_json_arg(raw, "LOOP_IDENTITY")
+    if identity is None and allow_unbound:
+        return None
+    if not _valid_identity(identity):
+        raise StateValidationError("LOOP_IDENTITY must identify a selected loop")
+    return identity
+
+
+def selected_iteration() -> int:
+    iteration = _load_json_arg(os.environ.get("LOOP_ITERATION", "null"), "LOOP_ITERATION")
+    if type(iteration) is not int or iteration < 0:
+        raise StateValidationError("LOOP_ITERATION must be the retained completed count")
+    return iteration
+
+
+def normalize_whole_number(value: Any) -> Any:
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+@contextmanager
+def state_lock(path: str | Path) -> Iterator[None]:
+    with Path(path).with_name("state.lock").open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def _matches_loop(state: dict[str, Any], expected: list[Any] | None) -> bool:
+    return not has_completion_marker(state) and loop_identity(state) == expected
+
+
+def require_current_loop(state: dict[str, Any], expected: list[Any] | None, iteration: int) -> None:
+    if not _matches_loop(state, expected):
+        raise LoopConflict("selected loop is no longer the matching unfinished loop")
+    if _validated_iteration(state, require_present=False) != iteration:
+        raise LoopConflict("selected loop advanced since it was read")
+
+
+def load_selected_state(path: str | Path, iteration: int | None) -> dict[str, Any]:
+    state = load_state(path)
+    if iteration is not None:
+        require_current_loop(state, selected_identity(), iteration)
+    return state
 
 
 def json_deep_copy(value: Any) -> Any:
@@ -716,18 +807,10 @@ def _validated_iteration(state: dict[str, Any], *, require_present: bool) -> int
     return raw
 
 
-def resume_decision(
-    *, state: dict[str, Any], current_head: str, remote_head: str
-) -> dict[str, Any]:
-    """return the next iteration or a terminal decision without changing state."""
-
-    completed = _validated_iteration(state, require_present=True)
+def _resume_head(state: dict[str, Any], completed: int) -> str:
     history = state.get("history")
     if not isinstance(history, list) or len(history) != completed:
         raise StateValidationError("history length must match completed iteration count")
-    maximum = state.get("max_iterations")
-    if not isinstance(maximum, int) or isinstance(maximum, bool) or maximum < 1:
-        raise StateValidationError("max_iterations must be an integer >= 1")
     if history:
         latest = history[-1]
         if (
@@ -744,6 +827,19 @@ def resume_decision(
         expected_head = state.get("initial_head_sha")
     if not isinstance(expected_head, str) or not expected_head.strip():
         raise StateValidationError("recorded resume head must be a non-empty string")
+    return expected_head
+
+
+def resume_decision(
+    *, state: dict[str, Any], current_head: str, remote_head: str
+) -> dict[str, Any]:
+    """return the next iteration or a terminal decision without changing state."""
+
+    completed = _validated_iteration(state, require_present=True)
+    expected_head = _resume_head(state, completed)
+    maximum = state.get("max_iterations")
+    if not isinstance(maximum, int) or isinstance(maximum, bool) or maximum < 1:
+        raise StateValidationError("max_iterations must be an integer >= 1")
     if current_head != expected_head or remote_head != expected_head:
         return {
             "terminal_status": "EXTERNAL_PUSH",
@@ -950,9 +1046,6 @@ def _history_tail(state: dict[str, Any]) -> dict[str, Any]:
 def build_iteration_metric(
     *,
     state: dict[str, Any],
-    owner: str,
-    repo: str,
-    pr_number: int,
     timestamp: str,
 ) -> dict[str, Any]:
     """Build the per-iteration metric payload from state.json."""
@@ -983,7 +1076,7 @@ def build_iteration_metric(
     return {
         "kind": "iteration",
         "ts": timestamp,
-        "pr": f"{owner}/{repo}#{pr_number}",
+        "pr": _metric_pr(state),
         "iteration": iteration,
         "ci_status": _jq_default(hist.get("ci_status"), "skipped"),
         "n_blockers": _count_severity(findings, "blocker"),
@@ -1140,10 +1233,7 @@ def build_terminal_metric(
     return {
         "kind": "terminal",
         "ts": timestamp,
-        "pr": (
-            f"{_required_field(state, 'owner')}/"
-            f"{_required_field(state, 'repo')}#{_required_field(state, 'pr_number')}"
-        ),
+        "pr": _metric_pr(state),
         "terminal_status": terminal_status,
         "iterations_completed": iteration,
         "wall_clock_seconds": _wall_clock_seconds(state, now),
@@ -1170,7 +1260,14 @@ def build_terminal_metric(
     }
 
 
-def print_json(payload: dict[str, Any] | bool) -> int:
+def _metric_pr(state: dict[str, Any]) -> str:
+    return (
+        f"{_required_field(state, 'owner')}/"
+        f"{_required_field(state, 'repo')}#{_required_field(state, 'pr_number')}"
+    )
+
+
+def print_json(payload: dict[str, Any] | None) -> int:
     json.dump(payload, sys.stdout, separators=(",", ":"), sort_keys=True)
     sys.stdout.write("\n")
     return 0
@@ -1217,28 +1314,280 @@ def _load_append_json_arg(raw: str, label: str) -> Any:
         raise StateValidationError(f"failed to parse {label} JSON ({exc})") from exc
 
 
+def _select_loop(args: argparse.Namespace) -> int:
+    expected = None if args.observe else selected_identity(allow_unbound=True)
+    if expected is not None and args.iteration is None:
+        raise StateValidationError("the retained iteration is required with a bound identity")
+    if args.observe:
+        state = _read_state(args.state, missing_ok=True)
+    else:
+        try:
+            with state_lock(args.state):
+                state = _read_state(args.state, missing_ok=True)
+        except FileNotFoundError:
+            state = None
+    identity = None
+    if state is not None and not has_completion_marker(state):
+        saved = loop_identity(state)
+        if saved[:3] == [args.owner, args.repo, args.pr_number]:
+            identity = saved
+        elif expected is None and not args.observe:
+            raise StateValidationError(f"{args.state} holds an unfinished loop for a different pr")
+    if expected is not None and expected != identity:
+        raise LoopConflict("selected loop changed before repository setup")
+    if identity is None:
+        return print_json(None)
+    iteration = _validated_iteration(state, require_present=False)
+    if args.iteration is not None and args.iteration != iteration:
+        raise LoopConflict("selected loop advanced since it was read")
+    result = {"identity": identity, "iteration": iteration}
+    if args.observe:
+        return print_json(result)
+    return print_json({**result, "state": state})
+
+
+def _apply_initial_settings(state: dict[str, Any], raw: str) -> None:
+    settings = _load_json_arg(raw, "LOOP_SETTINGS")
+    allowed = {
+        "pr_scope_mode",
+        "max_new_loc",
+        "approvers_required",
+        "suggestion_promotion_threshold",
+        "adversary_promotion",
+        "adversary_solo_promotion",
+        "adversary_panel_visibility",
+    }
+    if not isinstance(settings, dict) or settings.keys() - allowed:
+        raise StateValidationError("LOOP_SETTINGS must contain only initial review settings")
+    for key, value in settings.items():
+        schema = _schema_at(f"/properties/{key}")
+        if value is None or not Draft202012Validator(schema).is_valid(value):
+            raise StateValidationError(f"invalid initial review setting: {key}")
+        if key in {"max_new_loc", "suggestion_promotion_threshold"}:
+            settings[key] = normalize_whole_number(value)
+    approvers = settings.get("approvers_required", "all")
+    if approvers != "all":
+        names = [name.strip() for name in approvers.split(",")]
+        if not valid_panel_reviewers(names):
+            raise StateValidationError(
+                "approvers_required must name distinct panel reviewers or all"
+            )
+        state["approvers_required_list"] = names
+    state.update(settings)
+
+
+def _start_loop(args: argparse.Namespace) -> int:
+    expected = selected_identity(allow_unbound=True)
+    path = Path(args.state)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with state_lock(path):
+        try:
+            state = _read_state(path, missing_ok=True)
+            completed = state is not None and has_completion_marker(state)
+            if expected is not None:
+                if state is None or not _matches_loop(state, expected):
+                    raise LoopConflict("selected loop changed before state initialization")
+                if expected[:3] != [args.owner, args.repo, args.pr_number]:
+                    raise LoopConflict("selected loop belongs to a different pr")
+                completed = _validated_iteration(state, require_present=False)
+                if selected_iteration() != completed:
+                    print(
+                        "state_init: selected loop advanced before initialization", file=sys.stderr
+                    )
+                    return 15
+                try:
+                    _require_checkout(
+                        _required_field(state, "head_branch"), _resume_head(state, completed)
+                    )
+                except LoopConflict as exc:
+                    print(f"state_init: {exc}", file=sys.stderr)
+                    return 15
+                print(f"State already exists for PR #{args.pr_number} at {path}")
+                print("Resume: apply Step 3.5's resume rules, then dispatch per Step 3.6.")
+                return _print_loop_identity(state)
+            if state is not None and not completed:
+                owner, repo, number, _ = loop_identity(state)
+                if [owner, repo, number] != [args.owner, args.repo, args.pr_number]:
+                    raise LoopConflict(
+                        f"{path} holds an unfinished loop for a different PR "
+                        f"(#{number}) in {owner}/{repo}"
+                    )
+                raise LoopConflict(
+                    f"{path} holds an unexpected unfinished loop (#{number}) in {owner}/{repo}"
+                )
+        except StateValidationError as exc:
+            print(f"state_init: {exc}", file=sys.stderr)
+            return 5
+
+        slug = f"{args.owner}/{args.repo}"
+        try:
+            raw_meta = subprocess.check_output(
+                [
+                    "gh",
+                    "pr",
+                    "view",
+                    str(args.pr_number),
+                    "--repo",
+                    slug,
+                    "--json",
+                    "number,title,url,headRefName,baseRefName,headRefOid,body,isDraft,author",
+                ],
+                text=True,
+            )
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            print(f"ERROR: gh pr view failed for {slug}#{args.pr_number}.", file=sys.stderr)
+            print(
+                "       Verify the PR number, repo, and that 'gh auth status' is healthy.",
+                file=sys.stderr,
+            )
+            return 7
+        meta = _load_json_arg(raw_meta, "meta")
+        if not isinstance(meta, dict):
+            raise StateValidationError("meta JSON must be an object")
+        if "number" in meta and meta["number"] != args.pr_number:
+            raise StateValidationError("gh pr view returned a different pr number")
+        initialized = build_initial_state(
+            owner=args.owner,
+            repo=args.repo,
+            max_iterations=args.max_iterations,
+            started_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            meta=meta,
+            dry_run=args.dry_run,
+        )
+        _require_checkout(initialized["head_branch"], initialized["initial_head_sha"])
+        _apply_initial_settings(initialized, os.environ.get("LOOP_SETTINGS", "{}"))
+        if state is not None:
+            print(
+                f"Previous loop for PR #{state.get('pr_number')} completed "
+                f"({state.get('status', 'unknown')}) at {state['completed_at']}; reinitializing."
+            )
+            path.with_name("pr-scope.json").unlink(missing_ok=True)
+        write_state_file(path, initialized)
+        print(f"Initialized {path}")
+        return _print_loop_identity(initialized)
+
+
+def _print_loop_identity(state: dict[str, Any]) -> int:
+    print("Loop identity: " + json.dumps(loop_identity(state), separators=(",", ":")))
+    print(f"Loop iteration: {_validated_iteration(state, require_present=False)}")
+    return 0
+
+
+def _current_branch() -> str:
+    return subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], text=True).strip()
+
+
+def _require_checkout(branch: str, expected_head: str) -> None:
+    if _current_branch() != branch:
+        raise LoopConflict("the checkout changed before state initialization")
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if head != expected_head:
+        raise LoopConflict("the checkout head differs from the pr head")
+
+
+def _checkout_fresh_loop(args: argparse.Namespace) -> int:
+    path = Path(args.state)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with state_lock(path):
+        state = _read_state(path, missing_ok=True)
+        if state is not None and not has_completion_marker(state):
+            raise LoopConflict("an unfinished loop appeared before checkout")
+        branch = _current_branch()
+        if branch != args.head_branch:
+            print(f"Switching from '{branch}' to '{args.head_branch}'...", flush=True)
+            command = ["gh", "pr", "checkout", str(args.pr_number), "--repo", args.repository]
+        else:
+            print(f"Already on '{branch}'; fast-forwarding from origin...", flush=True)
+            command = ["git", "pull", "--ff-only", "origin", args.head_branch]
+        return subprocess.call(command)
+
+
+def _record_loop_metric(args: argparse.Namespace) -> int:
+    expected = selected_identity()
+    with state_lock(args.state):
+        state = load_state(args.state)
+        if not _matches_loop(state, expected):
+            return 0
+        iteration_metric = args.command == "record-iteration-metric"
+        if _validated_iteration(state, require_present=iteration_metric) != args.iteration:
+            return 0
+        if iteration_metric:
+            return append_record(build_iteration_metric(state=state, timestamp=args.timestamp))
+        validate_timestamp(args.timestamp, "completed_at")
+        metric = build_terminal_metric(
+            state=state,
+            terminal_status=args.terminal_status,
+            timestamp=args.timestamp,
+        )
+        state["status"] = args.terminal_status.lower()
+        state["completed_at"] = args.timestamp
+        write_state_file(args.state, state)
+        return append_record(metric)
+
+
+def _write_loop_update(args: argparse.Namespace) -> int:
+    expected = selected_identity()
+    iteration = selected_iteration()
+    if args.command == "append-history":
+        payload = _load_append_json_arg(args.input_json, "append input")
+        if not isinstance(payload, dict):
+            raise StateValidationError("append input JSON must be an object")
+        entry = payload.get("entry")
+        if not isinstance(entry, dict):
+            raise StateValidationError("history entry JSON must be an object")
+    with state_lock(args.state):
+        state = load_state(args.state)
+        require_current_loop(state, expected, iteration)
+        if args.command == "increment-forced-adversary":
+            field = "shallow_adversary_runs"
+            count = state.get(field, 0)
+            cap = _schema_at(f"/properties/{field}/maximum")
+            if type(count) is not int or not 0 <= count < cap:
+                raise StateValidationError(f"cannot increment {field} at {count!r}")
+            state[field] = count + 1
+        else:
+            state = append_history_entry(
+                state=state,
+                entry=entry,
+                status=args.status,
+                comment_updates=payload.get("comment_updates"),
+            )
+        write_state_file(args.state, state)
+    if args.command == "append-history":
+        return print_json(state)
+    return 0
+
+
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    init_parser = subparsers.add_parser("init-state")
-    init_parser.add_argument("--owner", required=True)
-    init_parser.add_argument("--repo", required=True)
-    init_parser.add_argument("--max-iterations", required=True, type=int)
-    init_parser.add_argument("--started-at", required=True)
-    init_parser.add_argument("--meta-json", required=True)
-    init_parser.add_argument("--dry-run", action="store_true")
+    select_parser = subparsers.add_parser("select-loop")
+    start_parser = subparsers.add_parser("start-loop")
+    for setup_parser in (select_parser, start_parser):
+        setup_parser.add_argument("--state", required=True)
+        setup_parser.add_argument("--owner", required=True)
+        setup_parser.add_argument("--repo", required=True)
+        setup_parser.add_argument("--pr-number", required=True, type=int)
+    select_parser.add_argument("--observe", action="store_true")
+    select_parser.add_argument("--iteration", type=int)
+    start_parser.add_argument("--max-iterations", required=True, type=int)
+    start_parser.add_argument("--dry-run", action="store_true")
+    checkout_parser = subparsers.add_parser("checkout-fresh-loop")
+    checkout_parser.add_argument("--state", required=True)
+    checkout_parser.add_argument("--repository", required=True)
+    checkout_parser.add_argument("--pr-number", required=True, type=int)
+    checkout_parser.add_argument("--head-branch", required=True)
 
-    iteration_parser = subparsers.add_parser("iteration-metric")
+    iteration_parser = subparsers.add_parser("record-iteration-metric")
     iteration_parser.add_argument("--state", required=True)
-    iteration_parser.add_argument("--owner", required=True)
-    iteration_parser.add_argument("--repo", required=True)
-    iteration_parser.add_argument("--pr-number", required=True, type=int)
+    iteration_parser.add_argument("--iteration", required=True, type=int)
     iteration_parser.add_argument("--timestamp", required=True)
     iteration_parser.set_defaults(script_name="write_iteration_metric")
 
-    terminal_parser = subparsers.add_parser("terminal-metric")
+    terminal_parser = subparsers.add_parser("complete-loop")
     terminal_parser.add_argument("--state", required=True)
+    terminal_parser.add_argument("--iteration", required=True, type=int)
     terminal_parser.add_argument("--terminal-status", required=True)
     terminal_parser.add_argument("--timestamp", required=True)
     terminal_parser.set_defaults(script_name="write_terminal_metric")
@@ -1247,17 +1596,17 @@ def _main(argv: list[str] | None = None) -> int:
     append_history_parser.add_argument("--state", required=True)
     append_history_parser.add_argument("--input-json", required=True)
     append_history_parser.add_argument("--status")
+    increment_parser = subparsers.add_parser("increment-forced-adversary")
+    increment_parser.add_argument("--state", required=True)
 
     resume_parser = subparsers.add_parser("resume-decision")
-    resume_parser.add_argument("--state", required=True)
+    resume_parser.add_argument("--live-state", required=True)
     resume_parser.add_argument("--current-head", required=True)
     resume_parser.add_argument("--remote-head", required=True)
 
-    completion_parser = subparsers.add_parser("completion-marker")
-    completion_parser.add_argument("--state", required=True)
-
     panel_history_parser = subparsers.add_parser("panel-history")
     panel_history_parser.add_argument("--state", required=True)
+    panel_history_parser.add_argument("--selected-iteration", type=int)
 
     subparsers.add_parser("validate-addressed")
 
@@ -1267,71 +1616,65 @@ def _main(argv: list[str] | None = None) -> int:
         if args.command == "validate-addressed":
             _validate_new_history_field("addressed", _load_append_json_arg("-", "addressed"))
             return 0
-        if args.command == "init-state":
-            meta = _load_json_arg(args.meta_json, "meta")
-            if not isinstance(meta, dict):
-                raise StateValidationError("meta JSON must be an object")
-            return print_json(
-                build_initial_state(
-                    owner=args.owner,
-                    repo=args.repo,
-                    max_iterations=args.max_iterations,
-                    started_at=args.started_at,
-                    meta=meta,
-                    dry_run=args.dry_run,
-                )
-            )
-
-        state = load_state(args.state)
-        if args.command == "completion-marker":
-            return print_json(has_completion_marker(state))
-        if args.command == "panel-history":
-            return print_json(panel_history(state))
+        if args.command == "select-loop":
+            return _select_loop(args)
+        if args.command == "start-loop":
+            return _start_loop(args)
+        if args.command == "checkout-fresh-loop":
+            return _checkout_fresh_loop(args)
+        if args.command in {"complete-loop", "record-iteration-metric"}:
+            return _record_loop_metric(args)
+        if args.command in {"append-history", "increment-forced-adversary"}:
+            return _write_loop_update(args)
         if args.command == "resume-decision":
-            return print_json(
-                resume_decision(
-                    state=state,
+            selection = _load_append_json_arg("-", "loop selection")
+            state = selection.get("state") if isinstance(selection, dict) else None
+            if not isinstance(state, dict):
+                raise StateValidationError("loop selection must contain a state object")
+            with state_lock(args.live_state):
+                live = _read_state(args.live_state, missing_ok=True)
+                if (
+                    live is None
+                    or not _matches_loop(live, loop_identity(state))
+                    or _validated_iteration(live, require_present=False)
+                    != _validated_iteration(state, require_present=False)
+                ):
+                    raise LoopConflict("selected loop advanced during resume")
+                decision = resume_decision(
+                    state=live,
                     current_head=args.current_head,
                     remote_head=args.remote_head,
                 )
-            )
-        if args.command == "append-history":
-            payload = _load_append_json_arg(args.input_json, "append input")
-            if not isinstance(payload, dict):
-                raise StateValidationError("append input JSON must be an object")
-            entry = payload.get("entry")
-            comment_updates = payload.get("comment_updates")
-            if not isinstance(entry, dict):
-                raise StateValidationError("history entry JSON must be an object")
-            updated = append_history_entry(
-                state=state,
-                entry=entry,
-                status=args.status,
-                comment_updates=comment_updates,
-            )
-            write_state_file(args.state, updated)
-            return print_json(updated)
-        if args.command == "iteration-metric":
-            return print_json(
-                build_iteration_metric(
-                    state=state,
-                    owner=args.owner,
-                    repo=args.repo,
-                    pr_number=args.pr_number,
-                    timestamp=args.timestamp,
-                )
-            )
-        return print_json(
-            build_terminal_metric(
-                state=state,
-                terminal_status=args.terminal_status,
-                timestamp=args.timestamp,
-            )
-        )
-    except StateValidationError as exc:
+            return print_json(decision)
+        if args.command == "panel-history":
+            state = load_selected_state(args.state, args.selected_iteration)
+            history = panel_history(state)
+            if args.selected_iteration is None:
+                return print_json(history)
+            previous = None
+            if state["history"]:
+                latest = state["history"][-1]
+                fields = ("iteration", "head_sha_before", "head_sha_after", "findings", "addressed")
+                previous = {field: latest[field] for field in fields if field in latest}
+            return print_json({"loop_history": history, "previous_entry": previous})
+    except (OSError, StateValidationError) as exc:
         script_name = getattr(args, "script_name", "pr_loop_state")
         print(f"{script_name}: {exc}", file=sys.stderr)
+        if isinstance(exc, LoopConflict):
+            if args.command in {
+                "select-loop",
+                "checkout-fresh-loop",
+                "resume-decision",
+                "panel-history",
+                "append-history",
+                "increment-forced-adversary",
+            }:
+                return 15
+            if args.command == "start-loop":
+                return 5
         return 2
+    except subprocess.CalledProcessError as exc:
+        return exc.returncode
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ load test_helper
 
 setup() {
   make_tmp_repo
+  export LOOP_IDENTITY=null
 }
 
 prepare_resume() {
@@ -35,19 +36,29 @@ prepare_resume() {
     esac'
   stub_cmd git '
     case "$1" in
-      fetch|pull|checkout)
+      ls-remote|fetch|pull|checkout)
         if [[ -n "${FETCH_TEST_TRACE:-}" ]]; then
           printf "git %s\n" "$*" >> "$FETCH_TEST_TRACE"
         fi ;;
     esac
     case "$1" in
-      fetch)
+      ls-remote)
+        [[ "$2" == origin && "$3" == refs/pull/1/head ]] || exit 99
         if [[ "${FETCH_TEST_FETCH_FAIL:-}" == true ]]; then exit 1; fi
+        if [[ -n "${FETCH_TEST_NEW_STATE:-}" ]]; then
+          cp "$FETCH_TEST_NEW_STATE" .git/pr-loop/state.json
+        fi
+        if [[ -n "${FETCH_TEST_SUFFIX:-}" ]]; then
+          printf "%s\t%s\n" "${FETCH_TEST_SUFFIX_SHA:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" \
+            refs/heads/topic/refs/pull/1/head
+          if [[ "$FETCH_TEST_SUFFIX" == only ]]; then exit 0; fi
+        fi
         if [[ -f .git/moved-remote ]]; then
-          cp .git/moved-remote .git/FETCH_HEAD
+          printf "%s\t%s\n" "$(cat .git/moved-remote)" refs/pull/1/head
         else
-          printf "%s\n" "$FETCH_TEST_REMOTE" > .git/FETCH_HEAD
+          printf "%s\t%s\n" "$FETCH_TEST_REMOTE" refs/pull/1/head
         fi ;;
+      fetch) echo base-ref > .git/FETCH_HEAD ;;
       pull) echo pull >> "$FETCH_TEST_ACTIONS" ;;
       *) exec "$FETCH_TEST_GIT" "$@" ;;
     esac'
@@ -298,6 +309,80 @@ prepare_resume() {
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 
+@test "resume rejects a float in the saved history iteration" {
+  prepare_resume
+  printf '{"owner":"owner","repo":"repo","pr_number":1,"head_branch":"feature","max_iterations":2,"iteration":1,"history":[{"iteration":1.0,"head_sha_after":"%s"}]}\n' \
+    "$FETCH_TEST_REMOTE" > .git/pr-loop/state.json
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 8 && "$output" == *"latest history iteration must match"* ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
+@test "an iteration recorded during the head fetch ends setup locally" {
+  prepare_resume
+  export FETCH_TEST_NEW_STATE="${BATS_TEST_TMPDIR}/new-state.json"
+  jq '.iteration = 1 | .history = [{iteration:1,head_sha_after:.initial_head_sha}]' \
+    .git/pr-loop/state.json >"$FETCH_TEST_NEW_STATE"
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 15 && "$output" == *"selected loop advanced during resume"* ]]
+  cmp "$FETCH_TEST_NEW_STATE" .git/pr-loop/state.json
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
+@test "a replacement loop at the same iteration ends setup locally" {
+  prepare_resume
+  export FETCH_TEST_NEW_STATE="${BATS_TEST_TMPDIR}/new-state.json"
+  jq '.loop_id = "replacement"' .git/pr-loop/state.json >"$FETCH_TEST_NEW_STATE"
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 15 && "$output" == *"selected loop advanced during resume"* ]]
+  cmp "$FETCH_TEST_NEW_STATE" .git/pr-loop/state.json
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
+@test "resume ignores FETCH_HEAD written by another fetch" {
+  prepare_resume
+  git commit -q --allow-empty -m "completed iteration"
+  FETCH_TEST_REMOTE=$(git rev-parse HEAD)
+  jq --arg latest "$FETCH_TEST_REMOTE" '.iteration = 1 | .history = [{iteration:1,head_sha_after:$latest}]' \
+    .git/pr-loop/state.json > .git/selected
+  cp .git/selected .git/pr-loop/state.json
+  printf '%s\n' aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa > .git/FETCH_HEAD
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 0 && "$output" == *"next iteration: 2"* ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+  local identity completed
+  identity=$(sed -n 's/^Loop identity: //p' <<<"$output")
+  completed=$(sed -n 's/^Loop iteration: //p' <<<"$output")
+  LOOP_IDENTITY="$identity" LOOP_ITERATION="$completed" run bash "${SCRIPTS}/state_init.sh" owner repo 1
+  [[ "$status" -eq 0 && "$output" == *"Loop iteration: 1"* ]]
+  cmp .git/selected .git/pr-loop/state.json
+}
+
+@test "resume accepts the exact pull ref when a suffix match appears first" {
+  prepare_resume
+  FETCH_TEST_SUFFIX=also run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 0 && "$output" == *"next iteration: 1"* ]]
+}
+
+@test "a suffix match alone cannot verify the pull ref" {
+  prepare_resume
+  FETCH_TEST_SUFFIX=only FETCH_TEST_SUFFIX_SHA="$FETCH_TEST_REMOTE" \
+    run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 12 && "$output" == *"EXTERNAL_PUSH"* ]]
+}
+
+@test "a bound iteration advanced before fetch cannot be adopted" {
+  prepare_resume
+  jq '.iteration = 1 | .history = [{iteration:1,head_sha_after:.initial_head_sha}]' \
+    .git/pr-loop/state.json > .git/advanced
+  cp .git/advanced .git/pr-loop/state.json
+  touch dirty
+  LOOP_IDENTITY='["owner","repo",1,null]' LOOP_ITERATION=0 \
+    run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 15 && "$output" != *"Loop iteration:"* ]]
+  cmp .git/advanced .git/pr-loop/state.json
+}
+
 @test "routes exhausted resume to max iterations before checkout" {
   prepare_resume
   jq '.iteration = 2 | .history = [
@@ -343,4 +428,51 @@ prepare_resume() {
     [[ "$output" == *"completed_at"* ]]
     [[ ! -e "$FETCH_TEST_ACTIONS" ]]
   done
+}
+
+@test "stale setup refuses before fetching or changing the branch" {
+  prepare_resume
+  export FETCH_TEST_TRACE="${BATS_TEST_TMPDIR}/trace"
+  local head
+  head=$(git rev-parse HEAD)
+  jq '.loop_id = "replacement"' .git/pr-loop/state.json > .git/pr-loop/replacement
+  mv .git/pr-loop/replacement .git/pr-loop/state.json
+
+  LOOP_IDENTITY='["owner","repo",1,"old"]' LOOP_ITERATION=0 \
+    run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 15 && "$output" == *"selected loop changed before repository setup"* ]]
+  [[ ! -e "$FETCH_TEST_TRACE" && ! -e "$FETCH_TEST_ACTIONS" ]]
+  [[ "$(git branch --show-current)" == feature && "$(git rev-parse HEAD)" == "$head" ]]
+}
+
+@test "an unbound setup carries the identity from its early scope abort" {
+  prepare_resume
+  jq '.loop_id = "observed" | .pr_scope = {user_decision:"abort"}' .git/pr-loop/state.json > .git/pr-loop/observed
+  mv .git/pr-loop/observed .git/pr-loop/state.json
+
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 14 && "$output" == *'Loop identity: ["owner","repo",1,"observed"]'* ]]
+  [[ "$output" == *SCOPE_SPLIT_RECOMMENDED* ]]
+}
+
+@test "a new unfinished loop during metadata lookup prevents fresh checkout" {
+  prepare_resume
+  rm .git/pr-loop/state.json
+  stub_cmd gh '
+    case "$*" in
+      --version) echo "gh version 2.50.0" ;;
+      "pr view "*)
+        cat > .git/pr-loop/replacement <<JSON
+{"owner":"owner","repo":"repo","pr_number":2,"loop_id":"new","status":"running","history":[]}
+JSON
+        mv .git/pr-loop/replacement .git/pr-loop/state.json
+        printf "another-pr\tmain\n" ;;
+      "pr checkout "*) echo checkout >> "$FETCH_TEST_ACTIONS" ;;
+      *) exit 1 ;;
+    esac'
+
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 15 && "$output" == *"unfinished loop appeared before checkout"* ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" && "$(git branch --show-current)" == feature ]]
+  jq -e '.pr_number == 2 and .loop_id == "new"' .git/pr-loop/state.json
 }

@@ -5,12 +5,11 @@ load test_helper
 setup() {
   make_tmp_repo
   mkdir -p .git/pr-loop
+  export LOOP_IDENTITY='["o","r",9,null]'
 }
 
 write_state() {
-  cat > .git/pr-loop/state.json <<EOF
-$1
-EOF
+  jq -c '{owner:"o",repo:"r",pr_number:9} + .' <<<"$1" > .git/pr-loop/state.json
 }
 
 @test "write_iteration_metric emits one line with expected shape" {
@@ -29,7 +28,7 @@ EOF
       "deferred": []
     }]
   }'
-  OWNER=o REPO=r PR_NUMBER=9 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 0 ]]
 
   local line
@@ -59,7 +58,7 @@ EOF
       }
     }]
   }'
-  OWNER=o REPO=r PR_NUMBER=9 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 0 ]]
 
   local line
@@ -69,44 +68,44 @@ EOF
   [[ "$(jq -r .models.adversary  <<<"$line")" == "inherit" ]]
 }
 
-@test "write_iteration_metric exits 2 when env missing" {
+@test "write_iteration_metric rejects a missing loop identity" {
   write_state '{"iteration":0,"history":[{}]}'
-  run bash "${SCRIPTS}/write_iteration_metric.sh"
+  run env -u LOOP_IDENTITY ITERATION=2 bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 2 ]]
-  [[ "$output" == *"OWNER/REPO/PR_NUMBER"* ]]
+  [[ "$output" == *"LOOP_IDENTITY is required"* ]]
 }
 
 @test "write_iteration_metric exits 2 when state missing" {
   rm -f .git/pr-loop/state.json
-  OWNER=o REPO=r PR_NUMBER=9 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 2 ]]
   [[ "$output" == *"state file missing"* ]]
 }
 
-@test "write_iteration_metric exits 2 when PR_NUMBER non-numeric" {
+@test "write_iteration_metric rejects a non-numeric iteration" {
   write_state '{"iteration":0,"history":[{}]}'
-  OWNER=o REPO=r PR_NUMBER=foo run bash "${SCRIPTS}/write_iteration_metric.sh"
+  ITERATION=foo run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 2 ]]
-  [[ "$output" == *"PR_NUMBER must be numeric"* ]]
+  [[ "$output" == *"ITERATION must be a positive integer"* ]]
 }
 
 @test "write_iteration_metric exits 2 when .iteration is a JSON string" {
   write_state '{"iteration":"2","history":[{"findings":[],"addressed":[],"deferred":[]}]}'
-  OWNER=o REPO=r PR_NUMBER=9 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 2 ]]
   [[ "$output" == *".iteration must be a non-negative integer"* ]]
 }
 
 @test "write_iteration_metric exits 2 when .iteration is a float" {
   write_state '{"iteration":1.5,"history":[{"findings":[],"addressed":[],"deferred":[]}]}'
-  OWNER=o REPO=r PR_NUMBER=9 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 2 ]]
   [[ "$output" == *".iteration must be a non-negative integer"* ]]
 }
 
 @test "write_iteration_metric exits 2 when .iteration is a bool" {
   write_state '{"iteration":true,"history":[{"findings":[],"addressed":[],"deferred":[]}]}'
-  OWNER=o REPO=r PR_NUMBER=9 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 2 ]]
   [[ "$output" == *".iteration must be a non-negative integer"* ]]
 }
@@ -122,7 +121,7 @@ EOF
       "deferred": []
     }]
   }'
-  OWNER=o REPO=r PR_NUMBER=9 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 0 ]]
 
   local line
@@ -133,7 +132,7 @@ EOF
 
 @test "write_iteration_metric exits 2 on malformed state json" {
   printf '{broken\n' > .git/pr-loop/state.json
-  OWNER=o REPO=r PR_NUMBER=9 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 2 ]]
   [[ "$output" == *"write_iteration_metric: failed to parse state.json"* ]]
 }
@@ -143,7 +142,7 @@ EOF
 from pathlib import Path
 Path(".git/pr-loop/state.json").write_bytes(b'{"iteration":0,"history":[],"bad":"\xff"}')
 PY
-  OWNER=o REPO=r PR_NUMBER=9 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 2 ]]
   [[ "$output" == *"write_iteration_metric: failed to parse state.json"* ]]
 }
@@ -158,7 +157,18 @@ PY
       "deferred": []
     }]
   }'
-  OWNER=o REPO=r PR_NUMBER=9 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 2 ]]
   [[ "$output" == *"write_iteration_metric: history[-1] field 'findings' must be a list"* ]]
+}
+
+@test "a delayed metric never records a later iteration in the same loop" {
+  write_state '{"iteration":2,"history":[{"ci_status":"skipped"},{"ci_status":"success"}]}'
+  ITERATION=1 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  [[ "$status" -eq 0 ]]
+  [[ ! -e .git/pr-loop/metrics.jsonl ]]
+
+  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  [[ "$status" -eq 0 ]]
+  jq -se 'length == 1 and .[0].iteration == 2 and .[0].ci_status == "success"' .git/pr-loop/metrics.jsonl
 }

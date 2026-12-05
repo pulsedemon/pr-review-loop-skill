@@ -35,8 +35,10 @@ value passes straight through to Step 5.
 
 ## iteration boundaries
 
-send `{"phase":"entry"}` before every §4a. the helper uses completed
-`state.iteration + 1` and returns `MAX_ITERATIONS` if it exceeds `max_iterations`.
+Use the [guarded entry call](../SKILL.md#step-4-iteration-loop) before every
+§4a. The checker returns `MAX_ITERATIONS` when the retained completed count
+plus one exceeds `max_iterations`. Exit 15 ends locally when the selection
+has changed.
 
 send `phase:"comments"` after the entry fetch and again at §4i. comment
 inputs, outputs, and the different consumers at those two calls are owned by

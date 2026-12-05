@@ -77,8 +77,10 @@ else
   PUSH_STATUS=$?
 fi
 
-REMOTE_HEAD=$(git ls-remote origin "refs/heads/$HEAD_BRANCH") || exit "$PUSH_STATUS"
-REMOTE_HEAD=${REMOTE_HEAD%%$'\t'*}
+HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/_git_remote_ref.sh
+source "${HERE}/_git_remote_ref.sh"
+REMOTE_HEAD=$(remote_ref_sha origin "refs/heads/$HEAD_BRANCH") || exit "$PUSH_STATUS"
 if [[ "$REMOTE_HEAD" != "$EXPECTED_REMOTE_SHA" ]]; then
   echo "REFUSE: remote '$HEAD_BRANCH' moved externally during push." >&2
   exit 12

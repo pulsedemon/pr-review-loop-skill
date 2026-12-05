@@ -47,6 +47,7 @@ from finding_matcher import LINE_WINDOW, has_location
 from finding_matcher import is_match as _is_match
 from pr_loop_state import (
     StateValidationError,
+    normalize_whole_number,
     promotion_source_reviewers_error,
     validate_history_field,
 )
@@ -323,6 +324,10 @@ def main() -> int:
     if has_findings and has_split:
         _die("provide either 'findings' or 'panel_findings'+'adversary_findings', not both")
 
+    if "suggestion_promotion_threshold" in data:
+        data["suggestion_promotion_threshold"] = normalize_whole_number(
+            data["suggestion_promotion_threshold"]
+        )
     _require(data, "suggestion_promotion_threshold", int)
     if data["suggestion_promotion_threshold"] < 0:
         _die("'suggestion_promotion_threshold' must be non-negative")

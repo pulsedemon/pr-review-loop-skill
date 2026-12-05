@@ -4,7 +4,7 @@ This document owns final-summary routing and rendering. [Step 5 in `SKILL.md`](.
 
 ## Terminal-status routing
 
-Apply [Step 5's dry-run rule](../SKILL.md#step-5-post-final-summary-comment) before choosing a comment template.
+A stale selection during setup or iteration entry (exit 15) ends locally before routing. Apply [Step 5's snapshot and dry-run rules](../SKILL.md#step-5-post-final-summary-comment) before choosing a comment template.
 
 | Status | PR comment template |
 | --- | --- |
@@ -17,15 +17,26 @@ Apply [Step 5's dry-run rule](../SKILL.md#step-5-post-final-summary-comment) bef
 
 ## Terminal metric write (mandatory)
 
-Before invoking the metric helper, verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation. If no matching unfinished state exists, skip the metric and report the terminal result locally. The helper marks the saved loop completed.
+Use the retained `LOOP_IDENTITY` from setup. With no bound identity, report
+the terminal outcome locally. With a bound identity, run the [Step 1
+selection recipe](resume.md#loop-identity) with `LOOP_IDENTITY` set and
+`--iteration "$LOOP_ITERATION"` in place of `--observe`. If the selected
+loop is gone, completed, different or at a different iteration, report locally. Use the returned `state` snapshot for the dry-run
+decision and saved summary inputs. The selector reads the snapshot under the
+state lock so it sees the result of scope persistence or rollback. Save it to a private temporary
+file and retain its path as `SUMMARY_STATE` for rendering helpers.
 
-Run this after posting or updating the summary comment. On local-only exits with matching state, including a dry run that ends with a scope split recommendation, run it before returning. Writing the metric before a required comment risks losing that comment on resume.
+Run the terminal helper after posting or updating the summary comment.
+On local-only exits with matching state, including a dry run that ends with a scope split recommendation, run it before returning.
+Writing completion before a required comment can lose that comment on resume.
 
 ```bash
-TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"
+LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"
 ```
 
-The script reads `<git-dir>/pr-loop/state.json`, emits the terminal rollup (knobs + totals + wall-clock seconds since `loop_started_at`), and, before the append, marks the state file with the lowercase `status` and a `completed_at` timestamp so the next invocation on the same PR reinitializes instead of resuming. If it fails, log to stderr and continue reporting the result.
+The helper checks the retained identity and iteration under the state lock. If they match, it builds the rollup, records the completion timestamp
+and appends the metric under that lock. If it fails, log the diagnostic and
+continue reporting the result.
 
 ## Local terminal output (not the posted comment)
 
@@ -55,7 +66,7 @@ Both templates render their suggestion and nit bullets from the **open sets**, e
 echo '{"iteration": <n>, "suggestions": [...], "nits": [...], "blockers": [...], "findings": [...], "deferred": [...],
        "panel_ran": [...], "reviewer_errors": [...], "shallow_review": [...],
        "forced_full_sweep": <bool>}' \
-  | python3 "$SKILL_ROOT/scripts/collect_open_findings.py" --state "$(git rev-parse --git-dir)/pr-loop/state.json"
+  | python3 "$SKILL_ROOT/scripts/collect_open_findings.py" --state "$SUMMARY_STATE"
 ```
 
 stdin is this iteration's synthesized partitions, passed through from `promote_findings.py` unchanged, plus the raw findings used to build this iteration's history and what §4a.1 and §4c know about who reviewed. Retain out-of-scope findings for this input before rendering their deferral strings. The script walks `history[]` and returns `{suggestions, nits, carried}`.
@@ -112,9 +123,25 @@ Body lives in `templates/summary_ready.md`. Render verbatim, substituting `<N>`,
 
 Each iteration bullet describes that iteration's merged review result from its `history[]` entry: blockers, suggestions, nits and deferrals from every reviewer that ran, and what was addressed. Deferrals are the items in `deferred[]`, including out-of-scope findings whatever their severity. Count legacy `addressed[]` entries with `promotion_reason: "evidence_verification_failed"` as deferrals too. Count an in-scope finding as a blocker when its severity is `blocker` or `addressed[]` holds its promotion record; a promoted suggestion keeps `severity: "suggestion"` in `findings`. A `fixed_from` record is a suggestion or nit fixed that iteration: describe it as addressed, not as a blocker or a deferral. State the blocker count separately from the other findings, and describe findings by severity, never by the reviewer that raised them. Write "no findings" only when the iteration's complete result is known to be empty. For the final iteration, use the partitions passed to `collect_open_findings.py`; they equal its recorded findings when those exist. The `findings_recorded: true` marker makes an earlier approval's empty findings array authoritative. Check the deferral records before describing the iteration as empty. For a legacy empty approval with no marker, say it had no blockers and that its non-blocking result was not recorded.
 
-Pick the CI sentence from this iteration's `ci_status`: `"success"` renders `CI is green.`; `"skipped"` renders `No CI checks were found on this PR.` `SUCCESS` is reachable with `ci_status: "skipped"` when `ci_wait.sh` exits 4 (no checks ever registered), so claiming green there would assert a check that never ran.
+Use `No CI checks were found on this PR.` for `ci_status: "skipped"` when the CI wait found no registered checks. For `ci_status: "success"`, use the snapshot recipe below.
 
-One more case renders the same neutral sentence: `ci_wait.sh` also exits 0 when every registered check has bucket `skipping` (its exit-0 contract is "all checks passed **or only skipped**"), which records `ci_status: "success"`. Before rendering green, read the buckets it wrote to `<git-dir>/pr-loop/last_ci_status.json`; if none is `pass`, use the neutral sentence.
+`ci_wait.sh` also exits 0 when every registered check has bucket `skipping` (all checks passed or only skipped). With `ci_status: "success"`, read the buckets from the private `CI_SNAPSHOT` retained by §4d.1.
+
+```bash
+set -e
+HAS_PASS=$(jq -rs '
+  if length == 1 and (.[0] | type == "array" and length > 0 and
+    all(.[]; .bucket == "pass" or .bucket == "skipping"))
+  then .[0] | any(.[]; .bucket == "pass")
+  else error("invalid CI snapshot for a successful wait")
+  end
+' "$CI_SNAPSHOT")
+if [[ "$HAS_PASS" == true ]]; then
+  printf '%s\n' 'CI is green.'
+else
+  printf '%s\n' 'All CI checks were skipped.'
+fi
+```
 
 ## Template: not merge-ready (every other status that posts a comment)
 
