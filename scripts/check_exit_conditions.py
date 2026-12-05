@@ -30,9 +30,6 @@ from finding_matcher import is_match_or_summary
 from jsonschema.exceptions import SchemaError
 from pr_loop_state import (
     APPROVER_LIST,
-    LoopConflict,
-    StateSchemaError,
-    StateValidationError,
     adversary_gave_up,
     load_selected_state,
     promotion_sources,
@@ -40,6 +37,7 @@ from pr_loop_state import (
     validate_comment_ledger,
     validate_persisted_findings,
 )
+from state_errors import LoopConflict, StateSchemaError, StateValidationError
 from validate_reviewer_output import has_read_evidence, load_validator, response_errors
 
 LOOKBACK = 2

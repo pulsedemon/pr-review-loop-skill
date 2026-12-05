@@ -45,8 +45,8 @@ LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
 ```
 
 The helper holds the state lock through selection validation, marker lookup,
-publication, completion and the metric append. For approval it checks the
-reviewed PR refs again before any write. With no outstanding attempt, an owned
+publication, completion and the metric append. Before writing an approval,
+it checks the reviewed refs, CI and feedback again. With no outstanding attempt, an owned
 comment with the same rendered body confirms publication without a write.
 Exit 15 ends locally for a
 superseded selection or competing writer. Exit 16 reports a publication failure
@@ -61,8 +61,8 @@ not roll back a confirmed publication.
 
 ## Recover a pending summary
 
-When Step 1 observes a matching pending intent, run the recovery command below
-with `--reconcile-only`, after authentication and before the PR eligibility
+When Step 1 observes a matching pending intent, append `--reconcile-only` to
+the recovery command below after authentication and before the PR eligibility
 decision. This can confirm an outstanding mutation even if the PR is now a
 draft. Surface an unconfirmed result and retain the intent. The normal
 eligibility checks still apply to subsequent publication, completion, and
@@ -92,7 +92,8 @@ LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
 Recovery checks checkout safety before replaying a terminal decision. For
 `SUCCESS`, the PR's base branch and commit must match `history[-1].review_base`.
 Recovery also checks current CI on the reviewed commit and reruns the
-completion gate. A failed feedback fetch leaves the summary pending. Recovery
+completion gate. While the reviewed refs and checkout still match, a failed
+feedback fetch leaves the summary pending. Recovery
 updates the ready summary’s CI sentence from the same
 observation that admits completion. When CI now fails, recovery starts a new
 review if budget remains or reports the budget exit with failed CI. New

@@ -308,7 +308,7 @@
             "required": ["branch", "sha"],
             "properties": {
               "branch": { "type": "string", "minLength": 1 },
-              "sha": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" }
+              "sha": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\\s\\S])" }
             }
           },
           "findings_recorded": {

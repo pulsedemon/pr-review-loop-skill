@@ -149,13 +149,15 @@ def classify_ci(pr: dict[str, Any], reviewed_head: str) -> str:
 
 
 def with_ci_sentence(body: str, ci: str) -> str:
-    match = CI_SENTENCE.search(body)
-    if not match:
-        raise SummaryError("saved approval has no CI statement to refresh")
     sentence = _CI_SENTENCES[ci]
-    if match[0][0].islower():
-        sentence = sentence[0].lower() + sentence[1:]
-    return body[: match.start()] + sentence + body[match.end() :]
+
+    def replacement(match: re.Match[str]) -> str:
+        previous = match[0]
+        if previous.casefold() == sentence.casefold():
+            return previous
+        return sentence.lower() if previous[0].islower() else sentence
+
+    return CI_SENTENCE.sub(replacement, body, count=1)
 
 
 def _local_git(*args: str) -> str:
@@ -230,17 +232,15 @@ def _review_base(pr: dict[str, Any]) -> dict[str, str]:
     return {"branch": pr["baseRefName"], "sha": pr["baseRefOid"]}
 
 
-def verify_approval_target(target: Target, state: dict[str, Any], allow_draft: bool) -> None:
+def verify_approval_publication(
+    target: Target, state: dict[str, Any], body: str, allow_draft: bool
+) -> None:
     entry = state["history"][-1]
-    pr = _read_pr(target, include_ci=False)
-    if not _eligible(pr, allow_draft):
-        raise SummaryError("the PR is not eligible for review-loop writes")
-    if not _origin_matches(target):
-        raise SummaryError("checkout origin no longer matches the PR repository")
-    if not _checkout_matches(state, pr, entry["head_sha_before"]):
-        raise SummaryError("checkout or PR head changed before approval publication")
-    if _review_base(pr) != entry["review_base"]:
-        raise SummaryError("PR base changed before approval publication")
+    result = observe_recovery(target, state, entry["head_sha_before"], allow_draft, final=True)
+    if result.action != "resume" or result.status != "SUCCESS" or result.ci is None:
+        raise SummaryError(f"cannot publish approval ({result.reason or 'CI remains unsettled'})")
+    if with_ci_sentence(body, result.ci) != body:
+        raise SummaryError("CI status changed before publishing approval")
 
 
 def _blocked_ci(state: dict[str, Any], ci: str) -> Recovery | None:
@@ -273,16 +273,22 @@ def observe_recovery(
         pr, ci_error = _read_pr(target, include_ci=False), None
     if not _eligible(pr, allow_draft):
         return Recovery("hold", reason="the PR is not eligible for review-loop writes")
+    history = state["history"]
+    reviewed_base = history[-1].get("review_base") if history else None
+    base_changed = _review_base(pr) != reviewed_base
+    recorded_base_mismatch = pending.get("base_changed") and base_changed
     if not _checkout_matches(state, pr, reviewed_head):
+        if status == "EXTERNAL_PUSH" and (
+            not pending.get("base_changed") or recorded_base_mismatch
+        ):
+            return Recovery("resume", status)
         return Recovery(
-            "resume" if status == "EXTERNAL_PUSH" else "replace",
+            "replace",
             "EXTERNAL_PUSH",
             "checkout or PR head differs from the recorded review",
         )
-    history = state["history"]
-    reviewed_base = history[-1].get("review_base") if history else None
     if status == "EXTERNAL_PUSH":
-        if pending.get("base_changed") and _review_base(pr) != reviewed_base:
+        if recorded_base_mismatch:
             return Recovery("resume", status)
         reason = "the recorded external change has cleared"
         if state["iteration"] >= state["max_iterations"]:
@@ -290,7 +296,7 @@ def observe_recovery(
         return Recovery("continue", reason=reason)
     if status != "SUCCESS":
         return Recovery("resume", status)
-    if _review_base(pr) != reviewed_base:
+    if base_changed:
         return Recovery("replace", "EXTERNAL_PUSH", "PR base differs from the reviewed base")
     if ci_error is not None:
         return Recovery("replace", "CI_STUCK", ci_error)

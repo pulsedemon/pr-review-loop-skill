@@ -28,6 +28,7 @@ from jsonschema import exceptions as schema_errors
 from referencing.exceptions import Unresolvable
 from schema_references import SchemaIndex, index_schema
 from select_panel import full_panel_selection
+from state_errors import LoopConflict, StateSchemaError, StateValidationError
 from summary_comment import (
     MARKER,
     MutationRejected,
@@ -44,7 +45,7 @@ from summary_recovery import (
     CI_TIMEOUT,
     Recovery,
     observe_recovery,
-    verify_approval_target,
+    verify_approval_publication,
     with_ci_sentence,
 )
 
@@ -102,18 +103,6 @@ REQUIRED_META_KEYS = (
     "headRefName",
     "headRefOid",
 )
-
-
-class StateValidationError(ValueError):
-    """Raised when state.json content is missing or malformed."""
-
-
-class StateSchemaError(StateValidationError):
-    """raised when the installed state schema cannot validate a record."""
-
-
-class LoopConflict(StateValidationError):
-    """raised when saved state or the checkout no longer matches the selection."""
 
 
 @functools.cache
@@ -1712,7 +1701,7 @@ def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> Non
     actor = authenticated_user()
     comment = find_summary(target, actor)
     if publication["status"] == "SUCCESS":
-        verify_approval_target(target, state, allow_draft)
+        verify_approval_publication(target, state, body, allow_draft)
     if comment is not None and without_attempt_marker(comment["body"]) == body:
         return
     identifier = comment["id"] if comment is not None else None
