@@ -22,7 +22,8 @@ the terminal outcome locally. With a bound identity, run the [Step 1
 selection recipe](resume.md#loop-identity) with `LOOP_IDENTITY` set and
 `--iteration "$LOOP_ITERATION"` in place of `--observe`. If the selected
 loop is gone, completed, different or at a different iteration, report locally. Use the returned `state` snapshot for the dry-run
-decision and saved summary inputs. Save that snapshot to a private temporary
+decision and saved summary inputs. The selector reads the snapshot under the
+state lock so it sees the result of scope persistence or rollback. Save it to a private temporary
 file and retain its path as `SUMMARY_STATE` for rendering helpers.
 
 Run the terminal helper after posting or updating the summary comment.

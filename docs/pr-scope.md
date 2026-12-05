@@ -7,6 +7,7 @@ This document owns the four-substep mechanics, the verdict-branch table, the non
 Skip entirely if `pr_scope=false`. Otherwise:
 
 - On a **fresh** start, run substeps 1–4 below.
+- On resume, read `pr_scope` from the [locked snapshot of the retained selection](step5-summary.md#terminal-metric-write-mandatory). A stale selection ends locally.
 - On **resume**, skip substeps when `pr_scope.user_decision` in state is `not_prompted`, `declined_agent`, `agent_failed`, or `continue` (honor it and proceed to Step 4 even if `<git-dir>/pr-loop/pr-scope.json` is missing after a state-first persist crash). If `user_decision` is missing or empty, re-run substep 2: `plan` with `--existing-pr-scope-json` from the persisted `pr_scope` record (state first, sidecar fallback), `--pr-scope-file-exists` from the sidecar probe, and reuse those counts (not `count_new_loc.sh`). If `user_decision` is `abort`, re-emit `SCOPE_SPLIT_RECOMMENDED` → Step 5.
 
 ## "Non-interactive" definition

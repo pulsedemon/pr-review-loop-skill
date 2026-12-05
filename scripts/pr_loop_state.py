@@ -1318,7 +1318,14 @@ def _select_loop(args: argparse.Namespace) -> int:
     expected = None if args.observe else selected_identity(allow_unbound=True)
     if expected is not None and args.iteration is None:
         raise StateValidationError("the retained iteration is required with a bound identity")
-    state = _read_state(args.state, missing_ok=True)
+    if args.observe:
+        state = _read_state(args.state, missing_ok=True)
+    else:
+        try:
+            with state_lock(args.state):
+                state = _read_state(args.state, missing_ok=True)
+        except FileNotFoundError:
+            state = None
     identity = None
     if state is not None and not has_completion_marker(state):
         saved = loop_identity(state)

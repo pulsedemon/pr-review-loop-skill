@@ -150,6 +150,50 @@ def test_resume_decision_rejects_inconsistent_state(updates: dict) -> None:
         resume_decision(state=state, current_head="initial", remote_head="initial")
 
 
+def test_bound_selector_locks_read_but_releases_before_output(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "state.json"
+    path.write_text(
+        '{"owner":"o","repo":"r","pr_number":9,"loop_id":"selected","iteration":1,'
+        '"pr_scope":{"user_decision":"continue"}}'
+    )
+    monkeypatch.setenv("LOOP_IDENTITY", '["o","r",9,"selected"]')
+    read_state = loop_state._read_state
+    print_json = loop_state.print_json
+
+    def check_read(state_path, *, missing_ok):
+        with path.with_name("state.lock").open("a") as contender:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return read_state(state_path, missing_ok=missing_ok)
+
+    def check_output(value):
+        with path.with_name("state.lock").open("a") as contender:
+            fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return print_json(value)
+
+    monkeypatch.setattr(loop_state, "_read_state", check_read)
+    monkeypatch.setattr(loop_state, "print_json", check_output)
+    assert (
+        _main(
+            [
+                "select-loop",
+                "--state",
+                str(path),
+                "--owner",
+                "o",
+                "--repo",
+                "r",
+                "--pr-number",
+                "9",
+                "--iteration",
+                "1",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["state"]["pr_scope"]["user_decision"] == "continue"
+
+
 def test_main_resume_decision_uses_published_scope_without_writing(
     tmp_path, capsys, isolated_schema_path, monkeypatch
 ) -> None:
