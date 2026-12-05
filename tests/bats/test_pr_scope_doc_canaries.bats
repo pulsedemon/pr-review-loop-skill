@@ -67,8 +67,7 @@ CANONICAL="${REPO_ROOT}/${CANONICAL_PATH_FROM_REPO}"
   local introduction
   introduction=$(read_markdown_prose "${REPO_ROOT}/gates/pr-scope.md" |
     awk '/^## / { exit } /^# / || !NF { next } { print; exit }')
-  [[ "$introduction" == *'the user opted in to a split review'* ]]
-  [[ "$introduction" != *'more new lines of code than the configured threshold'* ]]
+  [[ "$introduction" == 'The orchestrator measured this GitHub PR diff and the user opted in to a split review. Recommend how the PR could be split into smaller, mergeable sub-PRs, or declare it atomic if no reasonable split exists.' ]]
 }
 
 @test "docs/pr-scope.md documents both non-interactive defaults" {

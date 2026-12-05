@@ -36,7 +36,7 @@ tokens = re.compile(
     r".*?(?:</(?P=html)\s*>|\Z)"
     r"|<!--.*?(?:-->|\Z)"
     r"|(?P<indent>^(?: {4}|[ \t]*\t)[^\n]*)"
-    r"|(?P<non_link>(?<!\\)(?:\\\\)*(?:\\[\[\]]|!\[))",
+    r"|(?P<escaped_tick>(?<!\\)(?:\\\\)*\\`)",
     re.M | re.S | re.I,
 )
 
@@ -55,8 +55,8 @@ cursor = 0
 while match := tokens.search(source, cursor):
     sys.stdout.write(source[cursor:match.start()])
     cursor = match.end()
-    if match["non_link"]:
-        sys.stdout.write(match[0][:-2] + f"&#{ord(match[0][-1])};")
+    if match["escaped_tick"]:
+        sys.stdout.write(match[0])
     elif match["ticks"]:
         closing = next_delimiter.get(match.start())
         if closing is None:
@@ -77,17 +77,28 @@ sys.stdout.write(source[cursor:])
 # resolve the first active link whose destination has the requested basename.
 resolve_markdown_link() {
   local source="$1" prose="$2" basename="$3"
-  local title target
-  title="(\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'|\(([^()\\\\]|\\\\.)*\))"
-  target=$(grep -oE "[[][^]]+[]]\([^()[:space:]]+([[:space:]]+${title})?[[:space:]]*\)" <<<"$prose" |
-    sed -E 's/^[^]]*\]\(//; s/[[:space:]#)].*$//' |
-    awk -F / -v name="$basename" '$NF == name && !found { print; found = 1 }')
-  [[ -n "$target" ]] || return 0
-  if [[ "$target" != /* ]]; then
-    target="$(dirname "$source")/$target"
-  fi
-  [[ -f "$target" ]] || return 0
-  printf '%s/%s\n' "$(cd "$(dirname "$target")" && pwd -P)" "${target##*/}"
+  python3 -c '
+import sys
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from markdown_it import MarkdownIt
+
+source, basename = sys.argv[1:]
+for block in MarkdownIt().parse(sys.stdin.read()):
+    for token in block.children or []:
+        if token.type != "link_open":
+            continue
+        url = urlsplit(token.attrGet("href"))
+        if url.scheme or url.netloc:
+            continue
+        path = Path(unquote(url.path))
+        if path.name == basename:
+            target = Path(source).parent / path
+            if target.is_file():
+                print(target.resolve())
+            sys.exit()
+' "$source" "$basename" <<<"$prose"
 }
 
 # Create a fresh temp git repo under BATS_TEST_TMPDIR/repo and cd into it.

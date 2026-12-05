@@ -24,7 +24,7 @@ jq --argjson f "$findings" --argjson dem "$demoted" \
 ```
 
 - Exit 0: use the partitioned set as this iteration's action plan.
-- Exit 2: synthesizer error: surface to the harness (treat as `SETUP_ERROR`).
+- Exit 2: synthesizer error. Capture stderr from the pipeline for Step 5 and exit `SETUP_ERROR`.
 
 The three promotion paths, applied in order per `suggestion`:
 

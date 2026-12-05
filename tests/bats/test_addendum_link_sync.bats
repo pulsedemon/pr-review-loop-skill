@@ -44,10 +44,15 @@ Read [the rules](_context_addendum.md).
 <pre
  data-kind="x < y">[HTML example](_context_addendum.md)</pre>
     [indented example](_context_addendum.md)
+
+\`quoted `Read [escaped-delimiter example](_context_addendum.md)`
 EOF
-  local prose
+  local prose source
+  source="${REPO_ROOT}/reviewers/tests.md"
   prose=$(read_markdown_prose "$fixture")
-  [[ "$(grep -oE '[[][^]]+[]]\(_context_addendum\.md\)' <<<"$prose")" == '[the rules](_context_addendum.md)' ]]
+  [[ "$(resolve_markdown_link "$source" "$prose" "_context_addendum.md")" == "${REPO_ROOT}/reviewers/_context_addendum.md" ]]
+  prose=$(sed '/^Read \[the rules\]/d' <<<"$prose")
+  [[ -z "$(resolve_markdown_link "$source" "$prose" "_context_addendum.md")" ]]
 }
 
 @test "the resolver uses the destination of a complete Markdown link" {
@@ -59,6 +64,8 @@ EOF
   [[ -z "$(resolve_markdown_link "$source" '[rules](_context_addendum.md "unterminated title)' "$addendum")" ]]
   [[ -z "$(resolve_markdown_link "$source" '[rules](tests.md "See [context](_context_addendum.md)")' "$addendum")" ]]
   [[ -z "$(resolve_markdown_link "$source" '[rules](tests.md "See \"context\" [context](_context_addendum.md)")' "$addendum")" ]]
+  [[ -z "$(resolve_markdown_link "$source" '[rules [v2]]( tests.md "See [context](_context_addendum.md)")' "$addendum")" ]]
+  [[ -z "$(resolve_markdown_link "$source" '![rules](tests.md "See [context](_context_addendum.md)")' "$addendum")" ]]
 }
 
 WORKING_TREE_ADDENDUM="_working_tree_addendum.md"

@@ -89,15 +89,21 @@ _summary_section() {
 }
 
 @test "terminal metrics require matching unfinished loop state" {
-  local summary routing validation
+  local summary routing validation resynthesis synthesis
   summary=$(_summary_section "## Terminal metric write (mandatory)")
   routing=$(_summary_section "## Terminal-status routing")
   validation=$(read_markdown_prose "${REPO_ROOT}/SKILL.md" |
     awk '/^#### 4f\./ { found=1; next } /^#### / { found=0 } found')
+  resynthesis=$(read_markdown_prose "${REPO_ROOT}/docs/adversary.md" |
+    awk '/^## §4d\.0\.5 / { found=1; next } /^## / { found=0 } found')
+  synthesis=$(read_markdown_prose "${REPO_ROOT}/docs/synthesis.md" |
+    awk '/^## Promotion paths$/ { found=1; next } /^## / { found=0 } found')
   grep -Fq 'verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
   grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
   grep -qE '^\| `SETUP_ERROR` \| No PR comment\. If the saved loop is eligible, write the terminal metric before printing the diagnostic\.' <<<"$routing"
-  grep -Fq 'Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
+  grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
+  grep -Fq 'If validation or the promotion pipeline fails, capture stderr for Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"
+  grep -Fxq -- '- Exit 2: synthesizer error. Capture stderr from the pipeline for Step 5 and exit `SETUP_ERROR`.' <<<"$synthesis"
 }
 
 @test "dry-run reports in session rather than printing a setup-error message" {
