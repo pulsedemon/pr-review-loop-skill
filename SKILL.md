@@ -265,7 +265,7 @@ bash "$SKILL_ROOT/scripts/safe_push.sh" <head_branch> <expected_remote_sha> 2> <
 
 `<expected_remote_sha>` is the remote head this iteration started from (`initial_head_sha`, or `history[-1].head_sha_after` on later iterations). It is required: without it a force-push that rewound the remote to an ancestor of local HEAD reads as fast-forwardable and the loop silently re-pushes over it.
 
-Exit 12 of `safe_push.sh` maps to `EXTERNAL_PUSH`. Report the captured reason locally and summarize it in Step 5, distinguishing an unverified remote from a moved head. Other nonzero exits map to `SETUP_ERROR` with the exit code and captured diagnostic. The helper refuses to:
+Exit 12 of `safe_push.sh` maps to `EXTERNAL_PUSH`. Keep the captured diagnostic local. In the Step 5 comment, state the verified outcome, such as an unverified remote or a moved head. Other nonzero exits map to `SETUP_ERROR` with the exit code and captured diagnostic. The helper refuses to:
 
 - Push to a protected branch
 - Make a non-fast-forward update

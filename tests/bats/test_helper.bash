@@ -21,19 +21,23 @@ inode_of() {
 SCRIPTS="${REPO_ROOT}/scripts"
 
 read_markdown_prose() {
-  PYTHONIOENCODING=utf-8 python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" prose "$@"
+  python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" prose "$@"
 }
 
 read_markdown_section() {
   local file="$1" heading="$2" prose
   shift 2
   prose=$(read_markdown_prose "$file" "$@") || return
-  awk -v h="$heading" '
+  extract_markdown_section "$heading" <<<"$prose"
+}
+
+extract_markdown_section() {
+  awk -v h="$1" '
     BEGIN { level = index(h, " ") }
     $0 == h { active = 1; next }
     active && /^#+ / && index($0, " ") <= level { active = 0 }
     active { print }
-  ' <<<"$prose"
+  '
 }
 
 read_markdown_bash() {

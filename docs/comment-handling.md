@@ -192,14 +192,14 @@ set -euo pipefail
 {
   CURRENT_HEAD=$(git rev-parse HEAD)
   REMOTE_HEAD=$(gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER" --jq .head.sha)
+  printf '%s' "$FINAL_COMMENTS" |
+    jq --argjson n "$ITERATION" --arg local "$CURRENT_HEAD" \
+      --arg remote "$REMOTE_HEAD" \
+      '{phase:"completion",iteration:$n,comments:.,
+        current_head:$local,remote_head:$remote}' |
+    python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
+      --state "$(git rev-parse --git-dir)/pr-loop/state.json"
 } 2> "$COMPLETION_DIAGNOSTIC"
-printf '%s' "$FINAL_COMMENTS" |
-  jq --argjson n "$ITERATION" --arg local "$CURRENT_HEAD" \
-    --arg remote "$REMOTE_HEAD" \
-    '{phase:"completion",iteration:$n,comments:.,
-      current_head:$local,remote_head:$remote}' |
-  python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
-    --state "$(git rev-parse --git-dir)/pr-loop/state.json"
 ```
 
 `ITERATION` is the iteration just appended. the review and head conditions

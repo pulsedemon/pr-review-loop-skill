@@ -40,7 +40,7 @@ def active_blocks(blocks):
             examples.feed(block.content)
         elif block.type == "inline":
             visible = []
-            for token in block.children or []:
+            for token in block.children:
                 if token.type == "html_inline":
                     examples.feed(token.content)
                 elif not examples.active:
@@ -51,7 +51,11 @@ def active_blocks(blocks):
 
 
 def label(tokens):
-    text = "".join(token.content for token in tokens if token.type in {"text", "code_inline"})
+    text = "".join(
+        " " if token.type in {"softbreak", "hardbreak"} else token.content
+        for token in tokens
+        if token.type in {"text", "code_inline", "softbreak", "hardbreak"}
+    )
     visible = "".join(char for char in text if category(char) != "Cf")
     return " ".join(visible.split())
 
@@ -132,6 +136,7 @@ def bash_commands(file, heading):
             in_section = in_section or "#" * depth + " " + title == heading
         if in_section and block.type == "fence" and block.info.strip() == "bash":
             print(block.content, end="")
+            return
 
 
 def links(*files):
@@ -179,7 +184,8 @@ def table_rows(blocks):
             yield row
 
 
-def table(file, heading, first_column, *plain_columns):
+def table(file, heading, columns, *plain_columns):
+    expected_columns = columns.split("|")
     plain_columns = {int(column) for column in plain_columns}
     blocks = iter(active_blocks(read_blocks(file, tables=True)))
     in_section = False
@@ -192,18 +198,20 @@ def table(file, heading, first_column, *plain_columns):
         if block.type == "table_open" and in_section:
             table = table_rows(blocks)
             header = next(table, [])
-            if header and label(header[0]) == first_column:
-                rows.extend(
-                    [
-                        label(tokens) if i in plain_columns else project_prose(tokens, None).strip()
-                        for i, tokens in enumerate(row)
-                    ]
-                    for row in table
-                )
+            if [label(tokens) for tokens in header] != expected_columns:
+                raise ValueError(f"unexpected columns in the {heading} table")
+            rows.extend(
+                [
+                    label(tokens) if i in plain_columns else project_prose(tokens, None).strip()
+                    for i, tokens in enumerate(row)
+                ]
+                for row in table
+            )
     print(json.dumps(rows))
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     mode, *arguments = sys.argv[1:]
     {
         "prose": prose,

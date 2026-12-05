@@ -53,30 +53,34 @@ CANONICAL="${REPO_ROOT}/${CANONICAL_PATH_FROM_REPO}"
   local prose
   prose=$(read_markdown_section "$CANONICAL" "## Substeps")
   grep -Fq 'The agent returns `atomic` or `request_split`. Substep 2 can record `under_threshold` before the agent runs.' <<<"$prose"
+  grep -Fq 'then pass the valid result to substep 4.' <<<"$prose"
 }
 
 _check_scope_routes() {
   jq -e '
     [
-      ["verdict: under_threshold", "not_prompted", "Step 4 silently"],
-      ["verdict: atomic", "continue", "Step 4"],
-      ["verdict: request_split (continue anyway)", "continue", "Step 4"],
-      ["verdict: request_split (abort to split)", "abort",
-        "Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment)."],
-      ["No verdict (substep 3 No path)", "declined_agent", "Step 4"],
-      ["No valid agent output", "agent_failed", "Step 4"]
+      ["verdict: under_threshold", "(substep 2 sets this; agent never returns it)", "not_prompted", "Step 4 silently"],
+      ["verdict: atomic",
+        "Present `summary` to the user as a one-line note (\"scope agent: <summary>\"); `finalize` + `persist`.",
+        "continue", "Step 4"],
+      ["verdict: request_split (continue anyway)",
+        "Present `summary`, each split (name, rationale, file count, estimated_new_loc, depends_on if any), and the `remaining_in_original` list; `finalize` + `persist`.",
+        "continue", "Step 4"],
+      ["verdict: request_split (abort to split)",
+        "Present the split recommendation as above. Pass the `finalize` result to `persist`, which infers the terminal action from `status: \"scope_split_recommended\"`.",
+        "abort", "Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment)."],
+      ["No verdict (substep 3 No path)", "Set when user opts out of running the agent; no `verdict` is recorded.",
+        "declined_agent", "Step 4"],
+      ["No valid agent output", "The agent errored, timed out or returned invalid output; report the error; no `verdict` is recorded; `finalize` + `persist`.",
+        "agent_failed", "Step 4"]
     ] as $expected |
-    (map([.[0], .[2], .[3]]) | sort) == ($expected | sort) and
-    any(.[]; .[0] == "No valid agent output" and
-      .[1] == "The agent errored, timed out or returned invalid output; report the error; no `verdict` is recorded; `finalize` + `persist`.") and
-    any(.[]; .[0] == "verdict: request_split (abort to split)" and
-      .[1] == "Present the split recommendation as above. Pass the `finalize` result to `persist`, which infers the terminal action from `status: \"scope_split_recommended\"`.")
+    sort == ($expected | sort)
   '
 }
 
 @test "the scope branch table gives each branch one decision and destination" {
   local rows
-  rows=$(read_markdown_table "$CANONICAL" Substeps Branch 0 2)
+  rows=$(read_markdown_table "$CANONICAL" Substeps 'Branch|Action|user_decision|Next step' 0 2)
   _check_scope_routes <<<"$rows"
 }
 
@@ -87,7 +91,7 @@ _check_scope_routes() {
     '| `verdict: request_split` (abort to split) | Stop. | **&#32;abort&#32;** | Post immediately. |' \
     '| `verdict: request_split` (abort to split) | Stop. | `continue` | Post immediately. |'; do
     awk -v extra="$branch" '/^ *\| No verdict / { print "   " extra } { print }' "$CANONICAL" >"$fixture"
-    rows=$(read_markdown_table "$fixture" Substeps Branch 0 2)
+    rows=$(read_markdown_table "$fixture" Substeps 'Branch|Action|user_decision|Next step' 0 2)
     run _check_scope_routes <<<"$rows"
     [[ "$status" -eq 1 && "$output" == "false" ]]
   done
@@ -95,7 +99,7 @@ _check_scope_routes() {
 
 @test "the scope branch table requires active error reporting and split persistence" {
   local fixture="${BATS_TEST_TMPDIR}/scope.md" rows branch action
-  for branch in 'No valid agent output' 'abort to split'; do
+  for branch in 'No valid agent output' 'abort to split' 'continue anyway'; do
     if [[ "$branch" == 'No valid agent output' ]]; then
       action='Continue silently. <!-- report the error; no `verdict` is recorded -->'
     else
@@ -105,10 +109,17 @@ _check_scope_routes() {
       index($2, branch) { $3 = " " action " " }
       { print }
     ' "$CANONICAL" >"$fixture"
-    rows=$(read_markdown_table "$fixture" Substeps Branch 0 2)
+    rows=$(read_markdown_table "$fixture" Substeps 'Branch|Action|user_decision|Next step' 0 2)
     run _check_scope_routes <<<"$rows"
     [[ "$status" -eq 1 && "$output" == "false" ]]
   done
+}
+
+@test "the scope branch table rejects swapped decision and destination columns" {
+  local fixture="${BATS_TEST_TMPDIR}/scope.md"
+  sed 's/`user_decision` | Next step/Next step | `user_decision`/' "$CANONICAL" >"$fixture"
+  run read_markdown_table "$fixture" Substeps 'Branch|Action|user_decision|Next step' 0 2
+  [[ "$status" -ne 0 && "$output" == *"unexpected columns in the Substeps table"* ]]
 }
 
 @test "the scope gate prompt accepts below-threshold reviews" {
