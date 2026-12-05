@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# state_init.sh — bootstrap loop state inside <git-dir>/pr-loop/state.json
+# state_init.sh: bootstrap loop state on the selected pr's head branch.
 # Usage: LOOP_IDENTITY=<selection> state_init.sh <owner> <repo> <pr_number> [max_iterations] [dry_run]
-# Must be run inside a git repo (typically after fetch_pr.sh).
-# State is stored under .git/ so it is never tracked by the repo.
+# state lives under the git directory for this checkout.
 #
 # Exit codes (per-script ladder; the orchestrator may bucket by script):
 #   0  success (state initialized, or unfinished state already exists for this PR)

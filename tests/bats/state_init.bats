@@ -8,6 +8,7 @@ setup() {
   REAL_JQ=$(command -v jq)
   export REAL_JQ
   make_tmp_repo
+  git switch -qc feature
   export LOOP_IDENTITY=null
   stub_cmd gh 'cat <<JSON
 {"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feature","baseRefName":"main","headRefOid":"deadbeef","body":"","isDraft":false}
@@ -137,6 +138,7 @@ JSON'
   stub_cmd gh 'cat <<JSON
 {"number":99,"title":"Other","url":"https://github.com/o/r/pull/99","headRefName":"other","baseRefName":"main","headRefOid":"cafef00d","body":"","isDraft":false}
 JSON'
+  git switch -qc other
   run bash "${SCRIPTS}/state_init.sh" o r 99
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"PR #42 completed"* ]]
@@ -403,4 +405,17 @@ subprocess.run(["bash", scripts / "write_terminal_metric.sh"], env=old, check=Tr
 assert state.read_bytes() == replacement
 assert [json.loads(line)["pr"] for line in metrics.read_text().splitlines()] == ["o/r#42"]
 PY
+}
+
+@test "fresh init rejects an intervening checkout change before saving state" {
+  git switch -qc another-pr
+  run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 5 && "$output" == *"checkout changed before state initialization"* ]]
+  [[ ! -e .git/pr-loop/state.json ]]
+}
+
+@test "fresh init rejects duplicate required approvers" {
+  LOOP_SETTINGS='{"approvers_required":"tests,tests"}' run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 2 && "$output" == *"must name distinct panel reviewers"* ]]
+  [[ ! -e .git/pr-loop/state.json ]]
 }

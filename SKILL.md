@@ -274,7 +274,7 @@ Exit 12 of `safe_push.sh` maps to `EXTERNAL_PUSH`. Report the captured diagnosti
 
 #### 4i. Append to state
 
-Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) to append this iteration's history entry to `<git-dir>/pr-loop/state.json` and advance the top-level iteration counter. §4i is the unified end-of-iteration record point: it runs after §4h on the normal commit/push path, is invoked from §4d.1 before the `SUCCESS` exit on the approval-without-changes path, and is invoked from §4c before the `DRY_RUN_COMPLETE` exit. The full per-iteration record shape is canonical in [`templates/state.schema.json`](templates/state.schema.json). Notable operational rules:
+Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) with the retained `LOOP_IDENTITY` to append this iteration's history entry to `<git-dir>/pr-loop/state.json` and advance the top-level iteration counter. §4i is the unified end-of-iteration record point: it runs after §4h on the normal commit/push path, is invoked from §4d.1 before the `SUCCESS` exit on the approval-without-changes path, and is invoked from §4c before the `DRY_RUN_COMPLETE` exit. The full per-iteration record shape is canonical in [`templates/state.schema.json`](templates/state.schema.json). Notable operational rules:
 
 - `ci_status` is required on every entry; record `"skipped"` when §4d.1 didn't run, otherwise the actual `success`/`failure`/`timeout`. On a `failure`, you must record the failed check names in `ci_failed_checks`.
 - On the §4d.1 SUCCESS path no commit was produced: `head_sha_before == head_sha_after`. Record this iteration's merged `findings` and `deferred` as on other paths, plus any `addressed` decline notes; omit `addressed` only when it is empty.

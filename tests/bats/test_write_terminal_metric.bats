@@ -343,3 +343,14 @@ JSON
   jq -e '.status == "success" and has("completed_at") and .shallow_adversary_runs == 1' "$state"
   jq -se 'map(.terminal_status) == ["NO_PROGRESS", "SUCCESS"]' "$metrics"
 }
+
+@test "a non-finite metric is rejected after recording completion" {
+  cat > .git/pr-loop/state.json <<'JSON'
+{"owner":"o","repo":"r","pr_number":9,"max_iterations":NaN,"iteration":0,"status":"running","history":[]}
+JSON
+
+  TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
+  [[ "$status" -eq 2 && "$output" == *"record is not valid JSON"* ]]
+  [[ ! -e .git/pr-loop/metrics.jsonl ]]
+  jq -e '.status == "success" and has("completed_at")' .git/pr-loop/state.json
+}

@@ -154,21 +154,18 @@ fi
 PR_META=$(gh pr view "$PR" --repo "${OWNER}/${REPO}" --json headRefName,baseRefName --jq '[.headRefName, .baseRefName] | @tsv')
 IFS=$'\t' read -r HEAD_BRANCH BASE_BRANCH <<<"$PR_META"
 
-CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
-
 if [[ "$RESUMING" == true ]]; then
+  CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
   if [[ "$CURRENT_BRANCH" != "$HEAD_BRANCH" ]]; then
     echo "EXTERNAL_PUSH: pr head branch differs from the recorded head branch" >&2
     exit 12
   fi
   echo "resuming '$CURRENT_BRANCH' at its recorded head"
   echo "next iteration: $(jq -r '.next_iteration' <<<"$DECISION")"
-elif [[ "$CURRENT_BRANCH" != "$HEAD_BRANCH" ]]; then
-  echo "Switching from '$CURRENT_BRANCH' to '$HEAD_BRANCH'..."
-  gh pr checkout "$PR" --repo "${OWNER}/${REPO}"
 else
-  echo "Already on '$HEAD_BRANCH'; fast-forwarding from origin..."
-  git pull --ff-only origin "$HEAD_BRANCH"
+  python3 "${HERE}/pr_loop_state.py" checkout-fresh-loop \
+    --state "${GIT_DIR}/pr-loop/state.json" --repository "${OWNER}/${REPO}" \
+    --pr-number "$PR" --head-branch "$HEAD_BRANCH"
 fi
 
 git fetch origin "$BASE_BRANCH:refs/remotes/origin/${BASE_BRANCH}" --quiet

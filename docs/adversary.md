@@ -48,6 +48,8 @@ Run the counter update with the retained identity before routing the result.
 A changed loop or failed write routes to `SETUP_ERROR` with its diagnostic.
 
 ```bash
+set -eu
+LOOP_GIT_DIR=$(git rev-parse --git-dir)
 LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/pr_loop_state.py" \
   increment-forced-adversary --state "$LOOP_GIT_DIR/pr-loop/state.json"
 ```

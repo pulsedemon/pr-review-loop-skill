@@ -32,8 +32,12 @@ def _reject_nonfinite(token: str):
 
 
 def append_record(record: dict) -> int:
+    try:
+        line = json.dumps(record, allow_nan=False, separators=(",", ":"), sort_keys=True) + "\n"
+    except ValueError as exc:
+        print(f"append_metric: record is not valid JSON ({exc})", file=sys.stderr)
+        return 2
     target = _git_dir() / "pr-loop" / "metrics.jsonl"
-    line = json.dumps(record, separators=(",", ":"), sort_keys=True) + "\n"
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("a", encoding="utf-8") as fh:

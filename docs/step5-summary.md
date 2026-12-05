@@ -23,7 +23,7 @@ selection recipe](resume.md#loop-identity) with `LOOP_IDENTITY` set and without
 `--observe` or the final `jq`. If the selected loop is gone, completed or
 different, report locally. Use the returned `state` snapshot for the dry-run
 decision and saved summary inputs. Save that snapshot to a private temporary
-file for helpers that accept a state path.
+file and retain its path as `SUMMARY_STATE` for rendering helpers.
 
 Run the terminal helper after posting or updating the summary comment.
 On local-only exits with matching state, including a dry run that ends with a scope split recommendation, run it before returning.
@@ -66,7 +66,7 @@ Both templates render their suggestion and nit bullets from the **open sets**, e
 echo '{"iteration": <n>, "suggestions": [...], "nits": [...], "blockers": [...], "findings": [...], "deferred": [...],
        "panel_ran": [...], "reviewer_errors": [...], "shallow_review": [...],
        "forced_full_sweep": <bool>}' \
-  | python3 "$SKILL_ROOT/scripts/collect_open_findings.py" --state "$(git rev-parse --git-dir)/pr-loop/state.json"
+  | python3 "$SKILL_ROOT/scripts/collect_open_findings.py" --state "$SUMMARY_STATE"
 ```
 
 stdin is this iteration's synthesized partitions, passed through from `promote_findings.py` unchanged, plus the raw findings used to build this iteration's history and what §4a.1 and §4c know about who reviewed. Retain out-of-scope findings for this input before rendering their deferral strings. The script walks `history[]` and returns `{suggestions, nits, carried}`.

@@ -488,3 +488,21 @@ EOF
   grep -qF '<blockers found and how each was addressed; other findings by severity>' \
     "${REPO_ROOT}/templates/summary_ready.md"
 }
+
+@test "the forced counter recipe works without a saved Git directory" {
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  printf '%s\n' '{"owner":"o","repo":"r","pr_number":9,"loop_id":"selected"}' > .git/pr-loop/state.json
+  local recipe
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/adversary.md" "## Forced-path counter")
+
+  run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
+  [[ "$status" -eq 0 ]]
+  jq -e '.shallow_adversary_runs == 1' .git/pr-loop/state.json
+}
+
+@test "the summary finding recipe consumes the retained snapshot" {
+  local recipe
+  recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Carrying open suggestions and nits")
+  grep -Fq 'collect_open_findings.py" --state "$SUMMARY_STATE"' <<<"$recipe"
+}

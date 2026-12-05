@@ -369,3 +369,25 @@ prepare_resume() {
   [[ "$status" -eq 14 && "$output" == *'Loop identity: ["owner","repo",1,"observed"]'* ]]
   [[ "$output" == *SCOPE_SPLIT_RECOMMENDED* ]]
 }
+
+@test "a new unfinished loop during metadata lookup prevents fresh checkout" {
+  prepare_resume
+  rm .git/pr-loop/state.json
+  stub_cmd gh '
+    case "$*" in
+      --version) echo "gh version 2.50.0" ;;
+      "pr view "*)
+        cat > .git/pr-loop/replacement <<JSON
+{"owner":"owner","repo":"repo","pr_number":2,"loop_id":"new","status":"running","history":[]}
+JSON
+        mv .git/pr-loop/replacement .git/pr-loop/state.json
+        printf "another-pr\tmain\n" ;;
+      "pr checkout "*) echo checkout >> "$FETCH_TEST_ACTIONS" ;;
+      *) exit 1 ;;
+    esac'
+
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 15 && "$output" == *"unfinished loop appeared before checkout"* ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" && "$(git branch --show-current)" == feature ]]
+  jq -e '.pr_number == 2 and .loop_id == "new"' .git/pr-loop/state.json
+}

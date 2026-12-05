@@ -1321,8 +1321,10 @@ def _apply_initial_settings(state: dict[str, Any], raw: str) -> None:
     approvers = settings.get("approvers_required", "all")
     if approvers != "all":
         names = [name.strip() for name in approvers.split(",")]
-        if any(name not in APPROVER_LIST for name in names):
-            raise StateValidationError("approvers_required must name panel reviewers or all")
+        if not valid_panel_reviewers(names):
+            raise StateValidationError(
+                "approvers_required must name distinct panel reviewers or all"
+            )
         state["approvers_required_list"] = names
     state.update(settings)
 
@@ -1392,6 +1394,8 @@ def _start_loop(args: argparse.Namespace) -> int:
             meta=meta,
             dry_run=args.dry_run,
         )
+        if _current_branch() != initialized["head_branch"]:
+            raise LoopConflict("the checkout changed before state initialization")
         _apply_initial_settings(initialized, os.environ.get("LOOP_SETTINGS", "{}"))
         if state is not None:
             print(
@@ -1407,6 +1411,27 @@ def _start_loop(args: argparse.Namespace) -> int:
 def _print_loop_identity(state: dict[str, Any]) -> int:
     print("Loop identity: " + json.dumps(loop_identity(state), separators=(",", ":")))
     return 0
+
+
+def _current_branch() -> str:
+    return subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], text=True).strip()
+
+
+def _checkout_fresh_loop(args: argparse.Namespace) -> int:
+    path = Path(args.state)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with state_lock(path):
+        state = _read_state(path, missing_ok=True)
+        if state is not None and not has_completion_marker(state):
+            raise LoopConflict("an unfinished loop appeared before checkout")
+        branch = _current_branch()
+        if branch != args.head_branch:
+            print(f"Switching from '{branch}' to '{args.head_branch}'...", flush=True)
+            command = ["gh", "pr", "checkout", str(args.pr_number), "--repo", args.repository]
+        else:
+            print(f"Already on '{branch}'; fast-forwarding from origin...", flush=True)
+            command = ["git", "pull", "--ff-only", "origin", args.head_branch]
+        return subprocess.call(command)
 
 
 def _record_loop_metric(args: argparse.Namespace) -> int:
@@ -1490,6 +1515,11 @@ def _main(argv: list[str] | None = None) -> int:
     select_parser.add_argument("--observe", action="store_true")
     start_parser.add_argument("--max-iterations", required=True, type=int)
     start_parser.add_argument("--dry-run", action="store_true")
+    checkout_parser = subparsers.add_parser("checkout-fresh-loop")
+    checkout_parser.add_argument("--state", required=True)
+    checkout_parser.add_argument("--repository", required=True)
+    checkout_parser.add_argument("--pr-number", required=True, type=int)
+    checkout_parser.add_argument("--head-branch", required=True)
 
     for command in ("iteration-metric", "record-iteration-metric"):
         iteration_parser = subparsers.add_parser(command)
@@ -1552,6 +1582,8 @@ def _main(argv: list[str] | None = None) -> int:
             return _select_loop(args)
         if args.command == "start-loop":
             return _start_loop(args)
+        if args.command == "checkout-fresh-loop":
+            return _checkout_fresh_loop(args)
         if args.command in {"complete-loop", "record-iteration-metric"}:
             return _record_loop_metric(args)
         if args.command in {"append-history", "increment-forced-adversary"}:
@@ -1594,7 +1626,14 @@ def _main(argv: list[str] | None = None) -> int:
     except (OSError, StateValidationError) as exc:
         script_name = getattr(args, "script_name", "pr_loop_state")
         print(f"{script_name}: {exc}", file=sys.stderr)
-        return 15 if isinstance(exc, LoopConflict) and args.command == "select-loop" else 2
+        if isinstance(exc, LoopConflict):
+            if args.command in {"select-loop", "checkout-fresh-loop"}:
+                return 15
+            if args.command == "start-loop":
+                return 5
+        return 2
+    except subprocess.CalledProcessError as exc:
+        return exc.returncode
 
 
 if __name__ == "__main__":
