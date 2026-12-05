@@ -8,7 +8,7 @@
 #   LOOP_IDENTITY, ITERATION (the iteration just appended).
 #
 # Exit codes:
-#   0   — line appended or stale loop skipped.
+#   0   — line appended or stale loop or iteration skipped.
 #   2   — usage error (missing env, state file absent, invalid iteration),
 #         OR state validation error from scripts/pr_loop_state.py
 #         (malformed JSON, invalid nested types, bad timestamps/iteration, etc.).

@@ -1019,9 +1019,6 @@ def _history_tail(state: dict[str, Any]) -> dict[str, Any]:
 def build_iteration_metric(
     *,
     state: dict[str, Any],
-    owner: str,
-    repo: str,
-    pr_number: int,
     timestamp: str,
 ) -> dict[str, Any]:
     """Build the per-iteration metric payload from state.json."""
@@ -1052,7 +1049,7 @@ def build_iteration_metric(
     return {
         "kind": "iteration",
         "ts": timestamp,
-        "pr": f"{owner}/{repo}#{pr_number}",
+        "pr": _metric_pr(state),
         "iteration": iteration,
         "ci_status": _jq_default(hist.get("ci_status"), "skipped"),
         "n_blockers": _count_severity(findings, "blocker"),
@@ -1209,10 +1206,7 @@ def build_terminal_metric(
     return {
         "kind": "terminal",
         "ts": timestamp,
-        "pr": (
-            f"{_required_field(state, 'owner')}/"
-            f"{_required_field(state, 'repo')}#{_required_field(state, 'pr_number')}"
-        ),
+        "pr": _metric_pr(state),
         "terminal_status": terminal_status,
         "iterations_completed": iteration,
         "wall_clock_seconds": _wall_clock_seconds(state, now),
@@ -1239,7 +1233,14 @@ def build_terminal_metric(
     }
 
 
-def print_json(payload: dict[str, Any] | bool | None) -> int:
+def _metric_pr(state: dict[str, Any]) -> str:
+    return (
+        f"{_required_field(state, 'owner')}/"
+        f"{_required_field(state, 'repo')}#{_required_field(state, 'pr_number')}"
+    )
+
+
+def print_json(payload: dict[str, Any] | None) -> int:
     json.dump(payload, sys.stdout, separators=(",", ":"), sort_keys=True)
     sys.stdout.write("\n")
     return 0
@@ -1300,9 +1301,13 @@ def _select_loop(args: argparse.Namespace) -> int:
         raise LoopConflict("selected loop changed before repository setup")
     if identity is None:
         return print_json(None)
+    iteration = _validated_iteration(state, require_present=False)
+    if args.iteration is not None and args.iteration != iteration:
+        raise LoopConflict("selected loop advanced before the terminal operation")
+    result = {"identity": identity, "iteration": iteration}
     if args.observe:
-        return print_json({"identity": identity})
-    return print_json({"identity": identity, "state": state})
+        return print_json(result)
+    return print_json({**result, "state": state})
 
 
 def _apply_initial_settings(state: dict[str, Any], raw: str) -> None:
@@ -1419,6 +1424,7 @@ def _start_loop(args: argparse.Namespace) -> int:
 
 def _print_loop_identity(state: dict[str, Any]) -> int:
     print("Loop identity: " + json.dumps(loop_identity(state), separators=(",", ":")))
+    print(f"Loop iteration: {_validated_iteration(state, require_present=False)}")
     return 0
 
 
@@ -1449,19 +1455,11 @@ def _record_loop_metric(args: argparse.Namespace) -> int:
         state = load_state(args.state)
         if not _matches_loop(state, expected):
             return 0
-        if args.command == "record-iteration-metric":
-            if _validated_iteration(state, require_present=True) != args.iteration:
-                return 0
-            owner, repo, pr_number = expected[:3]
-            return append_record(
-                build_iteration_metric(
-                    state=state,
-                    owner=owner,
-                    repo=repo,
-                    pr_number=pr_number,
-                    timestamp=args.timestamp,
-                )
-            )
+        iteration_metric = args.command == "record-iteration-metric"
+        if _validated_iteration(state, require_present=iteration_metric) != args.iteration:
+            return 0
+        if iteration_metric:
+            return append_record(build_iteration_metric(state=state, timestamp=args.timestamp))
         validate_timestamp(args.timestamp, "completed_at")
         metric = build_terminal_metric(
             state=state,
@@ -1508,14 +1506,6 @@ def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    init_parser = subparsers.add_parser("init-state")
-    init_parser.add_argument("--owner", required=True)
-    init_parser.add_argument("--repo", required=True)
-    init_parser.add_argument("--max-iterations", required=True, type=int)
-    init_parser.add_argument("--started-at", required=True)
-    init_parser.add_argument("--meta-json", required=True)
-    init_parser.add_argument("--dry-run", action="store_true")
-
     select_parser = subparsers.add_parser("select-loop")
     start_parser = subparsers.add_parser("start-loop")
     for setup_parser in (select_parser, start_parser):
@@ -1524,6 +1514,7 @@ def _main(argv: list[str] | None = None) -> int:
         setup_parser.add_argument("--repo", required=True)
         setup_parser.add_argument("--pr-number", required=True, type=int)
     select_parser.add_argument("--observe", action="store_true")
+    select_parser.add_argument("--iteration", type=int)
     start_parser.add_argument("--max-iterations", required=True, type=int)
     start_parser.add_argument("--dry-run", action="store_true")
     checkout_parser = subparsers.add_parser("checkout-fresh-loop")
@@ -1540,6 +1531,7 @@ def _main(argv: list[str] | None = None) -> int:
 
     terminal_parser = subparsers.add_parser("complete-loop")
     terminal_parser.add_argument("--state", required=True)
+    terminal_parser.add_argument("--iteration", required=True, type=int)
     terminal_parser.add_argument("--terminal-status", required=True)
     terminal_parser.add_argument("--timestamp", required=True)
     terminal_parser.set_defaults(script_name="write_terminal_metric")
@@ -1553,11 +1545,9 @@ def _main(argv: list[str] | None = None) -> int:
 
     resume_parser = subparsers.add_parser("resume-decision")
     resume_parser.add_argument("--state", required=True)
+    resume_parser.add_argument("--live-state")
     resume_parser.add_argument("--current-head", required=True)
     resume_parser.add_argument("--remote-head", required=True)
-
-    completion_parser = subparsers.add_parser("completion-marker")
-    completion_parser.add_argument("--state", required=True)
 
     panel_history_parser = subparsers.add_parser("panel-history")
     panel_history_parser.add_argument("--state", required=True)
@@ -1570,21 +1560,6 @@ def _main(argv: list[str] | None = None) -> int:
         if args.command == "validate-addressed":
             _validate_new_history_field("addressed", _load_append_json_arg("-", "addressed"))
             return 0
-        if args.command == "init-state":
-            meta = _load_json_arg(args.meta_json, "meta")
-            if not isinstance(meta, dict):
-                raise StateValidationError("meta JSON must be an object")
-            return print_json(
-                build_initial_state(
-                    owner=args.owner,
-                    repo=args.repo,
-                    max_iterations=args.max_iterations,
-                    started_at=args.started_at,
-                    meta=meta,
-                    dry_run=args.dry_run,
-                )
-            )
-
         if args.command == "select-loop":
             return _select_loop(args)
         if args.command == "start-loop":
@@ -1596,14 +1571,22 @@ def _main(argv: list[str] | None = None) -> int:
         if args.command in {"append-history", "increment-forced-adversary"}:
             return _write_loop_update(args)
         if args.command == "resume-decision" and args.state == "-":
+            if args.live_state is None:
+                raise StateValidationError("resume from a selection requires --live-state")
             selection = _load_append_json_arg("-", "loop selection")
             state = selection.get("state") if isinstance(selection, dict) else None
             if not isinstance(state, dict):
                 raise StateValidationError("loop selection must contain a state object")
+            live = _read_state(args.live_state, missing_ok=True)
+            if (
+                live is None
+                or not _matches_loop(live, loop_identity(state))
+                or _validated_iteration(live, require_present=False)
+                != _validated_iteration(state, require_present=False)
+            ):
+                raise LoopConflict("selected loop advanced during resume")
         else:
             state = load_state(args.state)
-        if args.command == "completion-marker":
-            return print_json(has_completion_marker(state))
         if args.command == "panel-history":
             return print_json(panel_history(state))
         if args.command == "resume-decision":
@@ -1618,7 +1601,7 @@ def _main(argv: list[str] | None = None) -> int:
         script_name = getattr(args, "script_name", "pr_loop_state")
         print(f"{script_name}: {exc}", file=sys.stderr)
         if isinstance(exc, LoopConflict):
-            if args.command in {"select-loop", "checkout-fresh-loop"}:
+            if args.command in {"select-loop", "checkout-fresh-loop", "resume-decision"}:
                 return 15
             if args.command == "start-loop":
                 return 5

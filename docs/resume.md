@@ -10,17 +10,12 @@ exit 8 maps to `SETUP_ERROR`.
 
 ## dispatch
 
-`fetch_pr.sh` invokes this interface internally and prints `next iteration` on
-a successful resume. Step 3.6 consumes that result; do not reconstruct the remote
-head from `FETCH_HEAD`, which the subsequent base fetch overwrites.
+`fetch_pr.sh` passes its retained selection to the resume helper and prints
+`next iteration` on success. Step 3.6 consumes that result. The base fetch
+overwrites `FETCH_HEAD`. If the selected iteration has advanced during the
+head fetch, exit 15 ends setup locally.
 
-```bash
-python3 "$SKILL_ROOT/scripts/pr_loop_state.py" resume-decision \
-  --state "$(git rev-parse --git-dir)/pr-loop/state.json" \
-  --current-head "$CURRENT_HEAD" --remote-head "$REMOTE_HEAD"
-```
-
-output is `{terminal_status, reason, next_iteration}`; only a null terminal
+Output is `{terminal_status, reason, next_iteration}`; only a null terminal
 status permits resume. malformed state exits 2 and maps to `SETUP_ERROR`.
 
 - empty history requires both heads to equal `initial_head_sha`; start iteration 1.
@@ -33,9 +28,8 @@ status permits resume. malformed state exits 2 and maps to `SETUP_ERROR`.
 - a recorded scope abort returns `SCOPE_SPLIT_RECOMMENDED`; otherwise exhausted
   iteration budget returns `MAX_ITERATIONS` before another review.
 
-checkout safety runs before scope and budget decisions. completed state is
-reinitialized by `state_init.sh`, whichever pr it was for; unfinished state for
-another pr refuses setup. an unfinished scope decision still follows
+Checkout safety runs before scope and budget decisions. For completed state
+and a different PR's unfinished state, follow the [Step 3 rules](../SKILL.md#step-3-initialize-loop-state). an unfinished scope decision still follows
 [the scope rules](pr-scope.md).
 
 ## interrupted work
@@ -65,17 +59,19 @@ set -euo pipefail
 LOOP_GIT_DIR=$(git rev-parse --git-dir)
 python3 "$SKILL_ROOT/scripts/pr_loop_state.py" select-loop --observe \
   --state "$LOOP_GIT_DIR/pr-loop/state.json" \
-  --owner "$OWNER" --repo "$REPO" --pr-number "$PR_NUMBER" | jq -c '.identity'
+  --owner "$OWNER" --repo "$REPO" --pr-number "$PR_NUMBER"
 ```
 
-Keep the printed JSON value as `LOOP_IDENTITY` across shell calls. A bound
+Keep `.identity` as `LOOP_IDENTITY` and `.iteration` as `LOOP_ITERATION`
+across shell calls. For JSON `null`, retain a null identity and no iteration. A bound
 identity includes the repository, PR number and loop generation. The legacy
-generation represents older saved state without a loop ID. Pass the retained
-value to Step 2 and keep the value it emits, if any. Step 3 resumes that exact
+generation represents older saved state without a loop ID. Pass the retained identity to Step 2 and keep any identity and iteration it emits. Step 3 resumes that exact
 unfinished loop or initializes from the explicit fresh selection (`null`).
 A different unfinished loop requires a new invocation. On success, retain
 Step 3's identity for every subsequent state write. Never derive it again
-from the state path.
+from the state path. At iteration entry, retain the completed count from the
+state used for the entry decision. Replace it with the count returned by a
+successful history append. Use that retained count for terminal operations.
 
 For Step 3, set `LOOP_SETTINGS` to a JSON object containing only explicit
 initial overrides. Set `pr_scope_mode` to the JSON string `"auto"`, `"true"` or `"false"`. Use the input names for

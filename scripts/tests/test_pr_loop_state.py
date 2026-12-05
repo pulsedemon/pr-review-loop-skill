@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import fcntl
 import io
 import json
 import os
@@ -295,48 +296,66 @@ def test_build_initial_state_rejects_missing_meta_key() -> None:
         ),
     ],
 )
-def test_main_init_state_returns_2_on_malformed_meta_json(raw, capsys) -> None:
-    rc = _main(
+def test_start_loop_rejects_malformed_meta_json(raw, monkeypatch, tmp_path, capsys) -> None:
+    monkeypatch.setenv("LOOP_IDENTITY", "null")
+    monkeypatch.setattr("pr_loop_state.subprocess.check_output", lambda *args, **kwargs: raw)
+    state = tmp_path / "state.json"
+    result = _main(
         [
-            "init-state",
+            "start-loop",
+            "--state",
+            str(state),
             "--owner",
             "o",
             "--repo",
             "r",
+            "--pr-number",
+            "42",
             "--max-iterations",
             "5",
-            "--started-at",
-            "2026-05-20T02:01:51Z",
-            "--meta-json",
-            raw,
         ]
     )
+    assert result == 2
+    assert "pr_loop_state: failed to parse meta JSON" in capsys.readouterr().err
+    assert not state.exists()
 
-    assert rc == 2
-    err = capsys.readouterr().err
-    assert "pr_loop_state: failed to parse meta JSON" in err
 
+@pytest.mark.parametrize("command", ["start-loop", "append-history", "increment-forced-adversary"])
+def test_state_publish_holds_the_shared_lock(command, monkeypatch, tmp_path) -> None:
+    state_path = tmp_path / "state.json"
+    args = [command, "--state", str(state_path)]
+    if command == "start-loop":
+        monkeypatch.setenv("LOOP_IDENTITY", "null")
 
-def test_main_init_state_returns_2_on_incomplete_meta_json(capsys) -> None:
-    rc = _main(
-        [
-            "init-state",
-            "--owner",
-            "o",
-            "--repo",
-            "r",
-            "--max-iterations",
-            "5",
-            "--started-at",
-            "2026-05-20T02:01:51Z",
-            "--meta-json",
-            '{"number":42}',
-        ]
-    )
+        def check_output(argv, **kwargs):
+            if argv[:2] == ["gh", "pr"]:
+                return json.dumps(_META)
+            return {
+                ("git", "rev-parse", "--abbrev-ref", "HEAD"): _META["headRefName"],
+                ("git", "rev-parse", "HEAD"): _META["headRefOid"],
+            }[tuple(argv)]
 
-    assert rc == 2
-    err = capsys.readouterr().err
-    assert "pr_loop_state: meta JSON missing required key(s)" in err
+        monkeypatch.setattr("pr_loop_state.subprocess.check_output", check_output)
+        args += ["--owner", "o", "--repo", "r", "--pr-number", "42", "--max-iterations", "5"]
+    else:
+        monkeypatch.setenv("LOOP_IDENTITY", '["o","r",9,null]')
+        state_path.write_text('{"owner":"o","repo":"r","pr_number":9,"iteration":0,"history":[]}')
+        if command == "append-history":
+            args += ["--input-json", json.dumps({"entry": make_history_entry()})]
+
+    replaced = []
+    original_replace = Path.replace
+
+    def checked_replace(source, target):
+        with state_path.with_name("state.lock").open("a") as contender:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        replaced.append(target)
+        return original_replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", checked_replace)
+    assert _main(args) == 0
+    assert replaced == [state_path]
 
 
 def test_build_iteration_metric_counts_findings_and_promotions() -> None:
@@ -398,10 +417,7 @@ def test_build_iteration_metric_counts_findings_and_promotions() -> None:
     }
 
     metric = build_iteration_metric(
-        state=state,
-        owner="o",
-        repo="r",
-        pr_number=9,
+        state={"owner": "o", "repo": "r", "pr_number": 9, **state},
         timestamp="2026-05-20T02:04:14Z",
     )
 
@@ -439,6 +455,9 @@ def test_build_iteration_metric_counts_findings_and_promotions() -> None:
 def test_build_iteration_metric_models_empty_when_routing_absent() -> None:
     metric = build_iteration_metric(
         state={
+            "owner": "o",
+            "repo": "r",
+            "pr_number": 9,
             "iteration": 1,
             "history": [
                 {
@@ -449,9 +468,6 @@ def test_build_iteration_metric_models_empty_when_routing_absent() -> None:
                 }
             ],
         },
-        owner="o",
-        repo="r",
-        pr_number=9,
         timestamp="2026-05-20T02:04:14Z",
     )
 
@@ -461,6 +477,9 @@ def test_build_iteration_metric_models_empty_when_routing_absent() -> None:
 def test_build_iteration_metric_models_skip_malformed_phase_entries() -> None:
     metric = build_iteration_metric(
         state={
+            "owner": "o",
+            "repo": "r",
+            "pr_number": 9,
             "iteration": 1,
             "history": [
                 {
@@ -476,9 +495,6 @@ def test_build_iteration_metric_models_skip_malformed_phase_entries() -> None:
                 }
             ],
         },
-        owner="o",
-        repo="r",
-        pr_number=9,
         timestamp="2026-05-20T02:04:14Z",
     )
 
@@ -489,6 +505,9 @@ def test_build_iteration_metric_rejects_non_dict_model_routing() -> None:
     with pytest.raises(ValueError, match="history\\[-1\\] field 'model_routing' must be an object"):
         build_iteration_metric(
             state={
+                "owner": "o",
+                "repo": "r",
+                "pr_number": 9,
                 "iteration": 1,
                 "history": [
                     {
@@ -500,9 +519,6 @@ def test_build_iteration_metric_rejects_non_dict_model_routing() -> None:
                     }
                 ],
             },
-            owner="o",
-            repo="r",
-            pr_number=9,
             timestamp="2026-05-20T02:04:14Z",
         )
 
@@ -510,10 +526,7 @@ def test_build_iteration_metric_rejects_non_dict_model_routing() -> None:
 def test_build_iteration_metric_requires_non_empty_history() -> None:
     with pytest.raises(ValueError, match="history\\[\\] is empty"):
         build_iteration_metric(
-            state={"iteration": 2, "history": []},
-            owner="o",
-            repo="r",
-            pr_number=9,
+            state={"owner": "o", "repo": "r", "pr_number": 9, "iteration": 2, "history": []},
             timestamp="2026-05-20T02:04:14Z",
         )
 
@@ -521,6 +534,9 @@ def test_build_iteration_metric_requires_non_empty_history() -> None:
 def test_build_iteration_metric_treats_explicit_nulls_as_defaults() -> None:
     metric = build_iteration_metric(
         state={
+            "owner": "o",
+            "repo": "r",
+            "pr_number": 9,
             "iteration": 2,
             "shallow_adversary_runs": None,
             "history": [
@@ -532,9 +548,6 @@ def test_build_iteration_metric_treats_explicit_nulls_as_defaults() -> None:
                 }
             ],
         },
-        owner="o",
-        repo="r",
-        pr_number=9,
         timestamp="2026-05-20T02:04:14Z",
     )
 
@@ -545,6 +558,9 @@ def test_build_iteration_metric_treats_explicit_nulls_as_defaults() -> None:
 def test_build_iteration_metric_treats_false_adversary_fields_as_absent() -> None:
     metric = build_iteration_metric(
         state={
+            "owner": "o",
+            "repo": "r",
+            "pr_number": 9,
             "iteration": 2,
             "history": [
                 {
@@ -557,9 +573,6 @@ def test_build_iteration_metric_treats_false_adversary_fields_as_absent() -> Non
                 }
             ],
         },
-        owner="o",
-        repo="r",
-        pr_number=9,
         timestamp="2026-05-20T02:04:14Z",
     )
 
@@ -570,6 +583,9 @@ def test_build_iteration_metric_rejects_wrong_nested_types() -> None:
     with pytest.raises(ValueError, match="history\\[-1\\] field 'findings' must be a list"):
         build_iteration_metric(
             state={
+                "owner": "o",
+                "repo": "r",
+                "pr_number": 9,
                 "iteration": 2,
                 "history": [
                     {
@@ -580,9 +596,6 @@ def test_build_iteration_metric_rejects_wrong_nested_types() -> None:
                     }
                 ],
             },
-            owner="o",
-            repo="r",
-            pr_number=9,
             timestamp="2026-05-20T02:04:14Z",
         )
 
@@ -894,6 +907,9 @@ def test_build_iteration_metric_rejects_bool_iteration() -> None:
     with pytest.raises(ValueError, match="non-negative integer"):
         build_iteration_metric(
             state={
+                "owner": "o",
+                "repo": "r",
+                "pr_number": 9,
                 "iteration": True,
                 "history": [
                     {
@@ -904,9 +920,6 @@ def test_build_iteration_metric_rejects_bool_iteration() -> None:
                     }
                 ],
             },
-            owner="o",
-            repo="r",
-            pr_number=9,
             timestamp="2026-05-20T02:04:14Z",
         )
 
@@ -1481,14 +1494,30 @@ def test_precommit_check_accepts_notes_and_rejects_failed_promotions(monkeypatch
     assert "addressed[0]" in capsys.readouterr().err
 
 
-def test_main_completion_marker_reads_without_schema(
+def test_completed_loop_selection_reads_without_schema(
     tmp_path, capsys, isolated_schema_path
 ) -> None:
     path = tmp_path / "state.json"
     path.write_text('{"status":"success","completed_at":"2026-08-19T00:00:00Z"}')
 
-    assert _main(["completion-marker", "--state", str(path)]) == 0
-    assert json.loads(capsys.readouterr().out) is True
+    assert (
+        _main(
+            [
+                "select-loop",
+                "--observe",
+                "--state",
+                str(path),
+                "--owner",
+                "o",
+                "--repo",
+                "r",
+                "--pr-number",
+                "9",
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out) is None
 
 
 @pytest.mark.usefixtures("selected_loop")
@@ -1502,7 +1531,14 @@ def test_main_reports_missing_schema(command, tmp_path, capsys, isolated_schema_
     args = (
         ["--input-json", json.dumps({"entry": make_history_entry()})]
         if command == "append-history"
-        else ["--terminal-status", "SUCCESS", "--timestamp", "2026-08-19T00:00:00Z"]
+        else [
+            "--iteration",
+            "0",
+            "--terminal-status",
+            "SUCCESS",
+            "--timestamp",
+            "2026-08-19T00:00:00Z",
+        ]
     )
 
     assert _main([command, "--state", str(path), *args]) == 2
@@ -2041,6 +2077,8 @@ def test_schema_crawl_failure_still_allows_setup_metric(
         _main(
             [
                 "complete-loop",
+                "--iteration",
+                "0",
                 "--state",
                 str(path),
                 "--terminal-status",
@@ -2141,6 +2179,8 @@ def test_terminal_setup_error_obeys_readable_schema(capsys, isolated_schema_path
         _main(
             [
                 "complete-loop",
+                "--iteration",
+                "0",
                 "--state",
                 str(path),
                 "--terminal-status",

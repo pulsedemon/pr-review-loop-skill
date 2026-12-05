@@ -19,9 +19,9 @@ A stale selection at Step 2 (exit 15) ends locally before routing. Apply [Step 5
 
 Use the retained `LOOP_IDENTITY` from setup. With no bound identity, report
 the terminal outcome locally. With a bound identity, run the [Step 1
-selection recipe](resume.md#loop-identity) with `LOOP_IDENTITY` set and without
-`--observe` or the final `jq`. If the selected loop is gone, completed or
-different, report locally. Use the returned `state` snapshot for the dry-run
+selection recipe](resume.md#loop-identity) with `LOOP_IDENTITY` set and
+`--iteration "$LOOP_ITERATION"` in place of `--observe`. If the selected
+loop is gone, completed, different or at a different iteration, report locally. Use the returned `state` snapshot for the dry-run
 decision and saved summary inputs. Save that snapshot to a private temporary
 file and retain its path as `SUMMARY_STATE` for rendering helpers.
 
@@ -30,11 +30,10 @@ On local-only exits with matching state, including a dry run that ends with a sc
 Writing completion before a required comment can lose that comment on resume.
 
 ```bash
-LOOP_IDENTITY="$LOOP_IDENTITY" TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"
+LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"
 ```
 
-The helper checks the retained identity and unfinished marker under the state
-lock. If they match, it builds the rollup, records the completion timestamp
+The helper checks the retained identity and iteration under the state lock. If they match, it builds the rollup, records the completion timestamp
 and appends the metric under that lock. If it fails, log the diagnostic and
 continue reporting the result.
 
@@ -125,7 +124,17 @@ Each iteration bullet describes that iteration's merged review result from its `
 
 Pick the CI sentence from this iteration's `ci_status`: `"success"` renders `CI is green.`; `"skipped"` renders `No CI checks were found on this PR.` `SUCCESS` is reachable with `ci_status: "skipped"` when `ci_wait.sh` exits 4 (no checks ever registered), so claiming green there would assert a check that never ran.
 
-One more case renders the same neutral sentence: `ci_wait.sh` also exits 0 when every registered check has bucket `skipping` (its exit-0 contract is "all checks passed **or only skipped**"), which records `ci_status: "success"`. Read the buckets from the private `CI_SNAPSHOT` retained by §4d.1. If none is `pass`, use the neutral sentence.
+`ci_wait.sh` also exits 0 when every registered check has bucket `skipping` (all checks passed or only skipped). With `ci_status: "success"`, read the buckets from the private `CI_SNAPSHOT` retained by §4d.1.
+
+```bash
+set -e
+HAS_PASS=$(jq -r 'any(.[]; .bucket == "pass")' "$CI_SNAPSHOT")
+if [[ "$HAS_PASS" == true ]]; then
+  printf '%s\n' 'CI is green.'
+else
+  printf '%s\n' 'All CI checks were skipped.'
+fi
+```
 
 ## Template: not merge-ready (every other status that posts a comment)
 

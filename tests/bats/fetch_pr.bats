@@ -44,6 +44,9 @@ prepare_resume() {
     case "$1" in
       fetch)
         if [[ "${FETCH_TEST_FETCH_FAIL:-}" == true ]]; then exit 1; fi
+        if [[ -n "${FETCH_TEST_NEW_STATE:-}" ]]; then
+          cp "$FETCH_TEST_NEW_STATE" .git/pr-loop/state.json
+        fi
         if [[ -f .git/moved-remote ]]; then
           cp .git/moved-remote .git/FETCH_HEAD
         else
@@ -299,12 +302,23 @@ prepare_resume() {
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 
-@test "resume rejects a fractional JSON representation of the history iteration" {
+@test "resume rejects a float in the saved history iteration" {
   prepare_resume
   printf '{"owner":"owner","repo":"repo","pr_number":1,"head_branch":"feature","max_iterations":2,"iteration":1,"history":[{"iteration":1.0,"head_sha_after":"%s"}]}\n' \
     "$FETCH_TEST_REMOTE" > .git/pr-loop/state.json
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 8 && "$output" == *"latest history iteration must match"* ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
+@test "an iteration recorded during the head fetch ends setup locally" {
+  prepare_resume
+  export FETCH_TEST_NEW_STATE="${BATS_TEST_TMPDIR}/new-state.json"
+  jq '.iteration = 1 | .history = [{iteration:1,head_sha_after:.initial_head_sha}]' \
+    .git/pr-loop/state.json >"$FETCH_TEST_NEW_STATE"
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 15 && "$output" == *"selected loop advanced during resume"* ]]
+  cmp "$FETCH_TEST_NEW_STATE" .git/pr-loop/state.json
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 

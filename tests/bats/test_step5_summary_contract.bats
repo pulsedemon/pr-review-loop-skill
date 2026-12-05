@@ -190,10 +190,10 @@ EOF
   synthesis=$(_cached_section synthesis.md "## Promotion paths")
   grep -Fq 'For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting.' <<<"$contract"
   grep -Fq 'Use the retained `LOOP_IDENTITY` from setup.' <<<"$summary"
-  grep -Fq 'different, report locally. Use the returned `state` snapshot' <<<"$summary"
+  grep -Fq 'at a different iteration, report locally. Use the returned `state` snapshot' <<<"$summary"
   local recipe
   recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Terminal metric write (mandatory)")
-  grep -Fxq 'LOOP_IDENTITY="$LOOP_IDENTITY" TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"' <<<"$recipe"
+  grep -Fxq 'LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"' <<<"$recipe"
   [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return.' ]]
   grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
   grep -Fq 'If any command fails, pass its exit code and captured stderr to Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"
@@ -451,11 +451,18 @@ EOF
 }
 
 @test "step5 routing covers the all-skipped CI case, not just no-checks" {
-  # ci_wait.sh exits 0 when every check concluded as `skip`, recording
-  # ci_status "success". Routing on that alone renders "CI is green." for
-  # checks that never ran, the same false claim the exit-4 rule removes.
-  grep -qF 'only skipped' "${REPO_ROOT}/docs/step5-summary.md"
-  grep -qF 'private `CI_SNAPSHOT`' "${REPO_ROOT}/docs/step5-summary.md"
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  local recipe snapshot="${BATS_TEST_TMPDIR}/ci.json"
+  recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Template: ready to merge (internal status SUCCESS)")
+  printf '%s\n' '[{"bucket":"pass"}]' >.git/pr-loop/last_ci_status.json
+  printf '%s\n' '[{"bucket":"skipping"}]' >"$snapshot"
+  CI_SNAPSHOT="$snapshot" run bash -c "$recipe"
+  [[ "$status" -eq 0 && "$output" == "All CI checks were skipped." ]]
+
+  printf '%s\n' '[{"bucket":"skipping"},{"bucket":"pass"}]' >"$snapshot"
+  CI_SNAPSHOT="$snapshot" run bash -c "$recipe"
+  [[ "$status" -eq 0 && "$output" == "CI is green." ]]
 }
 
 @test "the commit step requires validation of the final addressed array" {
@@ -499,10 +506,39 @@ EOF
   run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
   [[ "$status" -eq 0 ]]
   jq -e '.shallow_adversary_runs == 1' .git/pr-loop/state.json
+
+  local cap
+  cap=$(jq -r '.properties.shallow_adversary_runs.maximum' "${REPO_ROOT}/templates/state.schema.json")
+  jq --argjson before "$((cap - 1))" '.shallow_adversary_runs = $before' .git/pr-loop/state.json > state-before-cap.json
+  cp state-before-cap.json .git/pr-loop/state.json
+  run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
+  [[ "$status" -eq 0 ]]
+  jq -e --argjson cap "$cap" '.shallow_adversary_runs == $cap' .git/pr-loop/state.json
+  cp .git/pr-loop/state.json state-at-cap.json
+  run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
+  [[ "$status" -eq 2 && "$output" == *"cannot increment shallow_adversary_runs"* ]]
+  cmp state-at-cap.json .git/pr-loop/state.json
 }
 
 @test "the summary finding recipe consumes the retained snapshot" {
-  local recipe
-  recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Carrying open suggestions and nits")
-  grep -Fq 'collect_open_findings.py" --state "$SUMMARY_STATE"' <<<"$recipe"
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  local state=.git/pr-loop/state.json
+  cat >"$state" <<'JSON'
+{"owner":"o","repo":"r","pr_number":9,"loop_id":"selected","iteration":1,"dry_run":true,"history":[{"iteration":1,"findings_recorded":true,"findings":[{"reviewer":"tests","severity":"nit","scope":"in_scope","file":"src/x","line":1,"summary":"original finding"}]}]}
+JSON
+  local selection recipe snapshot="${BATS_TEST_TMPDIR}/summary-state.json"
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/resume.md" "## Loop identity")
+  selection=$(env -u LOOP_IDENTITY SKILL_ROOT="$REPO_ROOT" OWNER=o REPO=r PR_NUMBER=9 bash -c "$recipe")
+  jq -e '.identity == ["o","r",9,"selected"] and .iteration == 1' <<<"$selection"
+  [[ "$(env -u LOOP_IDENTITY SKILL_ROOT="$REPO_ROOT" OWNER=o REPO=r PR_NUMBER=99 bash -c "$recipe")" == null ]]
+  LOOP_IDENTITY=$(jq -c .identity <<<"$selection") python3 "${SCRIPTS}/pr_loop_state.py" select-loop \
+    --state "$state" --owner o --repo r --pr-number 9 --iteration 1 | jq '.state' >"$snapshot"
+  jq '.loop_id = "replacement" | .dry_run = false | .history[0].findings[0].summary = "replacement finding"' "$snapshot" >"$state"
+
+  recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Carrying open suggestions and nits" | sed -n 's/^  | //p')
+  run env SKILL_ROOT="$REPO_ROOT" SUMMARY_STATE="$snapshot" bash -c "$recipe" <<<'{"iteration":1}'
+  [[ "$status" -eq 0 ]]
+  jq -e '.nits | map(.summary) == ["original finding"]' <<<"$output"
+  jq -e '.dry_run == true' "$snapshot"
 }

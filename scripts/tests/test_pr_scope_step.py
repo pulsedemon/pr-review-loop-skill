@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 from pathlib import Path
 
@@ -834,6 +835,9 @@ def test_persist_pr_scope_outcome_restores_state_if_pr_scope_replace_fails(
     calls: list[tuple[Path, Path]] = []
 
     def failing_replace(self: Path, target: Path) -> Path:
+        with state_path.with_name("state.lock").open("a") as contender:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
         calls.append((self, target))
         if target == pr_scope_path:
             raise OSError("simulated pr_scope replace failure")

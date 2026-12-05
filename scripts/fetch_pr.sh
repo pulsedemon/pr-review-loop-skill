@@ -101,6 +101,7 @@ IDENTITY=$(jq -c '.identity' <<<"$SELECTION")
 echo "Loop identity: $IDENTITY"
 RESUMING=false
 if [[ "$IDENTITY" != null ]]; then
+  echo "Loop iteration: $(jq -r '.iteration' <<<"$SELECTION")"
   if ! RECORDED_BRANCH=$(jq -er '.state.head_branch | select(type == "string" and length > 0)' <<<"$SELECTION"); then
     echo "error: state has no recorded head branch" >&2
     exit 8
@@ -132,8 +133,14 @@ if [[ "$RESUMING" == true ]]; then
     REMOTE_HEAD=$(git rev-parse --verify FETCH_HEAD 2>/dev/null || true)
   fi
   DECISION=$(python3 "${HERE}/pr_loop_state.py" resume-decision \
-    --state - --current-head "$(git rev-parse HEAD)" \
-    --remote-head "$REMOTE_HEAD" <<<"$SELECTION") || exit 8
+    --state - --live-state "${GIT_DIR}/pr-loop/state.json" \
+    --current-head "$(git rev-parse HEAD)" --remote-head "$REMOTE_HEAD" <<<"$SELECTION") || {
+    result=$?
+    if [[ "$result" == 15 ]]; then
+      exit 15
+    fi
+    exit 8
+  }
   TERMINAL_STATUS=$(jq -r '.terminal_status // empty' <<<"$DECISION")
   if [[ -n "$TERMINAL_STATUS" ]]; then
     echo "$TERMINAL_STATUS: $(jq -r '.reason' <<<"$DECISION")" >&2

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # write_terminal_metric.sh: complete the selected loop and append its rollup.
 #
-# Env: LOOP_IDENTITY from setup and TERMINAL_STATUS (e.g. SUCCESS).
-# Exit 0 completes the selected loop or skips a stale or completed loop.
+# Env: LOOP_IDENTITY, LOOP_ITERATION for the terminal decision, and TERMINAL_STATUS.
+# Exit 0 completes the selected iteration or skips a stale or completed selection.
 # Exit 2 reports invalid input or state. An append failure leaves completion recorded.
 set -euo pipefail
 
@@ -12,6 +12,10 @@ if [[ -z "${TERMINAL_STATUS:-}" ]]; then
 fi
 if [[ -z "${LOOP_IDENTITY+x}" ]]; then
   echo "write_terminal_metric: LOOP_IDENTITY is required. Reload the skill or restart the host." >&2
+  exit 2
+fi
+if ! [[ "${LOOP_ITERATION:-}" =~ ^(0|[1-9][0-9]*)$ ]]; then
+  echo "write_terminal_metric: LOOP_ITERATION must be a non-negative integer" >&2
   exit 2
 fi
 
@@ -24,4 +28,5 @@ if [[ ! -d "${STATE%/*}" ]]; then
 fi
 STAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 exec python3 "${HERE}/pr_loop_state.py" complete-loop \
-  --state "$STATE" --terminal-status "$TERMINAL_STATUS" --timestamp "$STAMP"
+  --state "$STATE" --iteration "$LOOP_ITERATION" \
+  --terminal-status "$TERMINAL_STATUS" --timestamp "$STAMP"
