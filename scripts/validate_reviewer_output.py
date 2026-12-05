@@ -19,6 +19,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
 from referencing import Registry
 from referencing.exceptions import Unresolvable
+from referencing.jsonschema import DRAFT202012
 
 REPO = Path(__file__).resolve().parent.parent
 SCHEMA_PATH = REPO / "reviewers" / "output.schema.json"
@@ -81,7 +82,21 @@ def load_validator() -> Draft202012Validator:
     items = paths.get("items") if isinstance(paths, dict) and paths.get("type") == "array" else None
     if not isinstance(items, dict) or items.get("type") != "string":
         raise ValueError("schema must define evidence.files_read as an array of strings")
-    return Draft202012Validator(schema, registry=Registry())
+    resource = DRAFT202012.create_resource(schema)
+    registry = Registry().with_resource(schema_id, resource)
+    # instance validation skips the findings item rule on an empty approval.
+    pending = [(resource, registry.resolver(schema_id))]
+    try:
+        while pending:
+            node, resolver = pending.pop()
+            if isinstance(node.contents, dict):
+                for keyword in ("$ref", "$dynamicRef"):
+                    if keyword in node.contents:
+                        resolver.lookup(node.contents[keyword])
+            pending.extend((child, resolver.in_subresource(child)) for child in node.subresources())
+    except (Unresolvable, RecursionError) as exc:
+        raise ValueError(f"cannot resolve response schema: {exc}") from exc
+    return Draft202012Validator(schema, registry=registry)
 
 
 def main() -> int:
