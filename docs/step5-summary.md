@@ -4,7 +4,7 @@ This document owns final-summary routing and rendering. [Step 5 in `SKILL.md`](.
 
 ## Terminal-status routing
 
-Apply [Step 5's dry-run rule](../SKILL.md#step-5-post-final-summary-comment) before choosing a comment template.
+A stale selection at Step 2 (exit 15) ends locally before routing. Apply [Step 5's snapshot and dry-run rules](../SKILL.md#step-5-post-final-summary-comment) before choosing a comment template.
 
 | Status | PR comment template |
 | --- | --- |
@@ -125,7 +125,7 @@ Each iteration bullet describes that iteration's merged review result from its `
 
 Pick the CI sentence from this iteration's `ci_status`: `"success"` renders `CI is green.`; `"skipped"` renders `No CI checks were found on this PR.` `SUCCESS` is reachable with `ci_status: "skipped"` when `ci_wait.sh` exits 4 (no checks ever registered), so claiming green there would assert a check that never ran.
 
-One more case renders the same neutral sentence: `ci_wait.sh` also exits 0 when every registered check has bucket `skipping` (its exit-0 contract is "all checks passed **or only skipped**"), which records `ci_status: "success"`. Before rendering green, read the buckets it wrote to `<git-dir>/pr-loop/last_ci_status.json`; if none is `pass`, use the neutral sentence.
+One more case renders the same neutral sentence: `ci_wait.sh` also exits 0 when every registered check has bucket `skipping` (its exit-0 contract is "all checks passed **or only skipped**"), which records `ci_status: "success"`. Read the buckets from the private `CI_SNAPSHOT` retained by §4d.1. If none is `pass`, use the neutral sentence.
 
 ## Template: not merge-ready (every other status that posts a comment)
 

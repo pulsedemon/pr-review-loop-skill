@@ -9,9 +9,11 @@ setup() {
   export REAL_JQ
   make_tmp_repo
   git switch -qc feature
+  export FIXTURE_PR_HEAD
+  FIXTURE_PR_HEAD=$(git rev-parse HEAD)
   export LOOP_IDENTITY=null
   stub_cmd gh 'cat <<JSON
-{"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feature","baseRefName":"main","headRefOid":"deadbeef","body":"","isDraft":false}
+{"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feature","baseRefName":"main","headRefOid":"$FIXTURE_PR_HEAD","body":"","isDraft":false}
 JSON'
 }
 
@@ -25,7 +27,7 @@ JSON'
 
 @test "fresh init persists pr_author from gh metadata" {
   stub_cmd gh 'cat <<JSON
-{"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feature","baseRefName":"main","headRefOid":"deadbeef","body":"","isDraft":false,"author":{"login":"alice"}}
+{"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feature","baseRefName":"main","headRefOid":"$FIXTURE_PR_HEAD","body":"","isDraft":false,"author":{"login":"alice"}}
 JSON'
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
@@ -48,10 +50,12 @@ JSON'
 @test "resume same PR is idempotent" {
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
+  cp .git/pr-loop/state.json "${BATS_TEST_TMPDIR}/original"
   LOOP_IDENTITY=$(jq -c '[.owner,.repo,.pr_number,.loop_id]' .git/pr-loop/state.json) \
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"already exists"* ]]
+  cmp .git/pr-loop/state.json "${BATS_TEST_TMPDIR}/original"
 }
 
 @test "resume same PR exits 0 even when gh pr view fails" {
@@ -69,6 +73,8 @@ JSON'
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
   local state=".git/pr-loop/state.json"
+  local first_loop_id
+  first_loop_id=$(jq -r .loop_id "$state")
   jq '.status = "success" | .iteration = 3 | .completed_at = "2026-09-10T17:00:00Z"' "$state" > "$state.tmp" && mv "$state.tmp" "$state"
   echo '{}' > .git/pr-loop/pr-scope.json
   run bash "${SCRIPTS}/state_init.sh" o r 42
@@ -76,6 +82,7 @@ JSON'
   [[ "$output" == *"completed"* ]]
   [[ "$output" != *"already exists"* ]]
   [[ "$(jq -r .status "$state")" == "running" ]]
+  [[ "$(jq -r .loop_id "$state")" != "$first_loop_id" ]]
   [[ "$(jq -r .iteration "$state")" == "0" ]]
   [[ "$(jq -r '.completed_at // empty' "$state")" == "" ]]
   [[ ! -f .git/pr-loop/pr-scope.json ]]
@@ -136,7 +143,7 @@ JSON'
   jq '.status = "success" | .iteration = 3 | .completed_at = "2026-09-10T17:00:00Z"' "$state" > "$state.tmp" && mv "$state.tmp" "$state"
   echo '{}' > .git/pr-loop/pr-scope.json
   stub_cmd gh 'cat <<JSON
-{"number":99,"title":"Other","url":"https://github.com/o/r/pull/99","headRefName":"other","baseRefName":"main","headRefOid":"cafef00d","body":"","isDraft":false}
+{"number":99,"title":"Other","url":"https://github.com/o/r/pull/99","headRefName":"other","baseRefName":"main","headRefOid":"$FIXTURE_PR_HEAD","body":"","isDraft":false}
 JSON'
   git switch -qc other
   run bash "${SCRIPTS}/state_init.sh" o r 99
@@ -315,7 +322,7 @@ JSON'
 }
 
 @test "initial settings publish with the new identity and resume keeps them" {
-  LOOP_SETTINGS='{"approvers_required":"tests,correctness","suggestion_promotion_threshold":3}' \
+  LOOP_SETTINGS='{"approvers_required":"tests,correctness","suggestion_promotion_threshold":3.0,"max_new_loc":1327.0}' \
     run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
   local state=.git/pr-loop/state.json
@@ -326,6 +333,16 @@ JSON'
     (.loop_id | length) > 0 and .approvers_required_list == ["tests","correctness"] and
     .suggestion_promotion_threshold == 3
   ' "$state"
+
+  python3 - "$state" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+state = json.loads(Path(sys.argv[1]).read_text())
+assert type(state["suggestion_promotion_threshold"]) is int
+assert type(state["max_new_loc"]) is int and state["max_new_loc"] == 1327
+PYTHON
 
   LOOP_IDENTITY="$identity" LOOP_SETTINGS='{"suggestion_promotion_threshold":8}' \
     run bash "${SCRIPTS}/state_init.sh" o r 42
@@ -342,7 +359,7 @@ JSON'
     : > "$LOCK_TEST_READY"
     read -r release
     cat <<JSON
-{"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feature","baseRefName":"main","headRefOid":"deadbeef"}
+{"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feature","baseRefName":"main","headRefOid":"$FIXTURE_PR_HEAD"}
 JSON
   '
 
@@ -417,5 +434,12 @@ PY
 @test "fresh init rejects duplicate required approvers" {
   LOOP_SETTINGS='{"approvers_required":"tests,tests"}' run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 2 && "$output" == *"must name distinct panel reviewers"* ]]
+  [[ ! -e .git/pr-loop/state.json ]]
+}
+
+@test "fresh init rejects a local commit absent from the pr" {
+  git commit -q --allow-empty -m "local commit"
+  run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 5 && "$output" == *"checkout head differs from the pr head"* ]]
   [[ ! -e .git/pr-loop/state.json ]]
 }

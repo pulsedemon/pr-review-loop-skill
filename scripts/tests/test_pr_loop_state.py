@@ -1492,7 +1492,7 @@ def test_main_completion_marker_reads_without_schema(
 
 
 @pytest.mark.usefixtures("selected_loop")
-@pytest.mark.parametrize("command", ["append-history", "terminal-metric"])
+@pytest.mark.parametrize("command", ["append-history", "complete-loop"])
 def test_main_reports_missing_schema(command, tmp_path, capsys, isolated_schema_path) -> None:
     path = tmp_path / "state.json"
     original = (
@@ -2019,6 +2019,7 @@ def test_schema_reports_duplicate_resource_ids(monkeypatch, capsys, isolated_sch
     assert "/$defs/second" in error
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_schema_crawl_failure_still_allows_setup_metric(
     monkeypatch, capsys, isolated_schema_path
 ) -> None:
@@ -2034,10 +2035,12 @@ def test_schema_crawl_failure_still_allows_setup_metric(
 
     path = isolated_schema_path.with_name("state.json")
     path.write_text('{"owner":"o","repo":"r","pr_number":9,"iteration":0,"history":[]}')
+    records = []
+    monkeypatch.setattr("pr_loop_state.append_record", lambda record: records.append(record) or 0)
     assert (
         _main(
             [
-                "terminal-metric",
+                "complete-loop",
                 "--state",
                 str(path),
                 "--terminal-status",
@@ -2048,7 +2051,7 @@ def test_schema_crawl_failure_still_allows_setup_metric(
         )
         == 0
     )
-    assert json.loads(capsys.readouterr().out)["terminal_status"] == "SETUP_ERROR"
+    assert records[0]["terminal_status"] == "SETUP_ERROR"
 
 
 @pytest.mark.usefixtures("selected_loop")
@@ -2126,6 +2129,7 @@ def test_append_reports_invalid_panel_schema(
     assert path.read_text() == original
 
 
+@pytest.mark.usefixtures("selected_loop")
 def test_terminal_setup_error_obeys_readable_schema(capsys, isolated_schema_path) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
     schema["properties"]["status"]["enum"].remove("setup_error")
@@ -2136,7 +2140,7 @@ def test_terminal_setup_error_obeys_readable_schema(capsys, isolated_schema_path
     assert (
         _main(
             [
-                "terminal-metric",
+                "complete-loop",
                 "--state",
                 str(path),
                 "--terminal-status",

@@ -119,7 +119,7 @@ EOF
   local section status
   section=$(_step5_section)
   grep -Fq 'Run Step 5 on every terminal status.' <<<"$section"
-  grep -Fq 'With the effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one.' <<<"$section"
+  grep -Fq 'With a matching unfinished snapshot and effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one.' <<<"$section"
   [[ "$(_summary_routing_instruction SUCCESS)" == 'Ready-to-merge template' ]]
   for status in MAX_ITERATIONS NO_PROGRESS TESTS_REGRESSED CI_STUCK EXTERNAL_PUSH; do
     [[ "$(_summary_routing_instruction "$status")" == 'Needs-attention template' ]]
@@ -173,7 +173,7 @@ EOF
   section=$(_step5_section)
   summary=$(_summary_routing_instruction "DRY_RUN_COMPLETE")
   grep -Fq 'Before routing, read `dry_run` and summary inputs from the [matching unfinished snapshot](docs/step5-summary.md#terminal-metric-write-mandatory), including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field.' <<<"$section"
-  grep -Eq '^Run Step 5 on every terminal status\..* With the effective `dry_run=true`, make no PR writes\..* With the effective `dry_run=false`, post one PR summary comment when the \[routing table\]' <<<"$section"
+  grep -Eq '^Run Step 5 on every terminal status\..* With the effective `dry_run=true`, make no PR writes\..* With a matching unfinished snapshot and effective `dry_run=false`, post one PR summary comment when the \[routing table\]' <<<"$section"
   grep -Fq 'Report the outcome and any collected findings locally, including partial partitions for an incomplete review.' <<<"$section"
   grep -Fq 'On a dry-run `SCOPE_SPLIT_RECOMMENDED` exit, report the saved split recommendation and remaining work from `pr_scope` in the session.' <<<"$section"
   [[ "$summary" == 'No PR comment. Report all partitions from [§4c](../SKILL.md#4c-synthesize) in the session and return. §4c already recorded the findings through §4i'\''s no-commit path and skipped comment disposition and replies.' ]]
@@ -455,7 +455,7 @@ EOF
   # ci_status "success". Routing on that alone renders "CI is green." for
   # checks that never ran, the same false claim the exit-4 rule removes.
   grep -qF 'only skipped' "${REPO_ROOT}/docs/step5-summary.md"
-  grep -qF 'last_ci_status.json' "${REPO_ROOT}/docs/step5-summary.md"
+  grep -qF 'private `CI_SNAPSHOT`' "${REPO_ROOT}/docs/step5-summary.md"
 }
 
 @test "the commit step requires validation of the final addressed array" {

@@ -9,7 +9,7 @@
 #      a state validation error from pr_loop_state.py
 #   3  missing dependency (jq not on PATH)
 #   4  not inside a git repo
-#   5  state file is invalid, or no longer matches the setup selection
+#   5  invalid or stale state, or checkout branch or head differs from the pr
 #   6  helper scripts/_adversary_caps.sh missing/unreadable or failed to
 #      source (e.g., its preset-value guard tripped because ADVERSARY_CAP
 #      was preset to a conflicting value), OR ADVERSARY_CAP

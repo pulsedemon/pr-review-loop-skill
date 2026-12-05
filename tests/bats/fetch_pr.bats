@@ -299,6 +299,15 @@ prepare_resume() {
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 
+@test "resume rejects a fractional JSON representation of the history iteration" {
+  prepare_resume
+  printf '{"owner":"owner","repo":"repo","pr_number":1,"head_branch":"feature","max_iterations":2,"iteration":1,"history":[{"iteration":1.0,"head_sha_after":"%s"}]}\n' \
+    "$FETCH_TEST_REMOTE" > .git/pr-loop/state.json
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 8 && "$output" == *"latest history iteration must match"* ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
 @test "routes exhausted resume to max iterations before checkout" {
   prepare_resume
   jq '.iteration = 2 | .history = [

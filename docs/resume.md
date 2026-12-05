@@ -78,7 +78,7 @@ Step 3's identity for every subsequent state write. Never derive it again
 from the state path.
 
 For Step 3, set `LOOP_SETTINGS` to a JSON object containing only explicit
-initial overrides. Use `pr_scope_mode` for `pr_scope`, and the input names for
+initial overrides. Set `pr_scope_mode` to the JSON string `"auto"`, `"true"` or `"false"`. Use the input names for
 `max_new_loc`, `approvers_required`, `suggestion_promotion_threshold`,
 `adversary_promotion`, `adversary_solo_promotion` and
 `adversary_panel_visibility`. Use `{}` when there are no overrides.

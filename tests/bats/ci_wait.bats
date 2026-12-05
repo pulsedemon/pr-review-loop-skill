@@ -15,7 +15,20 @@ setup() {
 @test "skipped checks use the GitHub CLI skipping bucket" {
   stub_cmd gh 'echo "[{\"name\":\"build\",\"state\":\"SKIPPED\",\"bucket\":\"skipping\",\"link\":\"\"}]"'
   run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
-  [[ "$status" -eq 0 && "$output" == *"total=1 pending=0 failed=0"* ]]
+  [[ "$status" -eq 0 && "$output" == *"all checks were skipped"* ]]
+}
+
+@test "a private ci snapshot survives a later wait in the same checkout" {
+  local snapshot="${BATS_TEST_TMPDIR}/first-ci.json"
+  stub_cmd gh 'echo "[{\"name\":\"first\",\"bucket\":\"skipping\"}]"'
+  CI_SNAPSHOT="$snapshot" run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 0 ]]
+
+  stub_cmd gh 'echo "[{\"name\":\"second\",\"bucket\":\"pass\"}]"'
+  run bash "${SCRIPTS}/ci_wait.sh" 43 5 1
+  [[ "$status" -eq 0 ]]
+  jq -e '.[0] == {"name":"first","bucket":"skipping"}' "$snapshot"
+  jq -e '.[0] == {"name":"second","bucket":"pass"}' .git/pr-loop/last_ci_status.json
 }
 
 @test "any failed check returns 1" {

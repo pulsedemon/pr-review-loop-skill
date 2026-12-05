@@ -10,7 +10,11 @@ promote() {
 @test "fresh state keeps agreement endorsement and anchored solo suggestions nonblocking" {
   make_tmp_repo
   git switch -qc feat/x
-  stub_cmd gh 'printf "%s\n" '\''{"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feat/x","baseRefName":"main","headRefOid":"abc"}'\'''
+  export FIXTURE_PR_HEAD
+  FIXTURE_PR_HEAD=$(git rev-parse HEAD)
+  stub_cmd gh 'cat <<JSON
+{"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feat/x","baseRefName":"main","headRefOid":"$FIXTURE_PR_HEAD"}
+JSON'
   LOOP_IDENTITY=null run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
   printf '%s\n' 'value = 1' > sample.py

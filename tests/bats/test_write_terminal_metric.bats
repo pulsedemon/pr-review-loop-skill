@@ -320,20 +320,22 @@ EOF
   local metrics=.git/pr-loop/metrics.jsonl
   local old='["o","r",9,"old"]' current='["o","r",9,"replacement"]'
   cat > "$state" <<'JSON'
-{"owner":"o","repo":"r","pr_number":9,"loop_id":"replacement","max_iterations":15,"iteration":0,"status":"running","history":[]}
+{"owner":"o","repo":"r","pr_number":9,"loop_id":"replacement","max_iterations":15,"iteration":1,"status":"running","history":[{"ci_status":"success"}]}
 JSON
   cp "$state" "${BATS_TEST_TMPDIR}/expected"
   printf '%s\n' '{"kind":"terminal","pr":"o/r#9","terminal_status":"NO_PROGRESS"}' > "$metrics"
 
   LOOP_IDENTITY="$old" TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
   [[ "$status" -eq 0 ]]
-  LOOP_IDENTITY="$old" OWNER=o REPO=r PR_NUMBER=9 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  LOOP_IDENTITY="$old" ITERATION=1 run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 0 ]]
   LOOP_IDENTITY="$old" run python3 "${SCRIPTS}/pr_loop_state.py" increment-forced-adversary --state "$state"
   [[ "$status" -eq 2 && "$output" == *"no longer the matching unfinished loop"* ]]
   cmp "$state" "${BATS_TEST_TMPDIR}/expected"
   jq -se 'length == 1 and .[0].terminal_status == "NO_PROGRESS"' "$metrics"
 
+  LOOP_IDENTITY="$current" ITERATION=1 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  [[ "$status" -eq 0 ]]
   LOOP_IDENTITY="$current" run python3 "${SCRIPTS}/pr_loop_state.py" increment-forced-adversary --state "$state"
   [[ "$status" -eq 0 ]]
   for attempt in 1 2; do
@@ -341,7 +343,7 @@ JSON
     [[ "$status" -eq 0 ]]
   done
   jq -e '.status == "success" and has("completed_at") and .shallow_adversary_runs == 1' "$state"
-  jq -se 'map(.terminal_status) == ["NO_PROGRESS", "SUCCESS"]' "$metrics"
+  jq -se '[.[] | select(.kind == "terminal") | .terminal_status] == ["NO_PROGRESS", "SUCCESS"] and [.[] | select(.kind == "iteration") | .iteration] == [1]' "$metrics"
 }
 
 @test "a non-finite metric is rejected after recording completion" {

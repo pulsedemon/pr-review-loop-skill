@@ -1298,7 +1298,11 @@ def _select_loop(args: argparse.Namespace) -> int:
             raise StateValidationError(f"{args.state} holds an unfinished loop for a different pr")
     if expected is not None and expected != identity:
         raise LoopConflict("selected loop changed before repository setup")
-    return print_json({"identity": identity, "state": state} if identity is not None else None)
+    if identity is None:
+        return print_json(None)
+    if args.observe:
+        return print_json({"identity": identity})
+    return print_json({"identity": identity, "state": state})
 
 
 def _apply_initial_settings(state: dict[str, Any], raw: str) -> None:
@@ -1318,6 +1322,8 @@ def _apply_initial_settings(state: dict[str, Any], raw: str) -> None:
         schema = _schema_at(f"/properties/{key}")
         if value is None or not Draft202012Validator(schema).is_valid(value):
             raise StateValidationError(f"invalid initial review setting: {key}")
+        if key in {"max_new_loc", "suggestion_promotion_threshold"}:
+            settings[key] = int(value)
     approvers = settings.get("approvers_required", "all")
     if approvers != "all":
         names = [name.strip() for name in approvers.split(",")]
@@ -1396,6 +1402,9 @@ def _start_loop(args: argparse.Namespace) -> int:
         )
         if _current_branch() != initialized["head_branch"]:
             raise LoopConflict("the checkout changed before state initialization")
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        if head != initialized["initial_head_sha"]:
+            raise LoopConflict("the checkout head differs from the pr head")
         _apply_initial_settings(initialized, os.environ.get("LOOP_SETTINGS", "{}"))
         if state is not None:
             print(
@@ -1441,14 +1450,15 @@ def _record_loop_metric(args: argparse.Namespace) -> int:
         if not _matches_loop(state, expected):
             return 0
         if args.command == "record-iteration-metric":
-            if loop_identity(state)[:3] != [args.owner, args.repo, args.pr_number]:
-                raise StateValidationError("metric pr does not match LOOP_IDENTITY")
+            if _validated_iteration(state, require_present=True) != args.iteration:
+                return 0
+            owner, repo, pr_number = expected[:3]
             return append_record(
                 build_iteration_metric(
                     state=state,
-                    owner=args.owner,
-                    repo=args.repo,
-                    pr_number=args.pr_number,
+                    owner=owner,
+                    repo=repo,
+                    pr_number=pr_number,
                     timestamp=args.timestamp,
                 )
             )
@@ -1466,6 +1476,13 @@ def _record_loop_metric(args: argparse.Namespace) -> int:
 
 def _write_loop_update(args: argparse.Namespace) -> int:
     expected = selected_identity()
+    if args.command == "append-history":
+        payload = _load_append_json_arg(args.input_json, "append input")
+        if not isinstance(payload, dict):
+            raise StateValidationError("append input JSON must be an object")
+        entry = payload.get("entry")
+        if not isinstance(entry, dict):
+            raise StateValidationError("history entry JSON must be an object")
     with state_lock(args.state):
         state = load_state(args.state)
         require_current_loop(state, expected)
@@ -1477,12 +1494,6 @@ def _write_loop_update(args: argparse.Namespace) -> int:
                 raise StateValidationError(f"cannot increment {field} at {count!r}")
             state[field] = count + 1
         else:
-            payload = _load_append_json_arg(args.input_json, "append input")
-            if not isinstance(payload, dict):
-                raise StateValidationError("append input JSON must be an object")
-            entry = payload.get("entry")
-            if not isinstance(entry, dict):
-                raise StateValidationError("history entry JSON must be an object")
             state = append_history_entry(
                 state=state,
                 entry=entry,
@@ -1490,7 +1501,7 @@ def _write_loop_update(args: argparse.Namespace) -> int:
                 comment_updates=payload.get("comment_updates"),
             )
         write_state_file(args.state, state)
-        return print_json(state)
+    return print_json(state)
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -1521,21 +1532,17 @@ def _main(argv: list[str] | None = None) -> int:
     checkout_parser.add_argument("--pr-number", required=True, type=int)
     checkout_parser.add_argument("--head-branch", required=True)
 
-    for command in ("iteration-metric", "record-iteration-metric"):
-        iteration_parser = subparsers.add_parser(command)
-        iteration_parser.add_argument("--state", required=True)
-        iteration_parser.add_argument("--owner", required=True)
-        iteration_parser.add_argument("--repo", required=True)
-        iteration_parser.add_argument("--pr-number", required=True, type=int)
-        iteration_parser.add_argument("--timestamp", required=True)
-        iteration_parser.set_defaults(script_name="write_iteration_metric")
+    iteration_parser = subparsers.add_parser("record-iteration-metric")
+    iteration_parser.add_argument("--state", required=True)
+    iteration_parser.add_argument("--iteration", required=True, type=int)
+    iteration_parser.add_argument("--timestamp", required=True)
+    iteration_parser.set_defaults(script_name="write_iteration_metric")
 
-    for command in ("terminal-metric", "complete-loop"):
-        terminal_parser = subparsers.add_parser(command)
-        terminal_parser.add_argument("--state", required=True)
-        terminal_parser.add_argument("--terminal-status", required=True)
-        terminal_parser.add_argument("--timestamp", required=True)
-        terminal_parser.set_defaults(script_name="write_terminal_metric")
+    terminal_parser = subparsers.add_parser("complete-loop")
+    terminal_parser.add_argument("--state", required=True)
+    terminal_parser.add_argument("--terminal-status", required=True)
+    terminal_parser.add_argument("--timestamp", required=True)
+    terminal_parser.set_defaults(script_name="write_terminal_metric")
 
     append_history_parser = subparsers.add_parser("append-history")
     append_history_parser.add_argument("--state", required=True)
@@ -1589,9 +1596,10 @@ def _main(argv: list[str] | None = None) -> int:
         if args.command in {"append-history", "increment-forced-adversary"}:
             return _write_loop_update(args)
         if args.command == "resume-decision" and args.state == "-":
-            state = _load_append_json_arg("-", "state")
+            selection = _load_append_json_arg("-", "loop selection")
+            state = selection.get("state") if isinstance(selection, dict) else None
             if not isinstance(state, dict):
-                raise StateValidationError("state JSON must be an object")
+                raise StateValidationError("loop selection must contain a state object")
         else:
             state = load_state(args.state)
         if args.command == "completion-marker":
@@ -1606,23 +1614,6 @@ def _main(argv: list[str] | None = None) -> int:
                     remote_head=args.remote_head,
                 )
             )
-        if args.command == "iteration-metric":
-            return print_json(
-                build_iteration_metric(
-                    state=state,
-                    owner=args.owner,
-                    repo=args.repo,
-                    pr_number=args.pr_number,
-                    timestamp=args.timestamp,
-                )
-            )
-        return print_json(
-            build_terminal_metric(
-                state=state,
-                terminal_status=args.terminal_status,
-                timestamp=args.timestamp,
-            )
-        )
     except (OSError, StateValidationError) as exc:
         script_name = getattr(args, "script_name", "pr_loop_state")
         print(f"{script_name}: {exc}", file=sys.stderr)

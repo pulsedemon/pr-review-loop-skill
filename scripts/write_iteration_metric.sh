@@ -5,11 +5,11 @@
 # record from history[-1] and top-level counters under the state lock.
 #
 # Env (caller-set):
-#   LOOP_IDENTITY, OWNER, REPO, PR_NUMBER.
+#   LOOP_IDENTITY, ITERATION (the iteration just appended).
 #
 # Exit codes:
 #   0   — line appended or stale loop skipped.
-#   2   — usage error (missing env, state file absent, malformed PR_NUMBER),
+#   2   — usage error (missing env, state file absent, invalid iteration),
 #         OR state validation error from scripts/pr_loop_state.py
 #         (malformed JSON, invalid nested types, bad timestamps/iteration, etc.).
 #   Other non-zero — forwarded from append_metric.py. The caller (loop
@@ -21,12 +21,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 STATE="$(git rev-parse --git-dir)/pr-loop/state.json"
 
-if [[ -z "${OWNER:-}" || -z "${REPO:-}" || -z "${PR_NUMBER:-}" ]]; then
-  echo "write_iteration_metric: OWNER/REPO/PR_NUMBER must be set" >&2
-  exit 2
-fi
-if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
-  echo "write_iteration_metric: PR_NUMBER must be numeric (got '$PR_NUMBER')" >&2
+if ! [[ "${ITERATION:-}" =~ ^[1-9][0-9]*$ ]]; then
+  echo "write_iteration_metric: ITERATION must be a positive integer" >&2
   exit 2
 fi
 if [[ ! -f "$STATE" ]]; then
@@ -36,7 +32,5 @@ fi
 
 exec python3 "${HERE}/pr_loop_state.py" record-iteration-metric \
   --state "$STATE" \
-  --owner "$OWNER" \
-  --repo "$REPO" \
-  --pr-number "$PR_NUMBER" \
+  --iteration "$ITERATION" \
   --timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"

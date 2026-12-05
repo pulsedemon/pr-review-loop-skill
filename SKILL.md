@@ -17,7 +17,7 @@ The loop runs authorized work automatically apart from the PR-scope carve-out be
 - **Do not add discretionary approval prompts** during Steps 2–4 (except as explicitly carved out in Step 3.5).
 - **Do not present options**, menus, or "what would you like?" prompts mid-run.
 - **Do not ask** whether to continue after reviewers approve, whether to investigate a CI failure, or whether to attempt a fix. The answer is always yes: proceed per the procedure.
-- The only legitimate exits are the terminal statuses in Step 5's [routing table](docs/step5-summary.md#terminal-status-routing). For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting. Keep captured diagnostics in memory or in a private temporary file outside the checkout.
+- Use Step 5's [routing table](docs/step5-summary.md#terminal-status-routing) for terminal statuses. A stale setup selection (Step 2 exit 15) ends locally before Step 5. For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting. Keep captured diagnostics in memory or in a private temporary file outside the checkout.
 - If you cannot fix a blocker (reviewer-derived or CI-derived), keep iterating. The `NO_PROGRESS` and `CI_STUCK` exits exist precisely for the case where no progress is possible. They are the correct way to surface an unsolvable problem, not an approval prompt.
 - The final PR comment in Step 5 is the loop's summary; required host progress reports still apply. `DRY_RUN_COMPLETE` reports synthesized partitions in the session; `REVIEW_INCOMPLETE` reports the failed review or comment operation locally. Neither posts a final comment.
 
@@ -119,7 +119,7 @@ Operates in-place in the user's current checkout. Run `LOOP_IDENTITY="$LOOP_IDEN
 LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_SETTINGS="$LOOP_SETTINGS" bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>
 ```
 
-A nonzero initialization exit routes to `SETUP_ERROR` with its captured diagnostic. Retain the `Loop identity:` value from successful initialization for the rest of the run. The helper creates `<git-dir>/pr-loop/state.json`, never tracked, following `templates/state.schema.json`. If the script reports state already exists for this PR, resume: Step 3.5 applies its resume rules first (a recorded abort re-emits `SCOPE_SPLIT_RECOMMENDED` → Step 5), then Step 3.6 dispatches; the automation contract allows no reset prompt. A file whose loop already finished Step 5 (`completed_at` set) is reinitialized by the script for any PR, never resumed. If an unfinished one exists for a different PR, refuse. `<git-dir>` is the output of `git rev-parse --git-dir`: `.git` in an ordinary clone, an absolute path such as `/repo/.git/worktrees/<name>` in a linked worktree. Pass explicit initial settings as `LOOP_SETTINGS` per the [identity handoff](docs/resume.md#loop-identity). Resumed loops use recorded values.
+A nonzero initialization exit routes to `SETUP_ERROR` with its captured diagnostic. Retain the `Loop identity:` value from successful initialization for the rest of the run. The helper creates `<git-dir>/pr-loop/state.json`, never tracked, following `templates/state.schema.json`. If the script reports state already exists for this PR, resume: Step 3.5 applies its resume rules first (a recorded abort re-emits `SCOPE_SPLIT_RECOMMENDED` → Step 5), then Step 3.6 dispatches; the automation contract allows no reset prompt. Fresh setup (`LOOP_IDENTITY=null`) can replace completed state for any PR. If a bound loop completes before initialization, the helper refuses it. If an unfinished one exists for a different PR, refuse. `<git-dir>` is the output of `git rev-parse --git-dir`: `.git` in an ordinary clone, an absolute path such as `/repo/.git/worktrees/<name>` in a linked worktree. Pass explicit initial settings as `LOOP_SETTINGS` per the [identity handoff](docs/resume.md#loop-identity). Resumed loops use recorded values.
 
 ### Step 3.5: PR-scope check (optional)
 
@@ -212,8 +212,10 @@ Runs only when §4d.0 returned findings. Inputs: panel findings, the panel's `ad
 
 ##### 4d.1 Final CI check (only when reviewers approve)
 
+Set `CI_SNAPSHOT` to a private file for this CI wait. Retain it through Step 5.
+
 ```bash
-bash "$SKILL_ROOT/scripts/ci_wait.sh" <pr_number> 2> <diagnostic_file>
+CI_SNAPSHOT="$CI_SNAPSHOT" bash "$SKILL_ROOT/scripts/ci_wait.sh" <pr_number> 2> <diagnostic_file>
 ```
 
 - **Exit code 0 (CI green) or 4 (no checks):** when §4e has required fixes pending, continue through its budget check. Otherwise invoke §4i on its no-commit path with `ci_status: "success"` or `"skipped"`, respectively. Then run the [completion gate](docs/comment-handling.md#success-gate-4d1) with fresh comments and head observations. Only its complete result permits `SUCCESS`; changed feedback starts a full-panel iteration within budget.
@@ -289,14 +291,14 @@ Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) with the retained `LO
 **Metric write (mandatory).** After `scripts/pr_loop_state.py append-history` succeeds, run:
 
 ```bash
-LOOP_IDENTITY="$LOOP_IDENTITY" OWNER=<owner> REPO=<repo> PR_NUMBER=<pr_number> bash "$SKILL_ROOT/scripts/write_iteration_metric.sh"
+LOOP_IDENTITY="$LOOP_IDENTITY" ITERATION="$ITERATION" bash "$SKILL_ROOT/scripts/write_iteration_metric.sh"
 ```
 
-The metric script uses the latest history entry in the selected unfinished loop. If the script exits non-zero, log to stderr and continue: a missing metric record is preferable to losing the iteration. Do not retry.
+Set `ITERATION` to the iteration returned by the successful append. The metric script reads the selected unfinished loop and skips the write if its latest iteration has changed. If the script exits non-zero, log to stderr and continue: a missing metric record is preferable to losing the iteration. Do not retry.
 
 ### Step 5: Post final summary comment
 
-Run Step 5 on every terminal status. Before routing, read `dry_run` and summary inputs from the [matching unfinished snapshot](docs/step5-summary.md#terminal-metric-write-mandatory), including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field. With the effective `dry_run=true`, make no PR writes. Report the outcome and any collected findings locally, including partial partitions for an incomplete review. On a dry-run `SCOPE_SPLIT_RECOMMENDED` exit, report the saved split recommendation and remaining work from `pr_scope` in the session. With the effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one. `SETUP_ERROR` and `REVIEW_INCOMPLETE` print the failed operation locally. `DRY_RUN_COMPLETE` reports the synthesized partitions in the session.
+Run Step 5 on every terminal status. Before routing, read `dry_run` and summary inputs from the [matching unfinished snapshot](docs/step5-summary.md#terminal-metric-write-mandatory), including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field. With the effective `dry_run=true`, make no PR writes. Report the outcome and any collected findings locally, including partial partitions for an incomplete review. On a dry-run `SCOPE_SPLIT_RECOMMENDED` exit, report the saved split recommendation and remaining work from `pr_scope` in the session. With a matching unfinished snapshot and effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one. `SETUP_ERROR` and `REVIEW_INCOMPLETE` print the failed operation locally. `DRY_RUN_COMPLETE` reports the synthesized partitions in the session.
 
 **Contract:**
 
