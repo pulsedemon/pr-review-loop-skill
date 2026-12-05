@@ -49,18 +49,22 @@ CANONICAL="${REPO_ROOT}/${CANONICAL_PATH_FROM_REPO}"
   done
 }
 
-@test "docs/pr-scope.md names every stored scope verdict" {
-  local v prose
-  prose=$(read_markdown_prose "$CANONICAL")
+@test "docs/pr-scope.md distinguishes agent verdicts and stored scope outcomes" {
+  local prose
+  prose=$(read_markdown_section "$CANONICAL" "## Substeps")
   grep -Fq 'The agent returns `atomic` or `request_split`. Substep 2 can record `under_threshold` before the agent runs.' <<<"$prose"
-  for v in under_threshold atomic request_split; do
-    grep -Eq "^[[:space:]]*\| \`verdict: $v\`" <<<"$prose" || {
-      echo "docs/pr-scope.md missing verdict '${v}'"
-      echo "  the verdict-branch table must list every stored value"
-      echo "  (declined_agent is a user_decision, not a verdict; the user_decision canary above covers it)"
-      return 1
-    }
-  done
+}
+
+@test "the scope branch table includes all verdicts and hands aborts to Step 5" {
+  local rows
+  rows=$(read_markdown_table "$CANONICAL" Substeps Branch)
+  jq -e '
+    any(.[]; .[0] == "`verdict: under_threshold`") and
+    any(.[]; .[0] == "`verdict: atomic`") and
+    any(.[]; .[0] == "`verdict: request_split` (continue anyway)") and
+    any(.[]; .[0] == "`verdict: request_split` (abort to split)" and
+      .[3] == "Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment).")
+  ' <<<"$rows"
 }
 
 @test "the scope gate prompt accepts below-threshold reviews" {

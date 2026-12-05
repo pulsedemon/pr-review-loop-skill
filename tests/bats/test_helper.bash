@@ -20,75 +20,114 @@ inode_of() {
 # shellcheck disable=SC2034  # used by *.bats files that `load` this helper
 SCRIPTS="${REPO_ROOT}/scripts"
 
-# read top-level prose for contract checks.
+# project active Markdown text and keep the markers used by contract checks.
 read_markdown_prose() {
-  local file="$1"
   python3 -c '
 import re
 import sys
+from pathlib import Path
 
 from markdown_it import MarkdownIt
 
-original = sys.stdin.read()
-lines = original.splitlines(keepends=True)
-blocks = MarkdownIt().enable("table").parse(original)
-for i, block in enumerate(blocks):
-    if block.type in ("blockquote_open", "html_block", "fence", "code_block"):
-        start, end = block.map
-        if block.type == "html_block" and re.match(r"\s*</(?:pre|code)\b", block.content, re.I):
-            continue
-        lines[start:end] = ["\n"] * (end - start)
-    elif block.type == "heading_open" and block.level == 0:
-        start, end = block.map
-        text = "".join(t.content for t in blocks[i + 1].children if t.type in ("text", "code_inline"))
-        heading = "#" * int(block.tag[1:]) + " " + text
-        lines[start:end] = [heading + "\n"] + ["\n"] * (end - start - 1)
-source = "".join(lines)
-tokens = re.compile(
-    r"(?P<ticks>`+)"
-    r"|<(?P<html>pre|code)\b(?:[^<>\"\x27]|\"[^\"]*\"|\x27[^\x27]*\x27)*>"
-    r".*?(?:</(?P=html)\s*>|\Z)"
-    r"|<!--.*?(?:-->|\Z)"
-    r"|(?P<escaped_tick>(?<!\\)(?:\\\\)*\\`)",
-    re.M | re.S | re.I,
-)
-
-next_delimiter = {}
-following = {}
-delimiters = list(re.finditer(r"(?<!\\)(?P<escape>\\*)(?P<run>`+)|\n[ \t]*\n", source))
-for delimiter in reversed(delimiters):
-    if not delimiter["run"]:
-        following.clear()
+file, *literal = sys.argv[1:]
+blocks = MarkdownIt().parse(Path(file).read_text(encoding="utf-8"))
+quote_depth = code_depth = 0
+heading = item = ""
+for block in blocks:
+    if block.type in ("blockquote_open", "blockquote_close"):
+        quote_depth += block.nesting
+    if quote_depth:
         continue
-    size = len(delimiter["run"])
-    start = delimiter.start("run")
-    escaped = len(delimiter["escape"]) % 2
-    closing = following.get(size - escaped)
-    if closing is not None:
-        next_delimiter[start + escaped] = closing
-    following[size] = start
-
-cursor = 0
-while match := tokens.search(source, cursor):
-    sys.stdout.write(source[cursor:match.start()])
-    cursor = match.end()
-    if match["escaped_tick"]:
-        sys.stdout.write(match[0])
-    elif match["ticks"]:
-        closing = next_delimiter.get(match.start())
-        if closing is None:
-            sys.stdout.write(match[0])
+    if block.type == "html_block" and re.match(r"\s*</(?:pre|code)\b", block.content, re.I):
+        code_depth = max(0, code_depth - 1)
+    if block.type == "heading_open":
+        heading = "#" * int(block.tag[1:]) + " " if block.level == 0 else ""
+    if block.type == "list_item_open":
+        item = block.info + block.markup + " "
+    if block.type != "inline":
+        continue
+    parts = []
+    for token in block.children or []:
+        if token.type == "html_inline":
+            tag = re.match(r"<(/?)(?:pre|code)\b", token.content, re.I)
+            if tag and not token.content.endswith("/>"):
+                code_depth = max(0, code_depth + (-1 if tag[1] else 1))
+        if code_depth:
             continue
-        literal = source[cursor:closing]
-        cursor = closing + len(match[0])
-        if re.fullmatch(r"[^\s\[\]]+|verdict: \w+|<!-- pr-review-loop-summary -->", literal):
-            sys.stdout.write(source[match.start():cursor])
-        else:
-            sys.stdout.write("code" + "\n" * literal.count("\n"))
-    else:
-        sys.stdout.write("\n" * match[0].count("\n"))
-sys.stdout.write(source[cursor:])
-' <"$file"
+        if token.type == "text":
+            parts.append(token.content.replace("[", "&#91;").replace("]", "&#93;"))
+        elif token.type in ("strong_open", "strong_close", "em_open", "em_close"):
+            parts.append(token.markup)
+        elif token.type == "code_inline" and (
+            token.content in literal
+            or re.fullmatch(r"[^\s\[\]]+|<!-- pr-review-loop-summary -->", token.content)
+        ):
+            parts.append(f"`{token.content}`")
+        elif token.type == "code_inline":
+            parts.append("code")
+        elif token.type == "link_open":
+            href = token.attrGet("href")
+            parts.append("[")
+        elif token.type == "link_close":
+            parts.append(f"]({href})")
+        elif token.type in ("softbreak", "hardbreak"):
+            parts.append("\n")
+    prose = "".join(parts)
+    if prose:
+        print(heading + item + re.sub(r"(?m)^(#{1,6} )", r"\\\1", prose))
+    heading = item = ""
+' "$@"
+}
+
+read_markdown_section() {
+  local file="$1" heading="$2"
+  shift 2
+  read_markdown_prose "$file" "$@" | awk -v h="$heading" '
+    BEGIN { level = index(h, " ") }
+    $0 == h { active = 1; next }
+    active && /^#+ / && index($0, " ") <= level { active = 0 }
+    active { print }
+  '
+}
+
+# read rows from the named table in a document section, including tables under lists.
+read_markdown_table() {
+  python3 -c '
+import json
+import sys
+from pathlib import Path
+
+from markdown_it import MarkdownIt
+from markdown_it.tree import SyntaxTreeNode
+
+file, heading, first_column = sys.argv[1:]
+root = SyntaxTreeNode(MarkdownIt().enable("table").parse(Path(file).read_text(encoding="utf-8")))
+def tables(node):
+    if node.type == "table":
+        yield node
+    elif node.type != "blockquote":
+        for child in node.children:
+            yield from tables(child)
+
+active = False
+for node in root.children:
+    if node.type == "heading" and node.tag in ("h1", "h2"):
+        active = node.tag == "h2" and node.children[0].content == heading
+    if active:
+        for table in tables(node):
+            head, *bodies = table.children
+            header, = head.children
+            if header.children[0].children[0].content != first_column:
+                continue
+            rows = [
+                [cell.children[0].content for cell in row.children]
+                for body in bodies
+                for row in body.children
+            ]
+            print(json.dumps(rows))
+            sys.exit(0)
+print("[]")
+' "$@"
 }
 
 # index active links by their file and document-level section.

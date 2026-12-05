@@ -70,6 +70,14 @@ _move_c_files() {
   done < <(python3 "${SCRIPTS}/personas_manifest.py" --list move-c-files)
 }
 
+setup_file() {
+  local files file
+  files=$(_move_c_files)
+  while IFS= read -r file; do
+    read_markdown_prose "$file" >"${BATS_FILE_TMPDIR}/${file##*/}.prose" || return 1
+  done <<<"$files"
+}
+
 @test "Move C: manifest reports at least 1 Move C file (link-presence check is non-vacuous)" {
   local count
   count=$(python3 "${SCRIPTS}/personas_manifest.py" --list move-c-files | wc -l | tr -d ' ')
@@ -151,7 +159,7 @@ _move_c_files() {
     return 1
   }
   echo "$term_block" | grep -q '`blocker`\|severity: blocker' || {
-    echo "canonical Move C terminology-drift item does not carry a `blocker` severity tag"
+    echo "canonical Move C terminology-drift item does not carry a $(blocker) severity tag"
     echo "  SKILL.md pins 'terminology drift (blocker)'; the canonical body must say the same."
     echo "  terminology-drift block from $CANONICAL:"
     echo "$term_block" | sed 's/^/    /'
@@ -314,7 +322,7 @@ _move_c_files() {
   local f section nonblank
   for f in "${files[@]}"; do
     section=$(_extract_persona_move_c "$f")
-    [[ -n "$section" ]] || continue  # section-missing case is handled by the link test
+    [[ -n "$section" ]] || continue # section-missing case is handled by the link test
     nonblank=$(echo "$section" | grep -cE '\S' || true)
     [[ "$nonblank" -le "$PERSONA_MOVE_C_MAX_LINES" ]] || {
       echo "Move C section in $f has $nonblank non-blank lines, cap is $PERSONA_MOVE_C_MAX_LINES"

@@ -16,7 +16,7 @@ statuses:
   tests_regressed: "Local tests regressed after an edit."
   ci_stuck: "Same CI check failing on two consecutive CI visits."
   external_push: "Remote head moved unexpectedly between iterations."
-  scope_split_recommended: "PR exceeded the new-LOC threshold; user opted to abort so the work can be moved into smaller PRs."
+  scope_split_recommended: "A threshold-triggered or forced scope review recommended a split, and the run stopped."
   dry_run_complete: "dry_run=true: reviewers ran and synthesized, nothing was committed or pushed."
   setup_error: "Local tooling problem (missing CLI, malformed state, etc.); no PR comment posted."
   review_incomplete: "a required review or comment operation did not complete. report the failed operation locally; do not post a final pr comment."

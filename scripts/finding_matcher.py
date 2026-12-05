@@ -96,15 +96,12 @@ def is_match(
 ) -> bool:
     """Return whether two finding objects refer to the same issue.
 
-    Match iff: same file AND abs(line_a - line_b) <= `line_window` AND
-    `scorer` on the two summaries >= `threshold`.
+    Equal file values include two missing files. Callers that require a
+    location check it before calling. The lines must be within `line_window`
+    and the summary score must meet `threshold`.
 
-    The defaults are the §4c rule: <= 5 lines and Jaccard token-overlap on
-    lowercased stop-word-filtered summaries >= 0.6. The defaults apply the
-    §4c comparison to findings with a file and line. Callers comparing populations
-    §4c never sees (the recall harness pairs a loop finding against a bot
-    comment, which is both longer and written in the opposite register) pass
-    their own; see `token_containment`.
+    The defaults implement the §4c comparison for located findings. The recall
+    harness uses `token_containment` for longer bot comments.
     """
     if a.get("file") != b.get("file"):
         return False

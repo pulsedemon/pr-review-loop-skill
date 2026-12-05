@@ -66,11 +66,14 @@ Example output: <pre>value
 </pre>
 
 ## Active heading
+Read [the output rules](_output_addendum.md).
 EOF
   local addendum="_context_addendum.md" expected prose resolved
-  touch "${BATS_TEST_TMPDIR}/$addendum"
+  touch "${BATS_TEST_TMPDIR}/$addendum" "${BATS_TEST_TMPDIR}/_output_addendum.md"
   expected="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/$addendum"
   [[ "$(resolve_markdown_link "$fixture" "$addendum")" == "$expected" ]]
+  resolved=$(resolve_markdown_link "$fixture" _output_addendum.md '## Active heading')
+  [[ "$resolved" == "${expected%/*}/_output_addendum.md" ]]
   sed '/^Read \[the rules\]/d' "$fixture" >"${fixture}.inactive"
   resolved=$(resolve_markdown_link "${fixture}.inactive" "$addendum")
   [[ -z "$resolved" ]]
@@ -79,6 +82,22 @@ EOF
   [[ "$prose" == *'## Active heading'* ]]
   [[ "$prose" != *'[fenced example]'* && "$prose" != *'[raw HTML example]'* ]]
   [[ "$prose" != *'the retired procedure'* && "$prose" != *'retired instructions'* ]]
+}
+
+@test "prose excludes link metadata and keeps headings after unmatched backticks" {
+  local fixture="${BATS_TEST_TMPDIR}/prose.md" prose
+  cat >"$fixture" <<'EOF'
+[unused]: help.md "retired reference instructions"
+
+[Read more](help.md "retired link instructions")
+
+A literal unmatched `
+## Active heading
+Follow the `active` rule.
+EOF
+  prose=$(read_markdown_prose "$fixture")
+  [[ "$prose" != *'retired reference instructions'* && "$prose" != *'retired link instructions'* ]]
+  [[ "$prose" == *'## Active heading'*'Follow the `active` rule.'* ]]
 }
 
 @test "the resolver fails when its Markdown source is missing" {
@@ -211,7 +230,7 @@ _extract_section() {
   while IFS= read -r line; do files+=("$line"); done < <(_panel_files)
 
   local f section resolved expected
-  expected="${REPO_ROOT}/reviewers/${WORKING_TREE_ADDENDUM}"
+  expected="${REPO_ROOT_PHYSICAL}/reviewers/${WORKING_TREE_ADDENDUM}"
   for f in "${files[@]}"; do
     section=$(_extract_section "$f" "## Working tree")
     [[ -n "$section" ]] || {
@@ -243,7 +262,7 @@ _extract_section() {
   # the highest-risk reviewer for clobbering work in progress.
   local f section resolved expected
   f="${REPO_ROOT}/reviewers/adversary.md"
-  expected="${REPO_ROOT}/reviewers/${WORKING_TREE_ADDENDUM}"
+  expected="${REPO_ROOT_PHYSICAL}/reviewers/${WORKING_TREE_ADDENDUM}"
 
   section=$(_extract_section "$f" "## Working tree")
   [[ -n "$section" ]] || {
@@ -267,10 +286,10 @@ _extract_section() {
   local f heading addendum section resolved expected
   for heading in "## Human comments addendum" "## Loop history addendum"; do
     case "$heading" in
-      "## Human comments addendum") addendum="$HUMAN_COMMENTS_ADDENDUM" ;;
-      *) addendum="$LOOP_HISTORY_ADDENDUM" ;;
+    "## Human comments addendum") addendum="$HUMAN_COMMENTS_ADDENDUM" ;;
+    *) addendum="$LOOP_HISTORY_ADDENDUM" ;;
     esac
-    expected="${REPO_ROOT}/reviewers/${addendum}"
+    expected="${REPO_ROOT_PHYSICAL}/reviewers/${addendum}"
     for f in "${files[@]}"; do
       section=$(_extract_section "$f" "$heading")
       [[ -n "$section" ]] || {
@@ -288,11 +307,13 @@ _extract_section() {
 
 @test "addendums: history is checked before gates and delivered to the panel" {
   local skill="${REPO_ROOT}/SKILL.md" prepass handoff
-  prepass=$(sed -n '/^#### 4a\. /,/^#### 4a\.1\. /p' "$skill" |
+  local command='python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>'
+  prepass=$(read_markdown_section "$skill" '#### 4a. Gather context for this iteration' "$command" |
     sed -n '/^- PR comments for the panel: .*comments-phase entry decision/,$p' |
-    grep -F 'python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>')
+    grep -F "$command")
   [[ "$prepass" == *'`loop_history`'*'capture stderr for Step 5 and exit `SETUP_ERROR` before dispatching any gate or panel reviewer'* ]] || return 1
-  handoff=$(sed -n '/^#### 4b\. /,/^#### 4c\. /p' "$skill" | grep -F 'persona prompt from')
+  handoff=$(read_markdown_section "$skill" '#### 4b. Run reviewers in parallel' |
+    grep -F 'persona prompt from')
   [[ "$handoff" == *'`loop_history` computed in §4a, including on a forced full sweep'* ]]
 }
 
@@ -409,7 +430,7 @@ _extract_section() {
   local f section nonblank
   for f in "${files[@]}"; do
     section=$(_extract_section "$f" "## Working tree")
-    [[ -n "$section" ]] || continue  # missing-section case is covered above
+    [[ -n "$section" ]] || continue # missing-section case is covered above
     nonblank=$(echo "$section" | grep -cE '\S' || true)
     [[ "$nonblank" -le "$PERSONA_WORKING_TREE_MAX_LINES" ]] || {
       echo "Working tree section in $f has $nonblank non-blank lines, cap is $PERSONA_WORKING_TREE_MAX_LINES"
@@ -428,7 +449,7 @@ _extract_section() {
   while IFS= read -r line; do files+=("$line"); done < <(_panel_files)
 
   local f section resolved expected
-  expected="${REPO_ROOT}/reviewers/${OUTPUT_ADDENDUM}"
+  expected="${REPO_ROOT_PHYSICAL}/reviewers/${OUTPUT_ADDENDUM}"
   for f in "${files[@]}"; do
     section=$(_extract_section "$f" "## Output")
     [[ -n "$section" ]] || {
@@ -448,7 +469,7 @@ _extract_section() {
 @test "addendums: the adversary links the output addendum too" {
   local f section resolved expected
   f="${REPO_ROOT}/reviewers/adversary.md"
-  expected="${REPO_ROOT}/reviewers/${OUTPUT_ADDENDUM}"
+  expected="${REPO_ROOT_PHYSICAL}/reviewers/${OUTPUT_ADDENDUM}"
 
   section=$(_extract_section "$f" "## Output")
   [[ -n "$section" ]] || {
@@ -517,7 +538,7 @@ _extract_section() {
 
 @test "addendums: the untuned panel personas link the context addendum instead of a copy" {
   local p f section resolved nonblank
-  local expected="${REPO_ROOT}/reviewers/${CONTEXT_ADDENDUM}"
+  local expected="${REPO_ROOT_PHYSICAL}/reviewers/${CONTEXT_ADDENDUM}"
   for p in comments correctness performance readability requirements security tests; do
     f="${REPO_ROOT}/reviewers/${p}.md"
     section=$(_extract_section "$f" "## Context gathering")
@@ -545,11 +566,11 @@ _extract_section() {
 @test "addendums: shared context keeps the procedure and shallow-review rule" {
   local procedure
   procedure=$(read_markdown_prose "${REPO_ROOT}/reviewers/${CONTEXT_ADDENDUM}")
-  grep -Fq 'For every file in the diff, read it **in full**' <<<"$procedure"
-  grep -Fq 'grep the repo for callers and for tests that reference it' <<<"$procedure"
+  grep -Fq '1. For every file in the diff, read it **in full**' <<<"$procedure"
+  grep -Fq '2. For every changed exported/public symbol, grep the repo for callers and for tests that reference it' <<<"$procedure"
   grep -Fq 'skim them to verify the change is compatible' <<<"$procedure"
   grep -Fq 'verify they still cover the new behavior' <<<"$procedure"
-  grep -Fq 'grep for the basename and any new exports to confirm something consumes them' <<<"$procedure"
-  grep -Fq 'Record what you read in `evidence`' <<<"$procedure"
+  grep -Fq '3. For new files, grep for the basename and any new exports to confirm something consumes them' <<<"$procedure"
+  grep -Fq '4. Record what you read in `evidence`' <<<"$procedure"
   grep -Fq 'An `approve` verdict with missing or empty `evidence.files_read` is flagged as a shallow review' <<<"$procedure"
 }
