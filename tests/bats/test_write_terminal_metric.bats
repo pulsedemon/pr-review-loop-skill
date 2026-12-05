@@ -5,6 +5,7 @@ load test_helper
 setup() {
   make_tmp_repo
   mkdir -p .git/pr-loop
+  export LOOP_IDENTITY='["o","r",9,null]'
 }
 
 @test "review incomplete records a completed non-success run" {
@@ -26,7 +27,7 @@ EOF
   "owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":2,
   "loop_started_at":"2026-05-16T12:00:00Z",
   "history":[
-    {"findings":[{"severity":"blocker","scope":"in_scope","summary":"s","file":"a","line":1,"detail":"d"}],"addressed":[],"deferred":[]},
+    {"findings":[{"severity":"blocker","scope":"in_scope","summary":"s","file":"a","line":1,"detail":"d"}],"addressed":["legacy note",{"promotion_reason":"multi_source"}],"deferred":["legacy deferral",{"promotion_reason":"evidence_verification_failed"}]},
     {"findings":[{"severity":"suggestion","scope":"in_scope","summary":"s2","file":"b","line":2,"detail":"d"}],"addressed":[],"deferred":[]}
   ]
 }
@@ -42,6 +43,7 @@ EOF
   [[ "$(jq -r .totals.blockers      <<<"$line")" == "1" ]]
   [[ "$(jq -r .totals.suggestions   <<<"$line")" == "1" ]]
   [[ "$(jq -r .pr                   <<<"$line")" == "o/r#9" ]]
+  jq -e '.totals.promoted_multi_source == 1 and .totals.evidence_verification_failed == 1' <<<"$line"
   # wall_clock_seconds must be a non-negative int when loop_started_at is set
   local wall
   wall=$(jq -r .wall_clock_seconds <<<"$line")
@@ -120,8 +122,7 @@ EOF
   [[ "$status" -ne 0 ]]
   [[ "$(jq -r .status .git/pr-loop/state.json)" == "success" ]]
   [[ -n "$(jq -r '.completed_at // empty' .git/pr-loop/state.json)" ]]
-  # the temp file is created beside state.json so the rename is atomic; none may leak
-  [[ -z "$(ls .git/pr-loop/state.json.tmp.* 2>/dev/null)" ]]
+  [[ -z "$(find .git/pr-loop -name '.pr-loop-*' -print)" ]]
 }
 
 @test "write_terminal_metric emits wall -1 when loop_started_at missing" {
@@ -312,4 +313,33 @@ EOF
   TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
   [[ "$status" -eq 2 ]]
   [[ "$output" == *"write_terminal_metric: loop_started_at must be a string when present"* ]]
+}
+
+@test "a stale invocation cannot write to a replacement loop or append its metrics" {
+  local state=.git/pr-loop/state.json
+  local metrics=.git/pr-loop/metrics.jsonl
+  local old='["o","r",9,"old"]' current='["o","r",9,"replacement"]'
+  cat > "$state" <<'JSON'
+{"owner":"o","repo":"r","pr_number":9,"loop_id":"replacement","max_iterations":15,"iteration":0,"status":"running","history":[]}
+JSON
+  cp "$state" "${BATS_TEST_TMPDIR}/expected"
+  printf '%s\n' '{"kind":"terminal","pr":"o/r#9","terminal_status":"NO_PROGRESS"}' > "$metrics"
+
+  LOOP_IDENTITY="$old" TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
+  [[ "$status" -eq 0 ]]
+  LOOP_IDENTITY="$old" OWNER=o REPO=r PR_NUMBER=9 run bash "${SCRIPTS}/write_iteration_metric.sh"
+  [[ "$status" -eq 0 ]]
+  LOOP_IDENTITY="$old" run python3 "${SCRIPTS}/pr_loop_state.py" increment-forced-adversary --state "$state"
+  [[ "$status" -eq 2 && "$output" == *"no longer the matching unfinished loop"* ]]
+  cmp "$state" "${BATS_TEST_TMPDIR}/expected"
+  jq -se 'length == 1 and .[0].terminal_status == "NO_PROGRESS"' "$metrics"
+
+  LOOP_IDENTITY="$current" run python3 "${SCRIPTS}/pr_loop_state.py" increment-forced-adversary --state "$state"
+  [[ "$status" -eq 0 ]]
+  for attempt in 1 2; do
+    LOOP_IDENTITY="$current" TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
+    [[ "$status" -eq 0 ]]
+  done
+  jq -e '.status == "success" and has("completed_at") and .shallow_adversary_runs == 1' "$state"
+  jq -se 'map(.terminal_status) == ["NO_PROGRESS", "SUCCESS"]' "$metrics"
 }

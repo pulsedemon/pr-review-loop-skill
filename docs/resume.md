@@ -51,3 +51,34 @@ unrecorded push still fails the head check above. do not guess or reset. see
 
 resume uses persisted `dry_run`; omitting the invocation flag cannot turn a dry
 run into a normal run. absent fields keep their existing legacy defaults.
+
+## Loop identity
+
+In Step 1, use the invocation's `OWNER`, `REPO` and `PR_NUMBER`. If
+`git rev-parse --git-dir` cannot find a checkout, retain JSON `null` as
+`LOOP_IDENTITY` and let Step 2 report the checkout error. Otherwise observe the
+matching unfinished loop with this recipe. Capture a failed observation as
+`SETUP_ERROR` and retain `null` on that exit.
+
+```bash
+set -euo pipefail
+LOOP_GIT_DIR=$(git rev-parse --git-dir)
+python3 "$SKILL_ROOT/scripts/pr_loop_state.py" select-loop --observe \
+  --state "$LOOP_GIT_DIR/pr-loop/state.json" \
+  --owner "$OWNER" --repo "$REPO" --pr-number "$PR_NUMBER" | jq -c '.identity'
+```
+
+Keep the printed JSON value as `LOOP_IDENTITY` across shell calls. A bound
+identity includes the repository, PR number and loop generation. The legacy
+generation represents older saved state without a loop ID. Pass the retained
+value to Step 2 and keep the value it emits, if any. Step 3 resumes that exact
+unfinished loop or initializes from the explicit fresh selection (`null`).
+A different unfinished loop requires a new invocation. On success, retain
+Step 3's identity for every subsequent state write. Never derive it again
+from the state path.
+
+For Step 3, set `LOOP_SETTINGS` to a JSON object containing only explicit
+initial overrides. Use `pr_scope_mode` for `pr_scope`, and the input names for
+`max_new_loc`, `approvers_required`, `suggestion_promotion_threshold`,
+`adversary_promotion`, `adversary_solo_promotion` and
+`adversary_panel_visibility`. Use `{}` when there are no overrides.

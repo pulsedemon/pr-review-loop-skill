@@ -27,7 +27,7 @@ load test_helper
   stub_cmd gh 'cat <<JSON
 {"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feature","baseRefName":"main","headRefOid":"deadbeef","body":"","isDraft":false}
 JSON'
-  run bash "${SCRIPTS}/state_init.sh" o r 42
+  LOOP_IDENTITY=null run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
   local state
   state="$(git rev-parse --git-dir)/pr-loop/state.json"

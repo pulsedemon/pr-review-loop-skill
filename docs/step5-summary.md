@@ -17,15 +17,26 @@ Apply [Step 5's dry-run rule](../SKILL.md#step-5-post-final-summary-comment) bef
 
 ## Terminal metric write (mandatory)
 
-Before invoking the metric helper, verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation. If no matching unfinished state exists, skip the metric and report the terminal result locally. The helper marks the saved loop completed.
+Use the retained `LOOP_IDENTITY` from setup. With no bound identity, report
+the terminal outcome locally. With a bound identity, run the [Step 1
+selection recipe](resume.md#loop-identity) with `LOOP_IDENTITY` set and without
+`--observe` or the final `jq`. If the selected loop is gone, completed or
+different, report locally. Use the returned `state` snapshot for the dry-run
+decision and saved summary inputs. Save that snapshot to a private temporary
+file for helpers that accept a state path.
 
-Run this after posting or updating the summary comment. On local-only exits with matching state, including a dry run that ends with a scope split recommendation, run it before returning. Writing the metric before a required comment risks losing that comment on resume.
+Run the terminal helper after posting or updating the summary comment.
+On local-only exits with matching state, including a dry run that ends with a scope split recommendation, run it before returning.
+Writing completion before a required comment can lose that comment on resume.
 
 ```bash
-TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"
+LOOP_IDENTITY="$LOOP_IDENTITY" TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"
 ```
 
-The script reads `<git-dir>/pr-loop/state.json`, emits the terminal rollup (knobs + totals + wall-clock seconds since `loop_started_at`), and, before the append, marks the state file with the lowercase `status` and a `completed_at` timestamp so the next invocation on the same PR reinitializes instead of resuming. If it fails, log to stderr and continue reporting the result.
+The helper checks the retained identity and unfinished marker under the state
+lock. If they match, it builds the rollup, records the completion timestamp
+and appends the metric under that lock. If it fails, log the diagnostic and
+continue reporting the result.
 
 ## Local terminal output (not the posted comment)
 

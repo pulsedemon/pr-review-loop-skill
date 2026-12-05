@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fetch_pr.sh: prepare the CURRENT repo to work on a PR.
-# Usage: fetch_pr.sh <owner> <repo> <pr_number>
+# Usage: LOOP_IDENTITY=<selection> fetch_pr.sh <owner> <repo> <pr_number>
 #
 # Behavior:
 #   - Must be run inside a clean git working tree.
@@ -20,11 +20,17 @@
 #   12: EXTERNAL_PUSH on unsafe resume
 #   13: MAX_ITERATIONS on exhausted resume
 #   14: SCOPE_SPLIT_RECOMMENDED on recorded scope abort
+#   15: selected loop changed before repository setup
 
 set -euo pipefail
 
 if [[ $# -ne 3 ]]; then
   echo "Usage: $0 <owner> <repo> <pr_number>" >&2
+  exit 2
+fi
+
+if [[ -z "${LOOP_IDENTITY+x}" ]]; then
+  echo "fetch_pr: LOOP_IDENTITY is required. Reload the skill or restart the host." >&2
   exit 2
 fi
 
@@ -82,24 +88,25 @@ if [[ "${ORIGIN_PATH%.git}" != "$EXPECTED_SLUG" ]]; then
   exit 5
 fi
 
-STATE_FILE="$(git rev-parse --git-dir)/pr-loop/state.json"
-RESUMING=false
-if [[ -f "$STATE_FILE" ]]; then
-  COMPLETED=$(python3 "${HERE}/pr_loop_state.py" completion-marker --state "$STATE_FILE") || exit 8
-  # a completed loop's state blocks nothing, whichever pr it was for: state_init.sh replaces it.
-  if [[ "$COMPLETED" == false ]]; then
-    if ! jq -e --arg owner "$OWNER" --arg repo "$REPO" --arg pr "$PR" '
-      .owner == $owner and .repo == $repo and (.pr_number | tostring) == $pr
-    ' "$STATE_FILE" >/dev/null; then
-      echo "error: invalid state, or an unfinished loop for a different pr: $STATE_FILE" >&2
-      exit 8
-    fi
-    if ! jq -e '.head_branch | type == "string" and length > 0' "$STATE_FILE" >/dev/null; then
-      echo "error: state has no recorded head branch" >&2
-      exit 8
-    fi
-    RESUMING=true
+GIT_DIR=$(git rev-parse --git-dir)
+SELECTION=$(python3 "${HERE}/pr_loop_state.py" select-loop \
+  --state "${GIT_DIR}/pr-loop/state.json" --owner "$OWNER" --repo "$REPO" --pr-number "$PR") || {
+  result=$?
+  if [[ "$result" == 15 ]]; then
+    exit 15
   fi
+  exit 8
+}
+IDENTITY=$(jq -c '.identity' <<<"$SELECTION")
+echo "Loop identity: $IDENTITY"
+RESUMING=false
+if [[ "$IDENTITY" != null ]]; then
+  STATE_SNAPSHOT=$(jq -c '.state' <<<"$SELECTION")
+  if ! RECORDED_BRANCH=$(jq -er '.head_branch | select(type == "string" and length > 0)' <<<"$STATE_SNAPSHOT"); then
+    echo "error: state has no recorded head branch" >&2
+    exit 8
+  fi
+  RESUMING=true
 fi
 
 if ! git diff --quiet ||
@@ -117,7 +124,7 @@ fi
 
 if [[ "$RESUMING" == true ]]; then
   # validate before checkout or pull can hide a moved head.
-  if [[ "$(git rev-parse --abbrev-ref HEAD)" != "$(jq -r '.head_branch' "$STATE_FILE")" ]]; then
+  if [[ "$(git rev-parse --abbrev-ref HEAD)" != "$RECORDED_BRANCH" ]]; then
     echo "EXTERNAL_PUSH: current branch differs from the recorded head branch" >&2
     exit 12
   fi
@@ -126,8 +133,8 @@ if [[ "$RESUMING" == true ]]; then
     REMOTE_HEAD=$(git rev-parse --verify FETCH_HEAD 2>/dev/null || true)
   fi
   DECISION=$(python3 "${HERE}/pr_loop_state.py" resume-decision \
-    --state "$STATE_FILE" --current-head "$(git rev-parse HEAD)" \
-    --remote-head "$REMOTE_HEAD") || exit 8
+    --state - --current-head "$(git rev-parse HEAD)" \
+    --remote-head "$REMOTE_HEAD" <<<"$STATE_SNAPSHOT") || exit 8
   TERMINAL_STATUS=$(jq -r '.terminal_status // empty' <<<"$DECISION")
   if [[ -n "$TERMINAL_STATUS" ]]; then
     echo "$TERMINAL_STATUS: $(jq -r '.reason' <<<"$DECISION")" >&2

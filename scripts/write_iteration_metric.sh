@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# write_iteration_metric.sh — emit one iteration metric line.
+# write_iteration_metric.sh: append the latest iteration metric for the selected loop.
 #
 # Reads <git-dir>/pr-loop/state.json and constructs the per-iteration metric
-# record from history[-1] + top-level counters, then pipes to
-# scripts/append_metric.py (which owns flock + write).
+# record from history[-1] and top-level counters under the state lock.
 #
 # Env (caller-set):
-#   OWNER, REPO, PR_NUMBER — PR coordinates.
+#   LOOP_IDENTITY, OWNER, REPO, PR_NUMBER.
 #
 # Exit codes:
-#   0   — line appended successfully.
+#   0   — line appended or stale loop skipped.
 #   2   — usage error (missing env, state file absent, malformed PR_NUMBER),
 #         OR state validation error from scripts/pr_loop_state.py
 #         (malformed JSON, invalid nested types, bad timestamps/iteration, etc.).
@@ -35,9 +34,9 @@ if [[ ! -f "$STATE" ]]; then
   exit 2
 fi
 
-python3 "${HERE}/pr_loop_state.py" iteration-metric \
+exec python3 "${HERE}/pr_loop_state.py" record-iteration-metric \
   --state "$STATE" \
   --owner "$OWNER" \
   --repo "$REPO" \
   --pr-number "$PR_NUMBER" \
-  --timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" | python3 "${HERE}/append_metric.py"
+  --timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"

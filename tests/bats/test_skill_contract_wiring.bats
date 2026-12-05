@@ -33,7 +33,8 @@ skill_section() {
   grep -q 'then Step 3.6 dispatches' <<<"$step3"
   ! grep -q 'resume or reset' "${REPO_ROOT}/scripts/state_init.sh"
   ! grep -q 'must be skipped on resume' "${REPO_ROOT}/scripts/state_init.sh"
-  grep -q "apply Step 3.5's resume rules" "${REPO_ROOT}/scripts/state_init.sh"
+  grep -q 'pr_loop_state.py" start-loop' "${REPO_ROOT}/scripts/state_init.sh"
+  grep -q "apply Step 3.5's resume rules" "${REPO_ROOT}/scripts/pr_loop_state.py"
 }
 
 @test "§4c names flag_shallow_reviews.py and its stdin/stdout shape" {

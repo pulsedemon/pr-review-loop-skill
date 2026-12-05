@@ -64,6 +64,7 @@
     "head_branch": { "type": "string" },
     "initial_head_sha": { "type": "string" },
     "pr_author": { "type": "string" },
+    "loop_id": { "type": "string", "minLength": 1 },
     "loop_started_at": { "type": "string", "format": "date-time" },
     "completed_at": {
       "type": "string",

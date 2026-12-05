@@ -31,17 +31,7 @@ def _reject_nonfinite(token: str):
     raise ValueError(f"non-finite JSON constant: {token}")
 
 
-def main() -> int:
-    raw = sys.stdin.read()
-    try:
-        record = json.loads(raw, parse_constant=_reject_nonfinite)
-    except (json.JSONDecodeError, ValueError) as exc:
-        print(f"append_metric: stdin is not valid JSON ({exc})", file=sys.stderr)
-        return 2
-    if not isinstance(record, dict):
-        print("append_metric: stdin must be a JSON object", file=sys.stderr)
-        return 2
-
+def append_record(record: dict) -> int:
     target = _git_dir() / "pr-loop" / "metrics.jsonl"
     line = json.dumps(record, separators=(",", ":"), sort_keys=True) + "\n"
     try:
@@ -51,6 +41,7 @@ def main() -> int:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
             try:
                 fh.write(line)
+                fh.flush()
             finally:
                 fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
     except OSError as exc:
@@ -60,6 +51,18 @@ def main() -> int:
         )
         return 3
     return 0
+
+
+def main() -> int:
+    try:
+        record = json.loads(sys.stdin.read(), parse_constant=_reject_nonfinite)
+    except (json.JSONDecodeError, ValueError) as exc:
+        print(f"append_metric: stdin is not valid JSON ({exc})", file=sys.stderr)
+        return 2
+    if not isinstance(record, dict):
+        print("append_metric: stdin must be a JSON object", file=sys.stderr)
+        return 2
+    return append_record(record)
 
 
 if __name__ == "__main__":

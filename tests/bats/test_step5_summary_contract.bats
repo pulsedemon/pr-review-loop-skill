@@ -172,7 +172,7 @@ EOF
   local section summary
   section=$(_step5_section)
   summary=$(_summary_routing_instruction "DRY_RUN_COMPLETE")
-  grep -Fq 'Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field.' <<<"$section"
+  grep -Fq 'Before routing, read `dry_run` and summary inputs from the [matching unfinished snapshot](docs/step5-summary.md#terminal-metric-write-mandatory), including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field.' <<<"$section"
   grep -Eq '^Run Step 5 on every terminal status\..* With the effective `dry_run=true`, make no PR writes\..* With the effective `dry_run=false`, post one PR summary comment when the \[routing table\]' <<<"$section"
   grep -Fq 'Report the outcome and any collected findings locally, including partial partitions for an incomplete review.' <<<"$section"
   grep -Fq 'On a dry-run `SCOPE_SPLIT_RECOMMENDED` exit, report the saved split recommendation and remaining work from `pr_scope` in the session.' <<<"$section"
@@ -189,8 +189,11 @@ EOF
   resynthesis=$(_cached_section adversary.md "## §4d.0.5 Re-synthesize after adversary")
   synthesis=$(_cached_section synthesis.md "## Promotion paths")
   grep -Fq 'For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting.' <<<"$contract"
-  grep -Fq 'Before invoking the metric helper, verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
-  grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
+  grep -Fq 'Use the retained `LOOP_IDENTITY` from setup.' <<<"$summary"
+  grep -Fq 'different, report locally. Use the returned `state` snapshot' <<<"$summary"
+  local recipe
+  recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Terminal metric write (mandatory)")
+  grep -Fxq 'LOOP_IDENTITY="$LOOP_IDENTITY" TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"' <<<"$recipe"
   [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return.' ]]
   grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
   grep -Fq 'If any command fails, pass its exit code and captured stderr to Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"
@@ -206,7 +209,7 @@ EOF
 
 @test "setup commands in steps 1 through 3 capture and route diagnostics" {
   local startup fetch init startup_code init_code
-  local fetch_command='bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>'
+  local fetch_command='LOOP_IDENTITY="$LOOP_IDENTITY" bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>'
   startup=$(_cached_section SKILL.md "### Step 1: Parse & validate inputs")
   startup_code=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "### Step 1: Parse & validate inputs")
   fetch=$(read_markdown_section "${REPO_ROOT}/SKILL.md" \
@@ -217,9 +220,9 @@ EOF
   grep -Fxq 'gh auth status 2> <diagnostic_file> &&' <<<"$startup_code"
   grep -Eq '^ *gh pr view .+ 2> <diagnostic_file>$' <<<"$startup_code"
   grep -Fq "$fetch_command" <<<"$fetch"
-  grep -Fq 'other nonzero exits route to `SETUP_ERROR` with their captured diagnostics.' <<<"$fetch"
+  grep -Fq 'Other nonzero exits route to `SETUP_ERROR` with their captured diagnostics.' <<<"$fetch"
   grep -Fq 'A nonzero initialization exit routes to `SETUP_ERROR` with its captured diagnostic.' <<<"$init"
-  grep -Fxq 'bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>' <<<"$init_code"
+  grep -Fxq 'LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_SETTINGS="$LOOP_SETTINGS" bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>' <<<"$init_code"
 }
 
 @test "startup and validation helpers retain Git setup diagnostics" {
@@ -233,7 +236,7 @@ EOF
   stub_cmd git 'echo "fatal: checkout data unavailable" >&2; exit 128'
   while IFS='|' read -r expected command; do
     read -r -a args <<<"$command"
-    run --separate-stderr bash "${SCRIPTS}/${args[0]}" "${args[@]:1}"
+    LOOP_IDENTITY=null run --separate-stderr bash "${SCRIPTS}/${args[0]}" "${args[@]:1}"
     [[ "$status" -eq "$expected" && -z "$output" && "$stderr" == *"checkout data unavailable"* ]]
   done <<'EOF'
 3|fetch_pr.sh owner repo 1
@@ -247,7 +250,7 @@ EOF
   stub_cmd gh 'echo "gh launcher unavailable" >&2; exit "$VERSION_CODE"'
   local code
   for code in 12 13 14 23; do
-    VERSION_CODE="$code" run --separate-stderr bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+    LOOP_IDENTITY=null VERSION_CODE="$code" run --separate-stderr bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
     [[ "$status" -eq 7 && -z "$output" ]]
     [[ "$stderr" == *"gh launcher unavailable"* && "$stderr" == *"exit $code"* ]]
   done

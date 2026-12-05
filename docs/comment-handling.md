@@ -184,7 +184,7 @@ set -eu
 {
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
   APPEND_INPUT=$(jq -se '{entry:.[0],comment_updates:.[1]}' <<<"$ENTRY"$'\n'"$COMMENT_UPDATES")
-  python3 "$SKILL_ROOT/scripts/pr_loop_state.py" append-history \
+  LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/pr_loop_state.py" append-history \
     --state "$LOOP_GIT_DIR/pr-loop/state.json" --input-json - <<<"$APPEND_INPUT"
 } 2> "$COMMENT_DIAGNOSTIC"
 ```

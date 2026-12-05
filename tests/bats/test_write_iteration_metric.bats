@@ -5,12 +5,11 @@ load test_helper
 setup() {
   make_tmp_repo
   mkdir -p .git/pr-loop
+  export LOOP_IDENTITY='["o","r",9,null]'
 }
 
 write_state() {
-  cat > .git/pr-loop/state.json <<EOF
-$1
-EOF
+  jq -c '{owner:"o",repo:"r",pr_number:9} + .' <<<"$1" > .git/pr-loop/state.json
 }
 
 @test "write_iteration_metric emits one line with expected shape" {
