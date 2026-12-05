@@ -99,8 +99,8 @@ Best-effort skill sync: `bash "$SKILL_ROOT/scripts/sync_skill.sh"`. Failures are
 Extract `owner`, `repo`, `pr_number` from the URL. Then:
 
 ```bash
-gh auth status
-gh pr view <pr_number> --repo <owner>/<repo> --json number,title,body,headRefName,baseRefName,headRefOid,isDraft,mergeable,url
+gh auth status 2> <diagnostic_file> &&
+  gh pr view <pr_number> --repo <owner>/<repo> --json number,title,body,headRefName,baseRefName,headRefOid,isDraft,mergeable,url 2> <diagnostic_file>
 ```
 
 Record the PR metadata. Abort if:
@@ -111,12 +111,12 @@ Record the PR metadata. Abort if:
 
 ### Step 2: Verify repo + clean working tree; switch to PR branch
 
-Operates in-place in the user's current checkout. Run `bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number>`. The script refuses if cwd isn't a git repo, if `origin` doesn't match `<owner>/<repo>`, or if the working tree has uncommitted/staged changes; on an unfinished run it first checks recorded state against the local and fetched remote heads, refusing any mismatch. Resume requires the recorded branch and never checks out or fast-forwards. Exits 12, 13, and 14 route to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`; exit 8 routes to `SETUP_ERROR`. On a fresh run it fetches `origin`, switches to the PR's head branch (via `gh pr checkout`), and fast-forwards if already there. The skill operates in the repo root for all subsequent steps. It does NOT create a worktree and does NOT clone elsewhere.
+Operates in-place in the user's current checkout. Run `bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>`. The script refuses if cwd isn't a git repo, if `origin` doesn't match `<owner>/<repo>`, or if the working tree has uncommitted/staged changes; on an unfinished run it first checks recorded state against the local and fetched remote heads, refusing any mismatch. Resume requires the recorded branch and never checks out or fast-forwards. Exits 12, 13, and 14 route to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`; exit 8 routes to `SETUP_ERROR`. On a fresh run it fetches `origin`, switches to the PR's head branch (via `gh pr checkout`), and fast-forwards if already there. The skill operates in the repo root for all subsequent steps. It does NOT create a worktree and does NOT clone elsewhere.
 
 ### Step 3: Initialize loop state
 
 ```bash
-bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run>
+bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>
 ```
 
 Creates `<git-dir>/pr-loop/state.json`, never tracked, following `templates/state.schema.json`. If the script reports state already exists for this PR, resume: Step 3.5 applies its resume rules first (a recorded abort re-emits `SCOPE_SPLIT_RECOMMENDED` → Step 5), then Step 3.6 dispatches; the automation contract allows no reset prompt. A file whose loop already finished Step 5 (`completed_at` set) is reinitialized by the script for any PR, never resumed. If an unfinished one exists for a different PR, refuse. `<git-dir>` is the output of `git rev-parse --git-dir`: `.git` in an ordinary clone, an absolute path such as `/repo/.git/worktrees/<name>` in a linked worktree. On a fresh run, persist explicit promotion overrides before synthesis; on resume, use recorded values.
@@ -213,7 +213,7 @@ Runs only when §4d.0 returned findings. Inputs: panel findings, the panel's `ad
 ##### 4d.1 Final CI check (only when reviewers approve)
 
 ```bash
-bash "$SKILL_ROOT/scripts/ci_wait.sh" <pr_number>
+bash "$SKILL_ROOT/scripts/ci_wait.sh" <pr_number> 2> <diagnostic_file>
 ```
 
 - **Exit code 0 (CI green) or 4 (no checks):** when §4e has required fixes pending, continue through its budget check. Otherwise invoke §4i on its no-commit path with `ci_status: "success"` or `"skipped"`, respectively. Then run the [completion gate](docs/comment-handling.md#success-gate-4d1) with fresh comments and head observations. Only its complete result permits `SUCCESS`; changed feedback starts a full-panel iteration within budget.
@@ -241,7 +241,7 @@ Implement each blocker in the plan. When higher-priority instructions require fi
 #### 4f. Run local validation
 
 ```bash
-bash "$SKILL_ROOT/scripts/run_local_validation.sh"
+bash "$SKILL_ROOT/scripts/run_local_validation.sh" 2> <diagnostic_file>
 ```
 
 The script detects the repo stack (Node, Python, Go, Rust, Ruby) and runs the standard test/lint/typecheck commands for it. Stderr carries a per-check pass/fail marker plus the tail of any failing output.
@@ -265,7 +265,7 @@ bash "$SKILL_ROOT/scripts/safe_push.sh" <head_branch> <expected_remote_sha> 2> <
 
 `<expected_remote_sha>` is the remote head this iteration started from (`initial_head_sha`, or `history[-1].head_sha_after` on later iterations). It is required: without it a force-push that rewound the remote to an ancestor of local HEAD reads as fast-forwardable and the loop silently re-pushes over it.
 
-Exit 12 of `safe_push.sh` maps to `EXTERNAL_PUSH`. Keep the captured diagnostic local. In the Step 5 comment, state the verified outcome, such as an unverified remote or a moved head. Other nonzero exits map to `SETUP_ERROR` with the exit code and captured diagnostic. The helper refuses to:
+Exit 12 of `safe_push.sh` maps to `EXTERNAL_PUSH`. Report the captured diagnostic in the session. In the Step 5 comment, state the verified outcome, such as an unverified remote or a moved head. Other nonzero exits map to `SETUP_ERROR` with the exit code and captured diagnostic. The helper refuses to:
 
 - Push to a protected branch
 - Make a non-fast-forward update

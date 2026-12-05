@@ -6,11 +6,17 @@ restating them.
 
 ## fetch envelope
 
-fetch the complete comment envelope at the start of every iteration:
+fetch the complete comment envelope at the start of every iteration. set
+`COMMENT_DIAGNOSTIC` to a private temporary file and preserve the failed
+operation, exit code, and captured stderr for Step 5.
 
 ```bash
-PR_AUTHOR=$(jq -r '.pr_author // ""' "$(git rev-parse --git-dir)/pr-loop/state.json")
-HUMAN_COMMENTS=$(bash "$SKILL_ROOT/scripts/fetch_pr_comments.sh" "$OWNER" "$REPO" "$PR_NUMBER" "$PR_AUTHOR")
+set -euo pipefail
+{
+  LOOP_GIT_DIR=$(git rev-parse --git-dir)
+  PR_AUTHOR=$(jq -r '.pr_author // ""' "$LOOP_GIT_DIR/pr-loop/state.json")
+  HUMAN_COMMENTS=$(bash "$SKILL_ROOT/scripts/fetch_pr_comments.sh" "$OWNER" "$REPO" "$PR_NUMBER" "$PR_AUTHOR")
+} 2> "$COMMENT_DIAGNOSTIC"
 ```
 
 the result is `{fetched_at, fetch_error, issue_comments, review_comments,
@@ -182,8 +188,9 @@ cannot certify reply completion.
 
 after the final CI wait and successful §4i append, fetch a new complete comment
 envelope without writing it into `history[-1].human_comments`. then obtain both
-heads immediately before the completion call. a failed comment fetch returns
-`REVIEW_INCOMPLETE`. a failed head observation returns `SETUP_ERROR`. set
+heads immediately before the completion call. use the [fetch envelope](#fetch-envelope)
+capture and exit rules for the final fetch. a failed head observation or
+completion checker returns `SETUP_ERROR`. set
 `COMPLETION_DIAGNOSTIC` to a private temporary file and pass the captured
 diagnostic and exit code to Step 5.
 
@@ -192,13 +199,14 @@ set -euo pipefail
 {
   CURRENT_HEAD=$(git rev-parse HEAD)
   REMOTE_HEAD=$(gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER" --jq .head.sha)
+  LOOP_GIT_DIR=$(git rev-parse --git-dir)
   printf '%s' "$FINAL_COMMENTS" |
     jq --argjson n "$ITERATION" --arg local "$CURRENT_HEAD" \
       --arg remote "$REMOTE_HEAD" \
       '{phase:"completion",iteration:$n,comments:.,
         current_head:$local,remote_head:$remote}' |
     python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
-      --state "$(git rev-parse --git-dir)/pr-loop/state.json"
+      --state "$LOOP_GIT_DIR/pr-loop/state.json"
 } 2> "$COMPLETION_DIAGNOSTIC"
 ```
 

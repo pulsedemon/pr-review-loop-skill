@@ -8,6 +8,7 @@ from unicodedata import category
 from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
+from markdown_it.token import Token
 
 
 class CodeExamples(HTMLParser):
@@ -43,6 +44,8 @@ def active_blocks(blocks):
             for token in block.children:
                 if token.type == "html_inline":
                     examples.feed(token.content)
+                    if not examples.active and re.match(r"<br(?=[\s/>])", token.content, re.I):
+                        visible.append(Token("softbreak", "br", 0))
                 elif not examples.active:
                     visible.append(token)
             yield block, visible

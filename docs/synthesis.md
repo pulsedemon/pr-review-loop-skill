@@ -16,12 +16,17 @@ Findings from different reviewers are deduped using this rule:
 
 After dedupe, the synthesizer hands the findings to `scripts/promote_findings.py`. The script owns all three opt-in promotion paths and returns the partitioned `{blockers, suggestions, nits, addressed, deferred}` set. Fresh runs leave suggestions unpromoted by default; explicit blockers remain blockers.
 
+Set `SYNTHESIS_DIAGNOSTIC` to a private temporary file.
+
 ```bash
-set -o pipefail
-jq --argjson f "$findings" --argjson dem "$demoted" \
-  '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem}' \
-  "$(git rev-parse --git-dir)/pr-loop/state.json" \
-  | python3 "$SKILL_ROOT/scripts/promote_findings.py"
+set -euo pipefail
+{
+  LOOP_GIT_DIR=$(git rev-parse --git-dir)
+  jq --argjson f "$findings" --argjson dem "$demoted" \
+    '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem}' \
+    "$LOOP_GIT_DIR/pr-loop/state.json" \
+    | python3 "$SKILL_ROOT/scripts/promote_findings.py"
+} 2> "$SYNTHESIS_DIAGNOSTIC"
 ```
 
 - Exit 0: use the partitioned set as this iteration's action plan.

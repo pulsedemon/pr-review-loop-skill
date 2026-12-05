@@ -69,7 +69,7 @@ EOF
 
 @test "terminal routing detects conflicts across equivalent or hidden headings" {
   local heading fixture="${BATS_TEST_TMPDIR}/routing.md"
-  for heading in '## Terminal-status  routing' '## <code>Example heading</code>' $'Terminal-status\nrouting\n-------'; do
+  for heading in '## Terminal-status  routing' '## <code>Example heading</code>' '## Terminal-status<br>routing' $'Terminal-status\nrouting\n-------'; do
     ROUTE_HEADING="$heading" awk '
       /^## Terminal metric write/ {
         print ENVIRON["ROUTE_HEADING"] "\n\n| Status&#8203; | PR comment template |\n| --- | --- |"
@@ -118,7 +118,7 @@ EOF
   for status in MAX_ITERATIONS NO_PROGRESS TESTS_REGRESSED CI_STUCK EXTERNAL_PUSH; do
     [[ "$(_summary_routing_instruction "$status")" == 'Needs-attention template' ]]
   done
-  [[ "$(_summary_routing_instruction REVIEW_INCOMPLETE)" == *'Report the failed operation locally; do not post a final PR comment.' ]]
+  [[ "$(_summary_routing_instruction REVIEW_INCOMPLETE)" == 'A required review or comment operation did not complete. Report the failed operation locally; do not post a final PR comment.' ]]
 }
 
 @test "the split comment reports size without claiming it crossed the threshold" {
@@ -185,14 +185,14 @@ EOF
   grep -Fq 'For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting.' <<<"$contract"
   grep -Fq 'Before invoking the metric helper, verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
   grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
-  [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic.'* ]]
+  [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return.' ]]
   grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
   grep -Fq 'If validation or the promotion pipeline fails, capture stderr for Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"
   grep -Fxq -- '- Any nonzero status: capture stderr from the pipeline for Step 5 and exit `SETUP_ERROR`.' <<<"$synthesis"
   push=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "#### 4h. Push")
   grep -Fxq 'bash "$SKILL_ROOT/scripts/safe_push.sh" <head_branch> <expected_remote_sha> 2> <diagnostic_file>' <<<"$push"
   push_prose=$(_cached_section SKILL.md "#### 4h. Push")
-  grep -Fq 'Exit 12 of `safe_push.sh` maps to `EXTERNAL_PUSH`. Keep the captured diagnostic local.' <<<"$push_prose"
+  grep -Fq 'Exit 12 of `safe_push.sh` maps to `EXTERNAL_PUSH`. Report the captured diagnostic in the session.' <<<"$push_prose"
   grep -Fq 'Other nonzero exits map to `SETUP_ERROR` with the exit code and captured diagnostic.' <<<"$push_prose"
   completion=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## SUCCESS gate (§4d.1)")
   grep -Fxq '} 2> "$COMPLETION_DIAGNOSTIC"' <<<"$completion"
@@ -206,6 +206,10 @@ EOF
   printf '%s\n' '{"iteration":1,"max_iterations":15}' >.git/pr-loop/state.json
   real_git=$(command -v git)
   stub_cmd git '
+    if [[ "$FAILURE" == "directory" && "$*" == "rev-parse --git-dir" ]]; then
+      echo "loop Git directory unavailable" >&2
+      exit 19
+    fi
     if [[ "$FAILURE" == "local" ]]; then
       echo "local head unavailable" >&2
       exit 17
@@ -217,6 +221,9 @@ EOF
       echo "remote head unavailable" >&2
       exit 18
     fi
+    if [[ "$FAILURE" == "directory" ]]; then
+      printf '%s\n' 'remote-head'
+    fi
   '
 
   while IFS='|' read -r failure code reason; do
@@ -226,6 +233,7 @@ EOF
   done <<'EOF'
 local|17|local head unavailable
 remote|18|remote head unavailable
+directory|19|loop Git directory unavailable
 empty|2|check_exit_conditions: completion requires remote_head
 EOF
 }
@@ -257,8 +265,42 @@ EOF
   make_tmp_repo
   mkdir -p .git/pr-loop
   printf '%s\n' '{"suggestion_promotion_threshold":0,"adversary_promotion":false,"adversary_solo_promotion":false}' '{broken' >.git/pr-loop/state.json
-  run env SKILL_ROOT="$REPO_ROOT" findings='[]' demoted='[]' bash -c "$recipe"
-  [[ "$status" -ne 0 && "$output" == *"parse error"* ]]
+  local diagnostic="${BATS_TEST_TMPDIR}/synthesis.err"
+  run env SKILL_ROOT="$REPO_ROOT" findings='[]' demoted='[]' SYNTHESIS_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+  [[ "$status" -ne 0 && "$output" != *"parse error"* ]]
+  grep -Fq "parse error" "$diagnostic"
+}
+
+@test "promotion recipes preserve a failed Git directory lookup and its diagnostic" {
+  local recipe file heading diagnostic="${BATS_TEST_TMPDIR}/synthesis.err"
+  stub_cmd git 'echo "loop Git directory unavailable" >&2; exit 19'
+  while IFS='|' read -r file heading; do
+    recipe=$(read_markdown_bash "${REPO_ROOT}/docs/$file" "$heading")
+    run env SKILL_ROOT="$REPO_ROOT" findings='[]' panel_addressed='[]' panel_findings='[]' \
+      adversary_findings='[]' demoted='[]' SYNTHESIS_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+    [[ "$status" -eq 19 && -z "$output" && "$(cat "$diagnostic")" == "loop Git directory unavailable" ]]
+  done <<'EOF'
+synthesis.md|## Promotion paths
+adversary.md|## §4d.0.5 Re-synthesize after adversary
+EOF
+}
+
+@test "the comment recipe captures a missing gh setup diagnostic" {
+  local recipe git_path jq_path bash_path bin="${BATS_TEST_TMPDIR}/bin" diagnostic="${BATS_TEST_TMPDIR}/comments.err"
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## fetch envelope")
+  git_path=$(command -v git)
+  jq_path=$(command -v jq)
+  bash_path=$(command -v bash)
+  make_tmp_repo
+  mkdir -p "$bin" .git/pr-loop
+  printf '%s\n' '{"pr_author":"owner"}' >.git/pr-loop/state.json
+  ln -s "$git_path" "$bin/git"
+  ln -s "$jq_path" "$bin/jq"
+  ln -s "$bash_path" "$bin/bash"
+  run env PATH="$bin" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 \
+    COMMENT_DIAGNOSTIC="$diagnostic" "$bash_path" -c "$recipe"
+  [[ "$status" -eq 7 && -z "$output" ]]
+  grep -Fq "gh CLI not installed" "$diagnostic"
 }
 
 @test "a dry-run scope split records completion for matching state before returning" {
