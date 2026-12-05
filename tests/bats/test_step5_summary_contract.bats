@@ -503,7 +503,7 @@ EOF
   local recipe
   recipe=$(read_markdown_bash "${REPO_ROOT}/docs/adversary.md" "## Forced-path counter")
 
-  run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
+  run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' LOOP_ITERATION=0 SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
   [[ "$status" -eq 0 && -z "$output" ]]
   jq -e '.shallow_adversary_runs == 1' .git/pr-loop/state.json
 
@@ -511,11 +511,11 @@ EOF
   cap=$(jq -r '.properties.shallow_adversary_runs.maximum' "${REPO_ROOT}/templates/state.schema.json")
   jq --argjson before "$((cap - 1))" '.shallow_adversary_runs = $before' .git/pr-loop/state.json > state-before-cap.json
   cp state-before-cap.json .git/pr-loop/state.json
-  run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
+  run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' LOOP_ITERATION=0 SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
   [[ "$status" -eq 0 ]]
   jq -e --argjson cap "$cap" '.shallow_adversary_runs == $cap' .git/pr-loop/state.json
   cp .git/pr-loop/state.json state-at-cap.json
-  run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
+  run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' LOOP_ITERATION=0 SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
   [[ "$status" -eq 2 && "$output" == *"cannot increment shallow_adversary_runs"* ]]
   cmp state-at-cap.json .git/pr-loop/state.json
 }
@@ -523,7 +523,7 @@ EOF
 @test "entry and panel history refuse a superseded iteration" {
   make_tmp_repo
   mkdir -p .git/pr-loop
-  printf '%s\n' '{"owner":"o","repo":"r","pr_number":9,"loop_id":"selected","iteration":1,"max_iterations":1,"history":[{"iteration":1,"findings":[]}]}' \
+  printf '%s\n' '{"owner":"o","repo":"r","pr_number":9,"loop_id":"selected","iteration":1,"max_iterations":1,"history":[{"iteration":1,"head_sha_before":"earlier","head_sha_after":"later","findings":[]}]}' \
     > .git/pr-loop/state.json
   local recipe
   recipe=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "### Step 4: Iteration loop")
@@ -533,6 +533,18 @@ EOF
   LOOP_IDENTITY='["o","r",9,"selected"]' run python3 "${SCRIPTS}/pr_loop_state.py" panel-history \
     --state .git/pr-loop/state.json --selected-iteration 0
   [[ "$status" -eq 15 && "$output" == *"selected loop advanced"* ]]
+
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## entry decision and reviewed baseline")
+  LOOP_IDENTITY='["o","r",9,"selected"]' LOOP_ITERATION=0 SKILL_ROOT="$REPO_ROOT" \
+    COMMENT_DIAGNOSTIC="${BATS_TEST_TMPDIR}/comments.err" HUMAN_COMMENTS='{"fetch_error":null,"issue_comments":[],"review_comments":[],"reviews":[],"review_threads":[]}' \
+    run bash -c "$recipe"
+  [[ "$status" -eq 15 ]]
+  grep -qF 'selected loop advanced' "${BATS_TEST_TMPDIR}/comments.err"
+
+  LOOP_IDENTITY='["o","r",9,"selected"]' run python3 "${SCRIPTS}/pr_loop_state.py" panel-history \
+    --state .git/pr-loop/state.json --selected-iteration 1
+  [[ "$status" -eq 0 ]]
+  jq -e '.previous_entry.head_sha_after == "later" and (.loop_history | has("fixed"))' <<<"$output"
 }
 
 @test "the summary finding recipe consumes the retained snapshot" {

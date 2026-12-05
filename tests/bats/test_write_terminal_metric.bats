@@ -327,14 +327,14 @@ JSON
   [[ "$status" -eq 0 ]]
   LOOP_IDENTITY="$old" ITERATION=1 run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 0 ]]
-  LOOP_IDENTITY="$old" run python3 "${SCRIPTS}/pr_loop_state.py" increment-forced-adversary --state "$state"
-  [[ "$status" -eq 2 && "$output" == *"no longer the matching unfinished loop"* ]]
+  LOOP_IDENTITY="$old" LOOP_ITERATION=1 run python3 "${SCRIPTS}/pr_loop_state.py" increment-forced-adversary --state "$state"
+  [[ "$status" -eq 15 && "$output" == *"no longer the matching unfinished loop"* ]]
   cmp "$state" "${BATS_TEST_TMPDIR}/expected"
   jq -se 'length == 1 and .[0].terminal_status == "NO_PROGRESS"' "$metrics"
 
   LOOP_IDENTITY="$current" ITERATION=1 run bash "${SCRIPTS}/write_iteration_metric.sh"
   [[ "$status" -eq 0 ]]
-  LOOP_IDENTITY="$current" run python3 "${SCRIPTS}/pr_loop_state.py" increment-forced-adversary --state "$state"
+  LOOP_IDENTITY="$current" LOOP_ITERATION=1 run python3 "${SCRIPTS}/pr_loop_state.py" increment-forced-adversary --state "$state"
   [[ "$status" -eq 0 ]]
   for attempt in 1 2; do
     LOOP_IDENTITY="$current" LOOP_ITERATION=1 TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"

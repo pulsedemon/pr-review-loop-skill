@@ -11,6 +11,7 @@ from typing import Any
 
 from _json_args import load_json_or_file
 from pr_loop_state import (  # type: ignore[import-not-found]
+    LoopConflict,
     StateValidationError,
     apply_pr_scope_update,
     atomic_write_text,
@@ -19,6 +20,7 @@ from pr_loop_state import (  # type: ignore[import-not-found]
     print_json,
     require_current_loop,
     selected_identity,
+    selected_iteration,
     state_lock,
     write_state_file,
 )
@@ -272,6 +274,7 @@ def persist_pr_scope_outcome(
     pr_scope_path: str | Path,
     outcome: dict[str, Any],
     expected_identity: list[Any] | None,
+    expected_iteration: int,
 ) -> dict[str, Any]:
     """Persist non-skip Step 3.5 outcomes; skip outcomes leave state untouched."""
 
@@ -280,9 +283,9 @@ def persist_pr_scope_outcome(
     with state_lock(state_file):
         try:
             state = load_state(state_file)
-            require_current_loop(state, expected_identity)
         except StateValidationError as exc:
             raise PrScopeStepError(str(exc)) from exc
+        require_current_loop(state, expected_identity, expected_iteration)
 
         action = _resolve_persist_action(outcome)
         if action == "skip":
@@ -434,8 +437,12 @@ def _main(argv: list[str] | None = None) -> int:
                 pr_scope_path=args.pr_scope_path,
                 outcome=outcome,
                 expected_identity=selected_identity(),
+                expected_iteration=selected_iteration(),
             )
         )
+    except LoopConflict as exc:
+        print(f"pr_scope_step: {exc}", file=sys.stderr)
+        return 15
     except (OSError, PrScopeStepError, StateValidationError) as exc:
         print(f"pr_scope_step: {exc}", file=sys.stderr)
         return 2

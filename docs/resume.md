@@ -69,8 +69,8 @@ the selection Step 2 emits. Step 3 resumes that exact
 unfinished loop or initializes from the explicit fresh selection (`null`).
 A bound Step 3 checks both retained values under the state lock. It exits
 locally if the selected iteration has advanced. Retain the selected values
-through dispatch and iteration entry. Only a successful history append for
-this invocation advances the retained count.
+through dispatch and iteration entry. Advance `LOOP_ITERATION` only to the
+completed count returned by this invocation's successful history append.
 
 For Step 3, set `LOOP_SETTINGS` to a JSON object containing only explicit
 initial overrides. Set `pr_scope_mode` to the JSON string `"auto"`, `"true"` or `"false"`. Use the input names for

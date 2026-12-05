@@ -341,7 +341,9 @@ prepare_resume() {
 
 @test "resume ignores FETCH_HEAD written by another fetch" {
   prepare_resume
-  jq '.iteration = 1 | .history = [{iteration:1,head_sha_after:.initial_head_sha}]' \
+  git commit -q --allow-empty -m "completed iteration"
+  FETCH_TEST_REMOTE=$(git rev-parse HEAD)
+  jq --arg latest "$FETCH_TEST_REMOTE" '.iteration = 1 | .history = [{iteration:1,head_sha_after:$latest}]' \
     .git/pr-loop/state.json > .git/selected
   cp .git/selected .git/pr-loop/state.json
   printf '%s\n' aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa > .git/FETCH_HEAD

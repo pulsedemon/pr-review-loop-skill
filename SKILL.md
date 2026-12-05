@@ -151,11 +151,11 @@ LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/check_exit_condition
 - Changed files: `git diff --name-only origin/<base>...HEAD`
 - Full PR body + linked tickets (parse URLs/keys from body: JIRA like `ABC-123`, GitHub issues like `#45`)
 - PR comments for the panel: fetch the complete envelope and run its comments-phase entry decision before selection. Use the [fetch exit rules](docs/comment-handling.md#fetch-envelope) for failures. `continue_full_panel` overrides delta selection. Persist the original reviewed envelope only through §4i. Canonical fetch, comparison, disposition, reply, append, and completion mechanics: [`docs/comment-handling.md`](docs/comment-handling.md). The §4d.0 adversary does not receive `human_comments`.
-- After the entry decisions, compute `loop_history` once with `LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json> --selected-iteration "$LOOP_ITERATION"`. Exit 15 ends locally. For other failures, capture stderr for Step 5 and exit `SETUP_ERROR` before dispatching any gate or panel reviewer.
+- After the entry decisions, read the panel context once with `LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json> --selected-iteration "$LOOP_ITERATION"`. Use `.loop_history` for the panel prompt and `.previous_entry` for the delta gate. Exit 15 ends locally. For other failures, capture stderr for Step 5 and exit `SETUP_ERROR` before dispatching any gate or panel reviewer.
 
 #### 4a.1. Delta-gate pre-pass (iterations ≥ 2)
 
-When `delta_gate=true` and `iteration >= 2`, select a subset of the panel to run instead of the full fan-out. Compute the prior commit's delta, then launch the relevance pre-pass as one batch: one subagent call per candidate persona, all inside a single message, and await results only after the last launch. Apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). When the host cannot spawn subagents in parallel, launch sequentially and keep the gate outputs independent until validation/selection. Validate each with `scripts/validate_gate_output.py --reviewer <dispatched-name>`, then pass the trusted results plus `history[N-1]` to `scripts/select_panel.py`. Run §4b for the personas in its `ran` list only; persist its `panel_selection` object to this iteration's `history[]`. Open-blocker personas always run; missing/invalid gate results fail open. Full mechanics, the gate prompt, and the forced pre-approval full sweep: [`docs/delta-gate.md`](docs/delta-gate.md).
+When `delta_gate=true` and `iteration >= 2`, select a subset of the panel to run instead of the full fan-out. Compute the prior commit's delta, then launch the relevance pre-pass as one batch: one subagent call per candidate persona, all inside a single message, and await results only after the last launch. Apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). When the host cannot spawn subagents in parallel, launch sequentially and keep the gate outputs independent until validation/selection. Validate each with `scripts/validate_gate_output.py --reviewer <dispatched-name>`, then pass the trusted results plus the retained `.previous_entry` to `scripts/select_panel.py`. Run §4b for the personas in its `ran` list only; persist its `panel_selection` object to this iteration's `history[]`. Open-blocker personas always run; missing/invalid gate results fail open. Full mechanics, the gate prompt, and the forced pre-approval full sweep: [`docs/delta-gate.md`](docs/delta-gate.md).
 
 #### 4b. Run reviewers in parallel
 
@@ -283,7 +283,7 @@ Exit 12 of `safe_push.sh` maps to `EXTERNAL_PUSH`. Report the captured diagnosti
 
 #### 4i. Append to state
 
-Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) with the retained `LOOP_IDENTITY` to append this iteration's history entry to `<git-dir>/pr-loop/state.json` and advance the top-level iteration counter. §4i is the unified end-of-iteration record point: it runs after §4h on the normal commit/push path, is invoked from §4d.1 before the `SUCCESS` exit on the approval-without-changes path, and is invoked from §4c before the `DRY_RUN_COMPLETE` exit. The full per-iteration record shape is canonical in [`templates/state.schema.json`](templates/state.schema.json). Notable operational rules:
+Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) with the retained `LOOP_IDENTITY` and `LOOP_ITERATION` to append this iteration's history entry to `<git-dir>/pr-loop/state.json` and advance the top-level iteration counter. §4i is the unified end-of-iteration record point: it runs after §4h on the normal commit/push path, is invoked from §4d.1 before the `SUCCESS` exit on the approval-without-changes path, and is invoked from §4c before the `DRY_RUN_COMPLETE` exit. The full per-iteration record shape is canonical in [`templates/state.schema.json`](templates/state.schema.json). Notable operational rules:
 
 - `ci_status` is required on every entry; record `"skipped"` when §4d.1 didn't run, otherwise the actual `success`/`failure`/`timeout`. On a `failure`, you must record the failed check names in `ci_failed_checks`.
 - On the §4d.1 SUCCESS path no commit was produced: `head_sha_before == head_sha_after`. Record this iteration's merged `findings` and `deferred` as on other paths, plus any `addressed` decline notes; omit `addressed` only when it is empty.
@@ -298,10 +298,10 @@ Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) with the retained `LO
 **Metric write (mandatory).** After `scripts/pr_loop_state.py append-history` succeeds, run:
 
 ```bash
-LOOP_IDENTITY="$LOOP_IDENTITY" ITERATION="$ITERATION" bash "$SKILL_ROOT/scripts/write_iteration_metric.sh"
+LOOP_IDENTITY="$LOOP_IDENTITY" ITERATION="$LOOP_ITERATION" bash "$SKILL_ROOT/scripts/write_iteration_metric.sh"
 ```
 
-Set `ITERATION` to the iteration returned by the successful append. The metric script reads the selected unfinished loop and skips the write if its latest iteration has changed. If the script exits non-zero, log to stderr and continue: a missing metric record is preferable to losing the iteration. Do not retry.
+Advance `LOOP_ITERATION` to the completed count returned by the successful append. The metric script reads the selected unfinished loop and skips the write if its latest iteration has changed. If the script exits non-zero, log to stderr and continue: a missing metric record is preferable to losing the iteration. Do not retry.
 
 ### Step 5: Post final summary comment
 

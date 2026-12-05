@@ -82,7 +82,7 @@ class StateSchemaError(StateValidationError):
 
 
 class LoopConflict(StateValidationError):
-    """raised when the selected loop or iteration is superseded."""
+    """raised when saved state or the checkout no longer matches the selection."""
 
 
 @functools.cache
@@ -280,6 +280,13 @@ def selected_identity(*, allow_unbound: bool = False) -> list[Any] | None:
     return identity
 
 
+def selected_iteration() -> int:
+    iteration = _load_json_arg(os.environ.get("LOOP_ITERATION", "null"), "LOOP_ITERATION")
+    if type(iteration) is not int or iteration < 0:
+        raise StateValidationError("LOOP_ITERATION must be the retained completed count")
+    return iteration
+
+
 @contextmanager
 def state_lock(path: str | Path) -> Iterator[None]:
     with Path(path).with_name("state.lock").open("a", encoding="utf-8") as lock:
@@ -291,17 +298,17 @@ def _matches_loop(state: dict[str, Any], expected: list[Any] | None) -> bool:
     return not has_completion_marker(state) and loop_identity(state) == expected
 
 
-def require_current_loop(state: dict[str, Any], expected: list[Any] | None) -> None:
+def require_current_loop(state: dict[str, Any], expected: list[Any] | None, iteration: int) -> None:
     if not _matches_loop(state, expected):
         raise LoopConflict("selected loop is no longer the matching unfinished loop")
+    if _validated_iteration(state, require_present=False) != iteration:
+        raise LoopConflict("selected loop advanced since it was read")
 
 
 def load_selected_state(path: str | Path, iteration: int | None) -> dict[str, Any]:
     state = load_state(path)
     if iteration is not None:
-        require_current_loop(state, selected_identity())
-        if _validated_iteration(state, require_present=False) != iteration:
-            raise LoopConflict("selected loop advanced since it was read")
+        require_current_loop(state, selected_identity(), iteration)
     return state
 
 
@@ -1369,11 +1376,8 @@ def _start_loop(args: argparse.Namespace) -> int:
                     raise LoopConflict("selected loop changed before state initialization")
                 if expected[:3] != [args.owner, args.repo, args.pr_number]:
                     raise LoopConflict("selected loop belongs to a different pr")
-                selected_iteration = os.environ.get("LOOP_ITERATION", "")
-                if not re.fullmatch(r"0|[1-9][0-9]*", selected_iteration):
-                    raise StateValidationError("LOOP_ITERATION is required for a bound resume")
                 completed = _validated_iteration(state, require_present=False)
-                if selected_iteration != str(completed):
+                if selected_iteration() != completed:
                     print(
                         "state_init: selected loop advanced before initialization", file=sys.stderr
                     )
@@ -1510,6 +1514,7 @@ def _record_loop_metric(args: argparse.Namespace) -> int:
 
 def _write_loop_update(args: argparse.Namespace) -> int:
     expected = selected_identity()
+    iteration = selected_iteration()
     if args.command == "append-history":
         payload = _load_append_json_arg(args.input_json, "append input")
         if not isinstance(payload, dict):
@@ -1519,7 +1524,7 @@ def _write_loop_update(args: argparse.Namespace) -> int:
             raise StateValidationError("history entry JSON must be an object")
     with state_lock(args.state):
         state = load_state(args.state)
-        require_current_loop(state, expected)
+        require_current_loop(state, expected, iteration)
         if args.command == "increment-forced-adversary":
             field = "shallow_adversary_runs"
             count = state.get(field, 0)
@@ -1630,7 +1635,11 @@ def _main(argv: list[str] | None = None) -> int:
             )
         if args.command == "panel-history":
             state = load_selected_state(args.state, args.selected_iteration)
-            return print_json(panel_history(state))
+            history = panel_history(state)
+            if args.selected_iteration is None:
+                return print_json(history)
+            previous = state["history"][-1] if state["history"] else None
+            return print_json({"loop_history": history, "previous_entry": previous})
     except (OSError, StateValidationError) as exc:
         script_name = getattr(args, "script_name", "pr_loop_state")
         print(f"{script_name}: {exc}", file=sys.stderr)
@@ -1640,6 +1649,8 @@ def _main(argv: list[str] | None = None) -> int:
                 "checkout-fresh-loop",
                 "resume-decision",
                 "panel-history",
+                "append-history",
+                "increment-forced-adversary",
             }:
                 return 15
             if args.command == "start-loop":

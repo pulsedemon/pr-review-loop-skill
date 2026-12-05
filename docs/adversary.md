@@ -45,12 +45,12 @@ The cap value is generator-managed: edit `cap` in `manifests/adversary-caps.yaml
 On the forced path (entered from `blockers > 0` with `shallow_review` non-empty), increment `shallow_adversary_runs` by 1 in state immediately after the adversary runs (whether it returned findings, returned none, or errored). The counter is loop-scoped, capped at `ADVERSARY_CAP` (gate in `SKILL.md` §4d), and never decrements.
 
 Run the counter update with the retained identity before routing the result.
-A changed loop or failed write routes to `SETUP_ERROR` with its diagnostic.
+Exit 15 ends locally when the selection changes. Other write failures route to `SETUP_ERROR` with their diagnostic.
 
 ```bash
 set -eu
 LOOP_GIT_DIR=$(git rev-parse --git-dir)
-LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/pr_loop_state.py" \
+LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" python3 "$SKILL_ROOT/scripts/pr_loop_state.py" \
   increment-forced-adversary --state "$LOOP_GIT_DIR/pr-loop/state.json"
 ```
 

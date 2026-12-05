@@ -52,6 +52,7 @@ _META = {
 @pytest.fixture
 def selected_loop(monkeypatch):
     monkeypatch.setenv("LOOP_IDENTITY", '["o","r",9,null]')
+    monkeypatch.setenv("LOOP_ITERATION", "0")
 
 
 @pytest.fixture
@@ -348,6 +349,7 @@ def test_state_publish_holds_the_shared_lock(command, monkeypatch, tmp_path) -> 
         args += ["--owner", "o", "--repo", "r", "--pr-number", "42", "--max-iterations", "5"]
     else:
         monkeypatch.setenv("LOOP_IDENTITY", '["o","r",9,null]')
+        monkeypatch.setenv("LOOP_ITERATION", "0")
         state_path.write_text('{"owner":"o","repo":"r","pr_number":9,"iteration":0,"history":[]}')
         if command == "append-history":
             args += ["--input-json", json.dumps({"entry": make_history_entry()})]
@@ -2450,6 +2452,7 @@ def test_main_append_input_rejects_malformed_review_comments_atomically(
 def test_main_append_input_rejects_missing_or_malformed_receipt_atomically(
     payload, message, tmp_path, monkeypatch, capsys
 ) -> None:
+    monkeypatch.setenv("LOOP_ITERATION", "1")
     state_path = tmp_path / "state.json"
     state = state_with_reviewed_comments()
     state_path.write_text(json.dumps(state, separators=(",", ":")) + "\n", encoding="utf-8")
@@ -2466,6 +2469,7 @@ def test_main_append_input_rejects_missing_or_malformed_receipt_atomically(
 def test_main_append_input_persists_snapshot_and_ledger_upsert_together(
     tmp_path, monkeypatch, capsys
 ) -> None:
+    monkeypatch.setenv("LOOP_ITERATION", "1")
     state_path = tmp_path / ("s" * os.pathconf(tmp_path, "PC_NAME_MAX"))
     state_path.write_text(json.dumps(state_with_reviewed_comments()) + "\n", encoding="utf-8")
     current = comment_snapshot("late objection")
@@ -2719,15 +2723,22 @@ def test_state_schema_accepts_null_knobs() -> None:
     assert not errors, errors
 
 
-def test_stale_history_append_leaves_replacement_unchanged(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(("generation", "selected_count"), [("old", "1"), ("replacement", "0")])
+def test_stale_history_append_leaves_replacement_unchanged(
+    generation,
+    selected_count,
+    tmp_path,
+    monkeypatch,
+    capsys,
+):
     path = tmp_path / "state.json"
     state = {
         "owner": "o",
         "repo": "r",
         "pr_number": 9,
         "loop_id": "replacement",
-        "iteration": 0,
-        "history": [],
+        "iteration": 1,
+        "history": [make_history_entry(iteration=1)],
     }
     path.write_text(json.dumps(state))
     original = path.read_bytes()
@@ -2738,12 +2749,14 @@ def test_stale_history_append_leaves_replacement_unchanged(tmp_path, monkeypatch
         "--input-json",
         json.dumps({"entry": make_history_entry()}),
     ]
-    monkeypatch.setenv("LOOP_IDENTITY", '["o","r",9,"old"]')
+    monkeypatch.setenv("LOOP_IDENTITY", json.dumps(["o", "r", 9, generation]))
+    monkeypatch.setenv("LOOP_ITERATION", selected_count)
 
-    assert _main(args) == 2
-    assert "no longer the matching unfinished loop" in capsys.readouterr().err
+    assert _main(args) == 15
+    assert "selected loop" in capsys.readouterr().err
     assert path.read_bytes() == original
 
     monkeypatch.setenv("LOOP_IDENTITY", '["o","r",9,"replacement"]')
+    monkeypatch.setenv("LOOP_ITERATION", "1")
     assert _main(args) == 0
-    assert json.loads(path.read_text())["iteration"] == 1
+    assert json.loads(path.read_text())["iteration"] == 2

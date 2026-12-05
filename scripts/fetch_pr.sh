@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # fetch_pr.sh: prepare the CURRENT repo to work on a PR.
 # Usage: LOOP_IDENTITY=<selection> fetch_pr.sh <owner> <repo> <pr_number>
+# Bound resumes also require the retained LOOP_ITERATION.
 #
 # Behavior:
 #   - Must be run inside a clean git working tree.

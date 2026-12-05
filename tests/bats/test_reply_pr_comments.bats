@@ -200,7 +200,7 @@ JSON
       adversary:{reviewer:"adversary",verdict:"approve",findings:[],evidence:{files_read:["fixture.py"]}},
       human_comments:$original[0]},comment_updates:[]}
   ' > "$packet"
-  run env SKILL_ROOT="$REPO_ROOT" LOOP_IDENTITY="$identity" COMMENT_DIAGNOSTIC="$TMP/append.err" bash -ec '
+  run env SKILL_ROOT="$REPO_ROOT" LOOP_IDENTITY="$identity" LOOP_ITERATION="$completed" COMMENT_DIAGNOSTIC="$TMP/append.err" bash -ec '
     ENTRY=$(jq -e .entry "$1")
     COMMENT_UPDATES=$(jq -e .comment_updates "$1")
     source "$2"
@@ -212,7 +212,7 @@ JSON
     reason:"ordinary feedback remains open",replied_at:"2026-09-21T10:02:00Z"}]' \
     "$packet" > "$TMP/packet-next-$iteration.json"
   mv "$TMP/packet-next-$iteration.json" "$packet"
-  run env SKILL_ROOT="$REPO_ROOT" LOOP_IDENTITY="$identity" COMMENT_DIAGNOSTIC="$TMP/append.err" bash -ec '
+  run env SKILL_ROOT="$REPO_ROOT" LOOP_IDENTITY="$identity" LOOP_ITERATION="$completed" COMMENT_DIAGNOSTIC="$TMP/append.err" bash -ec '
     ENTRY=$(jq -e .entry "$1")
     COMMENT_UPDATES=$(jq -e .comment_updates "$1")
     source "$2"

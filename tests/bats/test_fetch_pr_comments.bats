@@ -878,7 +878,7 @@ JSON
       gate_fail_open:[],open_blocker_carryover:[]}
   }' > "$entry"
   read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## atomic append" >"$recipe"
-  env SKILL_ROOT="$REPO_ROOT" LOOP_IDENTITY='["owner","repo",1,"large-envelope"]' \
+  env SKILL_ROOT="$REPO_ROOT" LOOP_IDENTITY='["owner","repo",1,"large-envelope"]' LOOP_ITERATION=0 \
     COMMENT_DIAGNOSTIC="$TMP/append.err" bash -c '
     ENTRY=$(cat "$1")
     COMMENT_UPDATES="[]"

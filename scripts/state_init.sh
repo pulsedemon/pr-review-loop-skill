@@ -7,7 +7,7 @@
 # Exit codes (per-script ladder; the orchestrator may bucket by script):
 #   0  success (state initialized, or unfinished state already exists for this PR)
 #   2  usage error (wrong arg count, or dry_run not exactly true/false), or
-#      a state validation error from pr_loop_state.py
+#      invalid fresh initialization input
 #   3  missing dependency (jq not on PATH)
 #   4  not inside a git repo
 #   5  invalid or stale state, invalid bound count, or mismatched fresh checkout

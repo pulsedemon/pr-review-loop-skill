@@ -186,7 +186,8 @@ set -eu
 {
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
   APPEND_INPUT=$(jq -se '{entry:.[0],comment_updates:.[1]}' <<<"$ENTRY"$'\n'"$COMMENT_UPDATES")
-  LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/pr_loop_state.py" append-history \
+  LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
+    python3 "$SKILL_ROOT/scripts/pr_loop_state.py" append-history \
     --state "$LOOP_GIT_DIR/pr-loop/state.json" --input-json - <<<"$APPEND_INPUT"
 } 2> "$COMMENT_DIAGNOSTIC"
 ```
@@ -197,7 +198,7 @@ root. the helper atomically appends `ENTRY`, advances the iteration, and upserts
 `write_iteration_metric.sh` only after this append, as specified in `SKILL.md`.
 
 on any disposition, reply, or append failure, do not advance the reviewed
-baseline or receipt ledger. a failed append routes to `SETUP_ERROR` with its
+baseline or receipt ledger. Exit 15 ends locally. Other append failures route to `SETUP_ERROR` with their
 exit code and captured diagnostic. an incomplete-review record-only path
 omits `human_comments` because that snapshot was not dispositioned. a dry run performs no reply writes and
 cannot certify reply completion.
