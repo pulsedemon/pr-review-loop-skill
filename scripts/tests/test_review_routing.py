@@ -157,7 +157,8 @@ def test_legacy_deferral_replays_but_cannot_be_submitted_as_current(tmp_path, pr
 
 
 @pytest.mark.parametrize(
-    "schema_case", ["missing", "boolean", "empty", "optional", "empty_reason", "unresolved"]
+    "schema_case",
+    ["missing", "boolean", "empty", "optional", "empty_reason", "unresolved", "non_schema_target"],
 )
 def test_gate_result_cannot_skip_a_persona_when_its_schema_is_unusable(
     monkeypatch, tmp_path, capsys, schema_case
@@ -182,19 +183,27 @@ def test_gate_result_cannot_skip_a_persona_when_its_schema_is_unusable(
             schema["required"].remove("reason")
         elif schema_case == "empty_reason":
             del schema["properties"]["reason"]["minLength"]
-        else:
+        elif schema_case == "unresolved":
             schema["properties"]["reason"]["$ref"] = "#/$defs/missing"
+        else:
+            schema["properties"]["reason"]["$ref"] = "#/required"
         schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr("validate_gate_output.SCHEMA_PATH", schema_path)
     selected = select(payload)
     assert selected["ran"] == selected["gate_fail_open"] == ["tests"]
     assert selected["skipped"] == []
-    if schema_case == "unresolved":
+    if schema_case in {"unresolved", "non_schema_target"}:
         monkeypatch.setattr(sys, "argv", ["validate_gate_output.py"])
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload["gate_results"][0])))
         assert validate_gate_cli() == 2
         output = capsys.readouterr()
-        assert output.out == "" and "cannot resolve response schema" in output.err
+        assert output.out == ""
+        diagnostic = (
+            "cannot resolve response schema"
+            if schema_case == "unresolved"
+            else "has an invalid target"
+        )
+        assert diagnostic in output.err
 
 
 def test_adversary_merge_preserves_distinct_findings_without_files():

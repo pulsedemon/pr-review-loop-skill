@@ -82,19 +82,32 @@ def load_validator() -> Draft202012Validator:
     items = paths.get("items") if isinstance(paths, dict) and paths.get("type") == "array" else None
     if not isinstance(items, dict) or items.get("type") != "string":
         raise ValueError("schema must define evidence.files_read as an array of strings")
+    return response_validator(schema)
+
+
+def response_validator(schema: dict) -> Draft202012Validator:
     resource = DRAFT202012.create_resource(schema)
-    registry = Registry().with_resource(schema_id, resource)
-    # instance validation skips the findings item rule on an empty approval.
-    pending = [(resource, registry.resolver(schema_id))]
+    uri = resource.id() or ""
+    registry = Registry().with_resource(uri, resource)
+    # instance validation can skip rules such as the item schema of an empty array.
+    pending = [(resource, registry.resolver(uri))]
     try:
         while pending:
             node, resolver = pending.pop()
             if isinstance(node.contents, dict):
                 for keyword in ("$ref", "$dynamicRef"):
                     if keyword in node.contents:
-                        resolver.lookup(node.contents[keyword])
+                        reference = node.contents[keyword]
+                        target = resolver.lookup(reference).contents
+                        try:
+                            Draft202012Validator.check_schema(target)
+                        except SchemaError as exc:
+                            raise ValueError(
+                                f"schema reference {reference!r} has an invalid target: "
+                                f"{exc.message}"
+                            ) from exc
             pending.extend((child, resolver.in_subresource(child)) for child in node.subresources())
-    except (Unresolvable, RecursionError) as exc:
+    except (Unresolvable, RecursionError, OverflowError) as exc:
         raise ValueError(f"cannot resolve response schema: {exc}") from exc
     return Draft202012Validator(schema, registry=registry)
 

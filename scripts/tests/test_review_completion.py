@@ -227,7 +227,15 @@ def test_missing_fresh_head_is_a_cli_setup_error(
 
 
 @pytest.mark.parametrize(
-    "fault", ["unreadable", "regex_overflow", "unresolved", "unresolved_finding", "boolean_items"]
+    "fault",
+    [
+        "unreadable",
+        "regex_overflow",
+        "unresolved",
+        "unresolved_finding",
+        "non_schema_target",
+        "boolean_items",
+    ],
 )
 def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypatch, capsys):
     state_path = tmp_path / "state.json"
@@ -241,6 +249,8 @@ def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypat
             schema["properties"]["evidence"]["$ref"] = "#/$defs/missing"
         elif fault == "unresolved_finding":
             schema["properties"]["findings"]["items"]["$ref"] = "#/$defs/missing"
+        elif fault == "non_schema_target":
+            schema["properties"]["findings"]["items"]["$ref"] = "#/title"
         else:
             schema["properties"]["findings"]["items"] = True
         schema_path.write_text(json.dumps(schema))
@@ -255,6 +265,8 @@ def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypat
         assert "repetition number is too large" in captured.err
     elif fault in {"unresolved", "unresolved_finding"}:
         assert "cannot resolve response schema" in captured.err
+    elif fault == "non_schema_target":
+        assert "has an invalid target" in captured.err
     elif fault == "boolean_items":
         assert "must define a finding object" in captured.err
 

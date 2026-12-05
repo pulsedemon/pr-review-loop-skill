@@ -21,8 +21,7 @@ from pathlib import Path
 
 import jsonschema
 from jsonschema import Draft202012Validator
-from referencing import Registry
-from validate_reviewer_output import require_response_fields, response_errors
+from validate_reviewer_output import require_response_fields, response_errors, response_validator
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "reviewers" / "gate.schema.json"
 
@@ -43,7 +42,7 @@ def load_gate_validator() -> Draft202012Validator:
     )
     if schema["properties"]["reason"].get("minLength", 0) < 1:
         raise ValueError("schema must require a nonempty reason")
-    return Draft202012Validator(schema, registry=Registry())
+    return response_validator(schema)
 
 
 def main() -> int:
