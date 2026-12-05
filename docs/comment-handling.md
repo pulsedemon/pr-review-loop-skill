@@ -245,7 +245,8 @@ the completion result means:
 - changed feedback starts another full-panel iteration when budget remains
 - changed feedback at the cap returns `MAX_ITERATIONS`
 - unchanged feedback with complete receipts permits `SUCCESS`
-- a changed head or PR base returns `EXTERNAL_PUSH`
+- a changed head or PR base returns `EXTERNAL_PUSH`. carry the
+  [base-change flag](exit-conditions.md#required-reviews-at-completion) to Step 5
 
 Keep the [iteration reservation](resume.md#iteration-writes) through this gate.
 Release it when the gate sends the loop back to a full-panel iteration, or

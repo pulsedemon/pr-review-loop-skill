@@ -6,8 +6,8 @@ phases entry and comments use state.iteration + 1; comments requires a complete
 comment envelope and returns disposition_root_ids plus continue_full_panel.
 edit requires the active iteration. See docs/exit-conditions.md for completion
 inputs and the persisted review evidence they match.
-stdout contains terminal_status and reason, plus continue_full_panel on a
-nonterminal completion decision. --state selects the persisted state file.
+stdout contains a decision with the fields documented in docs/exit-conditions.md.
+--state selects the persisted state file.
 With --selected-iteration, validate the retained count and LOOP_IDENTITY before
 deciding. Exit 15 indicates a superseded selection or an active writer.
 Exit 0 emits a decision.

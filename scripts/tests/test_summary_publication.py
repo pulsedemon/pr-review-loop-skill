@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Event
+from unittest.mock import MagicMock
 
 import pr_loop_state
 import pytest
@@ -74,11 +75,14 @@ elif "--method" in args:
     result = {"id": 11, "body": json.load(sys.stdin)["body"], "user": {"login": "fixture"}}
     data["last_submission"] = result
     mode = data.get("mode")
-    if mode not in {"rejected", "unconfirmed"}:
+    if mode not in {"rejected", "unconfirmed", "bad_gateway"}:
         data["comment"] = result
     remote.write_text(json.dumps(data))
     if mode == "rejected":
         print("HTTP/2.0 422 Unprocessable Entity\n\n{}")
+        sys.exit(1)
+    if mode == "bad_gateway":
+        print("HTTP/2.0 502 Bad Gateway\n\n{}")
         sys.exit(1)
     if mode == "unconfirmed":
         sys.exit(1)
@@ -95,6 +99,9 @@ elif args[0].endswith("/issues/1/comments"):
                     ["jq", "-c", args[args.index("--jq") + 1]],
                     input=json.dumps(page), text=True, check=True,
                 )
+            if "feedback_during_lookup" in data:
+                data["feedback"] = data.pop("feedback_during_lookup")
+                remote.write_text(json.dumps(data))
         else:
             print(json.dumps(pages))
 elif args[0].endswith(("/pulls/1/comments", "/pulls/1/reviews")):
@@ -436,6 +443,40 @@ def test_first_approval_publication_rechecks_ci_and_feedback(checkout, change):
     assert "completed_at" not in checkout.saved()
 
 
+def test_first_publication_holds_an_approval_with_an_outdated_ci_statement(checkout):
+    snapshot = approval_snapshot(checkout)
+    result = checkout.publish(
+        snapshot, "All CI checks were skipped.", status="SUCCESS", iteration=1
+    )
+    expect(result, 16)
+    assert "CI status changed before publishing approval" in result.stderr
+    assert checkout.remote_data()["writes"] == 0
+    assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
+    expect(checkout.recover(iteration=1), 0)
+    assert checkout.published_body() == summary("CI is green.")
+
+
+def test_recovery_rechecks_feedback_at_the_summary_lookup_boundary(checkout):
+    snapshot = approval_snapshot(checkout, max_iterations=2)
+    checkout.set_remote(mode="rejected")
+    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    checkout.set_remote(
+        mode="ok",
+        feedback_during_lookup=[
+            {
+                "id": 27,
+                "body": "New feedback",
+                "user": {"login": "fixture"},
+                "created_at": "2026-12-05T19:00:00Z",
+            }
+        ],
+    )
+    expect(checkout.recover(iteration=1), 16)
+    assert checkout.remote_data()["writes"] == 1
+    assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
+    assert "completed_at" not in checkout.saved()
+
+
 def test_recovery_reports_malformed_discussion_state_without_a_traceback(checkout):
     approval_snapshot(checkout)
     state = checkout.saved()
@@ -448,12 +489,15 @@ def test_recovery_reports_malformed_discussion_state_without_a_traceback(checkou
     assert checkout.remote_data()["writes"] == 0
 
 
-def test_history_append_rejects_a_trailing_newline_in_the_base_sha(checkout):
+@pytest.mark.parametrize("field", ["branch", "sha"])
+def test_history_append_rejects_a_trailing_newline_in_the_base_ref(checkout, field):
     checkout.save_state()
+    review_base = {"branch": "main", "sha": "1" * 40}
+    review_base[field] += "\n"
     entry = make_history_entry(
         head_sha_before=checkout.head,
         head_sha_after=checkout.head,
-        review_base={"branch": "main", "sha": "1" * 40 + "\n"},
+        review_base=review_base,
     )
     result = checkout.run(
         sys.executable,
@@ -465,7 +509,7 @@ def test_history_append_rejects_a_trailing_newline_in_the_base_sha(checkout):
         json.dumps({"entry": entry}),
     )
     expect(result, 2)
-    assert "review_base.sha" in result.stderr
+    assert f"review_base.{field}" in result.stderr
     assert checkout.saved()["history"] == []
 
 
@@ -486,10 +530,11 @@ def test_pending_summary_statuses_match_publication_routes():
     assert set(declared) == pr_loop_state.SUMMARY_STATUSES
 
 
-def test_unconfirmed_patch_waits_for_the_original_write(checkout):
+@pytest.mark.parametrize("mode", ["unconfirmed", "bad_gateway"])
+def test_unconfirmed_patch_waits_for_the_original_write(checkout, mode):
     snapshot = checkout.save_state()
     checkout.set_remote(
-        mode="unconfirmed", comment={"id": 11, "body": summary("old"), "user": {"login": "fixture"}}
+        mode=mode, comment={"id": 11, "body": summary("old"), "user": {"login": "fixture"}}
     )
     expect(checkout.publish(snapshot, "late"), 16)
     assert "completed_at" not in checkout.saved()
@@ -575,6 +620,20 @@ def test_failed_gh_launch_leaves_summary_retryable(checkout, monkeypatch):
     with pytest.raises(SummaryError, match="GitHub CLI did not start"):
         _publish_pending(str(checkout.state), state, allow_draft=False)
     assert checkout.saved()["pending_summary"] == {"status": "NO_PROGRESS", "body": summary("new")}
+
+
+def test_timed_out_summary_write_keeps_its_attempt(checkout, monkeypatch):
+    checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("new")})
+    monkeypatch.setattr(pr_loop_state, "authenticated_user", lambda: "fixture")
+    monkeypatch.setattr(pr_loop_state, "find_summary", lambda *args: None)
+    child = MagicMock()
+    child.communicate.side_effect = subprocess.TimeoutExpired("gh api", 30)
+    monkeypatch.setattr(summary_comment.subprocess, "Popen", lambda *args, **kwargs: child)
+    with pytest.raises(SummaryError, match="is unconfirmed"):
+        _publish_pending(str(checkout.state), checkout.saved(), allow_draft=False)
+    saved = checkout.saved()
+    assert saved["pending_summary"]["attempt"]["actor"] == "fixture"
+    assert "completed_at" not in saved
 
 
 def test_failed_attempt_clear_preserves_the_rejection_diagnostic(checkout, monkeypatch):

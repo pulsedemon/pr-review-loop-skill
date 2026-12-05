@@ -93,9 +93,8 @@ Recovery checks checkout safety before replaying a terminal decision. For
 `SUCCESS`, the PR's base branch and commit must match `history[-1].review_base`.
 Recovery also checks current CI on the reviewed commit and reruns the
 completion gate. While the reviewed refs and checkout still match, a failed
-feedback fetch leaves the summary pending. Recovery
-updates the ready summary’s CI sentence from the same
-observation that admits completion. When CI now fails, recovery starts a new
+feedback fetch leaves the summary pending. Recovery refreshes the ready
+summary’s CI sentence, and publication verifies it again. When CI now fails, recovery starts a new
 review if budget remains or reports the budget exit with failed CI. New
 review work uses the normal CI failure handling.
 

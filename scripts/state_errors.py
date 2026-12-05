@@ -10,4 +10,4 @@ class StateSchemaError(StateValidationError):
 
 
 class LoopConflict(StateValidationError):
-    """Saved state or the checkout no longer matches the selection."""
+    """The selected operation conflicts with the checkout or loop state."""
