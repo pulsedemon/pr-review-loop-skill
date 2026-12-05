@@ -19,14 +19,14 @@ set -euo pipefail
 } 2> "$COMMENT_DIAGNOSTIC"
 ```
 
-a failed Git-directory lookup or author-state read exits `SETUP_ERROR`.
+a failed Git-directory lookup, failed author-state read, or nonzero fetcher exit routes to `SETUP_ERROR`.
 
 the result is `{fetched_at, fetch_error, issue_comments, review_comments,
 reviews, review_threads}`. `fetch_error` must be null. a missing page, malformed
 REST response, incomplete GraphQL connection, or disagreement between the REST
 comments and GraphQL threads makes the envelope incomplete and exits
-`REVIEW_INCOMPLETE` before reviewers run. fetcher exit 2 for invalid usage and
-exit 7 for missing `gh` map to `SETUP_ERROR`.
+`REVIEW_INCOMPLETE` before reviewers run. the fetcher emits incomplete
+envelopes on its exit-zero path.
 
 the fetcher applies these rules:
 
@@ -135,6 +135,8 @@ that a concern is unaddressed. inspect the cited code and current behavior.
 unchanged code is not a fix. after a code-changing iteration, call a thread
 addressed only after its fix is committed and pushed, then cite that commit SHA.
 
+### Read the existing reply
+
 before composing a reply, read the existing marker reply with the helper's
 read mode. this read is separate from the filtered panel context and from the
 helper's own rescan before it writes:
@@ -151,6 +153,8 @@ exits 2 and 7 map to `SETUP_ERROR`. on a fresh run, inspect the commit cited by
 an existing reply and current behavior. when the reply remains valid, reuse its
 exact body and SHA. do not replace a supported reply with an invented deferral
 when verification fails. exit `REVIEW_INCOMPLETE` instead.
+
+### Send the disposition
 
 every body starts with `<!-- pr-review-loop-reply -->` and follows
 `templates/comment_reply.md`. call the helper with the thread root id:
@@ -179,8 +183,7 @@ append the original reviewed snapshot and all receipts in one state operation:
 set -eu
 {
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
-  APPEND_INPUT=$(jq -n --argjson entry "$ENTRY" --argjson updates "$COMMENT_UPDATES" \
-    '{entry:$entry,comment_updates:$updates}')
+  APPEND_INPUT=$(jq -se '{entry:.[0],comment_updates:.[1]}' <<<"$ENTRY"$'\n'"$COMMENT_UPDATES")
   python3 "$SKILL_ROOT/scripts/pr_loop_state.py" append-history \
     --state "$LOOP_GIT_DIR/pr-loop/state.json" --input-json - <<<"$APPEND_INPUT"
 } 2> "$COMMENT_DIAGNOSTIC"

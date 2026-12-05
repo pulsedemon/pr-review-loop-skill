@@ -103,7 +103,7 @@ gh auth status 2> <diagnostic_file> &&
   gh pr view <pr_number> --repo <owner>/<repo> --json number,title,body,headRefName,baseRefName,headRefOid,isDraft,mergeable,url 2> <diagnostic_file>
 ```
 
-Record the PR metadata. Abort if:
+Route a failed authentication or metadata command to `SETUP_ERROR` with its exit code and captured diagnostic. Record the PR metadata. Abort if:
 
 - `headRefName` is in the protected list (the loop pushes to it): `main`, `master`, `develop`, `release`, `prod`, `production`
 - `headRefName` equals `baseRefName`
@@ -111,7 +111,7 @@ Record the PR metadata. Abort if:
 
 ### Step 2: Verify repo + clean working tree; switch to PR branch
 
-Operates in-place in the user's current checkout. Run `bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>`. The script refuses if cwd isn't a git repo, if `origin` doesn't match `<owner>/<repo>`, or if the working tree has uncommitted/staged changes; on an unfinished run it first checks recorded state against the local and fetched remote heads, refusing any mismatch. Resume requires the recorded branch and never checks out or fast-forwards. Exits 12, 13, and 14 route to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`; exit 8 routes to `SETUP_ERROR`. Report the captured exit-12 reason in the session and keep the Step 5 comment limited to the verified outcome. On a fresh run it fetches `origin`, switches to the PR's head branch (via `gh pr checkout`), and fast-forwards if already there. The skill operates in the repo root for all subsequent steps. It does NOT create a worktree and does NOT clone elsewhere.
+Operates in-place in the user's current checkout. Run `bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>`. The script refuses if cwd isn't a git repo, if `origin` doesn't match `<owner>/<repo>`, or if the working tree has uncommitted/staged changes; on an unfinished run it first checks recorded state against the local and fetched remote heads, refusing any mismatch. Resume requires the recorded branch and never checks out or fast-forwards. Exits 12, 13, and 14 route to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`; other nonzero exits route to `SETUP_ERROR` with their captured diagnostics. Report the captured exit-12 reason in the session and keep the Step 5 comment limited to the verified outcome. On a fresh run it fetches `origin`, switches to the PR's head branch (via `gh pr checkout`), and fast-forwards if already there. The skill operates in the repo root for all subsequent steps. It does NOT create a worktree and does NOT clone elsewhere.
 
 ### Step 3: Initialize loop state
 
@@ -119,7 +119,7 @@ Operates in-place in the user's current checkout. Run `bash "$SKILL_ROOT/scripts
 bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>
 ```
 
-Creates `<git-dir>/pr-loop/state.json`, never tracked, following `templates/state.schema.json`. If the script reports state already exists for this PR, resume: Step 3.5 applies its resume rules first (a recorded abort re-emits `SCOPE_SPLIT_RECOMMENDED` → Step 5), then Step 3.6 dispatches; the automation contract allows no reset prompt. A file whose loop already finished Step 5 (`completed_at` set) is reinitialized by the script for any PR, never resumed. If an unfinished one exists for a different PR, refuse. `<git-dir>` is the output of `git rev-parse --git-dir`: `.git` in an ordinary clone, an absolute path such as `/repo/.git/worktrees/<name>` in a linked worktree. On a fresh run, persist explicit promotion overrides before synthesis; on resume, use recorded values.
+A nonzero initialization exit routes to `SETUP_ERROR` with its captured diagnostic. The helper creates `<git-dir>/pr-loop/state.json`, never tracked, following `templates/state.schema.json`. If the script reports state already exists for this PR, resume: Step 3.5 applies its resume rules first (a recorded abort re-emits `SCOPE_SPLIT_RECOMMENDED` → Step 5), then Step 3.6 dispatches; the automation contract allows no reset prompt. A file whose loop already finished Step 5 (`completed_at` set) is reinitialized by the script for any PR, never resumed. If an unfinished one exists for a different PR, refuse. `<git-dir>` is the output of `git rev-parse --git-dir`: `.git` in an ordinary clone, an absolute path such as `/repo/.git/worktrees/<name>` in a linked worktree. On a fresh run, persist explicit promotion overrides before synthesis; on resume, use recorded values.
 
 ### Step 3.5: PR-scope check (optional)
 

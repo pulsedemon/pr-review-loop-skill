@@ -12,7 +12,7 @@
 #   0 — all checks passed (or only skipped)
 #   1 — at least one check in bucket 'fail' or 'cancel'
 #   2 — timed out waiting for checks to conclude
-#   3 — usage error, or not in a git repo and no --repo given
+#   3 — local setup error, including an unwritable CI snapshot
 #   4 — no checks ever registered (5 consecutive empty polls)
 #   5 — `gh` call failed (non-empty stderr); see message on stderr
 #
@@ -45,9 +45,9 @@ START=$(date +%s)
 
 SUMMARY_FILE=""
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  GIT_DIR=$(git rev-parse --git-dir)
-  mkdir -p "${GIT_DIR}/pr-loop"
-  SUMMARY_FILE="${GIT_DIR}/pr-loop/last_ci_status.json"
+  CHECK_GIT_DIR=$(git rev-parse --git-dir) || exit 3
+  mkdir -p "${CHECK_GIT_DIR}/pr-loop" || exit 3
+  SUMMARY_FILE="${CHECK_GIT_DIR}/pr-loop/last_ci_status.json"
 elif [[ ${#REPO_FLAG[@]} -eq 0 ]]; then
   echo "ERROR: not inside a git repository and no --repo given." >&2
   exit 3
@@ -55,12 +55,12 @@ fi
 
 write_summary() {
   [[ -n "$SUMMARY_FILE" ]] || return 0
-  printf '%s' "$1" >"$SUMMARY_FILE"
+  printf '%s' "$1" >"$SUMMARY_FILE" || return 3
 }
 
 empty_polls=0
 
-GH_ERR=$(mktemp)
+GH_ERR=$(mktemp) || exit 3
 trap 'rm -f "$GH_ERR"' EXIT
 
 while true; do

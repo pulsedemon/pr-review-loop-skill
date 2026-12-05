@@ -198,6 +198,16 @@ EOF
   grep -Fxq '} 2> "$COMPLETION_DIAGNOSTIC"' <<<"$completion"
 }
 
+@test "setup commands in steps 1 through 3 hand their diagnostics to Step 5" {
+  local startup fetch init
+  startup=$(_cached_section SKILL.md "### Step 1: Parse & validate inputs")
+  fetch=$(_cached_section SKILL.md "### Step 2: Verify repo + clean working tree; switch to PR branch")
+  init=$(_cached_section SKILL.md "### Step 3: Initialize loop state")
+  grep -Fq 'Route a failed authentication or metadata command to `SETUP_ERROR` with its exit code and captured diagnostic.' <<<"$startup"
+  grep -Fq 'other nonzero exits route to `SETUP_ERROR` with their captured diagnostics.' <<<"$fetch"
+  grep -Fq 'A nonzero initialization exit routes to `SETUP_ERROR` with its captured diagnostic.' <<<"$init"
+}
+
 @test "the completion recipe captures failing lookups and checker diagnostics" {
   local recipe diagnostic="${BATS_TEST_TMPDIR}/completion.err" failure code reason real_git
   recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## SUCCESS gate (§4d.1)")
@@ -334,7 +344,7 @@ EOF
 EOF
 }
 
-@test "the comment recipe captures a missing gh setup diagnostic" {
+@test "the comment fetch recipe captures local setup failures before using an envelope" {
   local recipe git_path jq_path bash_path bin="${BATS_TEST_TMPDIR}/bin" diagnostic="${BATS_TEST_TMPDIR}/comments.err"
   recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## fetch envelope")
   git_path=$(command -v git)
@@ -354,6 +364,21 @@ EOF
     COMMENT_DIAGNOSTIC="$diagnostic" "$bash_path" -c "$recipe"
   [[ "$status" -eq 7 && -z "$output" ]]
   grep -Fq "gh CLI not installed" "$diagnostic"
+  ln -s "$(command -v date)" "$bin/date"
+  cat >"$bin/gh" <<'EOF'
+#!/bin/bash
+echo "unexpected GitHub call" >&2
+exit 100
+EOF
+  cat >"$bin/mktemp" <<'EOF'
+#!/bin/bash
+echo "scratch file unavailable" >&2
+exit 23
+EOF
+  chmod u+x "$bin/gh" "$bin/mktemp"
+  run env PATH="$bin" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 \
+    COMMENT_DIAGNOSTIC="$diagnostic" "$bash_path" -c "$recipe"
+  [[ "$status" -eq 23 && -z "$output" && "$(cat "$diagnostic")" == "scratch file unavailable" ]]
 }
 
 @test "a dry-run scope split records completion for matching state before returning" {

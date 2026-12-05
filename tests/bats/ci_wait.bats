@@ -18,6 +18,15 @@ setup() {
   [[ "$status" -eq 1 ]]
 }
 
+@test "a failed snapshot write returns a local setup error" {
+  bats_require_minimum_version 1.5.0
+  stub_cmd gh 'echo "[{\"name\":\"build\",\"state\":\"SUCCESS\",\"bucket\":\"pass\",\"link\":\"\"}]"'
+  mkdir -p .git/pr-loop/last_ci_status.json
+  run --separate-stderr bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 3 && "$output" == *"failed=0"* ]]
+  [[ "$stderr" == *"last_ci_status.json"* ]]
+}
+
 @test "failed check alongside a pending check returns 1 (not a timeout)" {
   stub_cmd gh 'echo "[{\"name\":\"build\",\"state\":\"FAILURE\",\"bucket\":\"fail\",\"link\":\"https://x\"},{\"name\":\"lint\",\"state\":\"IN_PROGRESS\",\"bucket\":\"pending\",\"link\":\"\"}]"'
   run bash "${SCRIPTS}/ci_wait.sh" 42 5 1

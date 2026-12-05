@@ -773,12 +773,15 @@ JSON
 }
 
 @test "large paginated comment envelopes survive fetch decision and state persistence" {
-  local fetched initial_decision append_packet unchanged_decision state
+  local fetched initial_decision entry unchanged_decision state recipe
   fetched="$TMP/fetched.json"
   initial_decision="$TMP/initial-decision.json"
-  append_packet="$TMP/append-packet.json"
+  entry="$TMP/entry.json"
+  recipe="$TMP/append.sh"
   unchanged_decision="$TMP/unchanged-decision.json"
-  state="$TMP/state.json"
+  make_tmp_repo "$TMP/repo"
+  mkdir -p .git/pr-loop
+  state="$PWD/.git/pr-loop/state.json"
 
   jq -n '
     def padded($prefix; $fill): $prefix + ($fill * (8192 - ($prefix | length)));
@@ -869,16 +872,17 @@ JSON
     "$initial_decision"
 
   jq -n --slurpfile comments "$fetched" '{
-    entry: {
-      head_sha_before: "large-head", head_sha_after: "large-head", findings: [],
-      ci_status: "skipped", human_comments: $comments[0], reviewers_completed: ["tests"],
-      panel_selection: {mode:"full",ran:["tests"],skipped:[],gate_relevant:[],
-        gate_fail_open:[],open_blocker_carryover:[]}
-    },
-    comment_updates: []
-  }' > "$append_packet"
-  python3 "$SCRIPTS/pr_loop_state.py" append-history --state "$state" --input-json - \
-    < "$append_packet" > /dev/null
+    head_sha_before: "large-head", head_sha_after: "large-head", findings: [],
+    ci_status: "skipped", human_comments: $comments[0], reviewers_completed: ["tests"],
+    panel_selection: {mode:"full",ran:["tests"],skipped:[],gate_relevant:[],
+      gate_fail_open:[],open_blocker_carryover:[]}
+  }' > "$entry"
+  read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## atomic append" >"$recipe"
+  env SKILL_ROOT="$REPO_ROOT" COMMENT_DIAGNOSTIC="$TMP/append.err" bash -c '
+    ENTRY=$(cat "$1")
+    COMMENT_UPDATES="[]"
+    source "$2"
+  ' _ "$entry" "$recipe" >/dev/null
   jq -e --slurpfile comments "$fetched" \
     '.iteration == 1 and .history[0].human_comments == $comments[0]' "$state"
 

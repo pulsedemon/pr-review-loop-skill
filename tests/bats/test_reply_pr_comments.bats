@@ -390,10 +390,18 @@ JSON
   [ ! -s "$MUTATION_LOG" ]
 }
 
-@test "missing gh binary exits 7" {
+@test "both documented reply calls capture a missing gh setup failure" {
+  local heading recipe diagnostic="$TMP/reply.err"
   rm "$FAKEBIN/gh"
-  PATH="$FAKEBIN" run /bin/bash "$SCRIPT" owner repo 1 10 "$BODY"
-  [ "$status" -eq 7 ]
+  ln -s /bin/bash "$FAKEBIN/bash"
+  for heading in "### Read the existing reply" "### Send the disposition"; do
+    recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "$heading")
+    run env PATH="$FAKEBIN" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 ROOT_ID=10 \
+      BODY_FILE="$BODY" COMMENT_DIAGNOSTIC="$diagnostic" /bin/bash -c "$recipe"
+    [[ "$status" -eq 7 && -z "$output" ]]
+    grep -Fxq 'reply_pr_comments: gh CLI not installed' "$diagnostic"
+  done
+  [[ ! -s "$MUTATION_LOG" ]]
 }
 
 @test "scan fetch failure stops without posting" {
