@@ -568,6 +568,9 @@ def test_saved_deferral_with_invalid_metadata_cannot_settle_a_suggestion():
         ({"detail": None}, "findings[0].detail"),
         ({"severity": None}, "invalid severity"),
         ({"scope": None}, "valid scope"),
+        ({"scope": "in_scope", "detail": None}, "findings[0].detail"),
+        ({"scope": "in_scope", "severity": None}, "invalid severity"),
+        ({"scope": "in_scope", "severity": "blocker", "detail": None}, "findings[0].detail"),
     ],
 )
 def test_live_deferral_with_invalid_metadata_is_rejected(tmp_path, invalid, diagnostic):
@@ -575,8 +578,9 @@ def test_live_deferral_with_invalid_metadata_is_rejected(tmp_path, invalid, diag
     state_file = tmp_path / "state.json"
     state_file.write_text(json.dumps({"history": [entry(1, findings=[original])]}))
     deferred = original | {"scope": "out_of_scope"} | invalid
+    blockers = [deferred] if deferred.get("severity") == "blocker" else []
 
-    result = run_cli(current(2, findings=[deferred], ran=["tests"]), state_file)
+    result = run_cli(current(2, findings=[deferred], blockers=blockers, ran=["tests"]), state_file)
 
     assert result.returncode == 2
     assert result.stdout == ""
@@ -596,6 +600,9 @@ def test_live_sweep_withdraws_only_findings_with_an_available_partition(
     }
     history = [entry(1, findings=findings.values())]
     if saved_round:
+        history[0]["findings"].append(
+            finding("correctness", omitted.removesuffix("s"), file="src/saved.py")
+        )
         history.append(entry(2, ran=["correctness"]))
     state_file = tmp_path / "state.json"
     state_file.write_text(json.dumps({"history": history}))
@@ -616,7 +623,12 @@ def test_live_sweep_withdraws_only_findings_with_an_available_partition(
 
 @pytest.mark.parametrize(
     "adversary",
-    [{}, {"verdict": "comment", "findings": []}, {"verdict": "comment", "findings": [None]}],
+    [
+        {},
+        {"verdict": "comment", "findings": []},
+        {"verdict": "comment", "findings": [None]},
+        {**_ADVERSARY_APPROVAL, "reviewer": "security"},
+    ],
 )
 def test_an_incomplete_adversary_review_cannot_withdraw_a_finding(adversary):
     f = finding(reviewer="adversary")
@@ -1233,6 +1245,47 @@ def test_a_persisted_deferral_and_its_current_copy_settle_only_one_finding():
     assert [(item["line"], item["first_seen_iteration"]) for item in result["suggestions"]] == [
         (20, 1)
     ]
+
+
+def test_a_standalone_saved_deferral_settles_exactly_one_earlier_suggestion(tmp_path):
+    original = finding()
+    other = finding(file="src/other.py")
+    deferral = {key: original[key] for key in ("file", "line", "summary")} | {
+        "promoted_from": "suggestion",
+        "promoted_by": "adversary",
+        "promotion_reason": "evidence_verification_failed",
+        "source_reviewers": ["adversary"],
+    }
+    state = tmp_path / "state.json"
+    state.write_text(
+        json.dumps(
+            {
+                "history": [
+                    entry(1, findings=[original, other]),
+                    entry(2, deferred=[deferral], ran=["correctness"]),
+                ]
+            }
+        )
+    )
+
+    for payload in ({"iteration": 2}, current(2, deferred=[deferral])):
+        result = run_cli(payload, state)
+        assert result.returncode == 0, result.stderr
+        assert [row["file"] for row in json.loads(result.stdout)["suggestions"]] == [other["file"]]
+
+
+@pytest.mark.parametrize("deferral_first", [False, True])
+def test_simultaneous_deferral_keeps_the_re_raised_items_first_sighting(deferral_first):
+    original = finding()
+    deferred = dict(
+        original, scope="out_of_scope", reviewer="adversary", source_reviewers=["adversary"]
+    )
+    earlier = entry(1, findings=[original])
+    rows = [deferred, original] if deferral_first else [original, deferred]
+    saved = collect(current(3), [earlier, entry(2, findings=rows, ran=["tests"])])
+    live = collect(current(2, findings=rows, suggestions=[original], ran=["tests"]), [earlier])
+    assert saved == live
+    assert saved["suggestions"][0]["first_seen_iteration"] == 1
 
 
 def test_iteration_zero_on_a_resume_still_returns_the_accumulated_sets():

@@ -96,6 +96,9 @@ An item raised in iteration `i` stays open unless some later iteration settled i
 | Ran its owning persona and did not re-raise it | Dropped: the owner looked again and let it go |
 | Skipped its owning persona | Settles nothing; the item carries |
 
+When a re-raise and a deferral match an earlier finding equally well, the re-raised open item keeps
+the earlier date. This applies to both live summaries and saved replay.
+
 An item's owning personas are its `source_reviewers`, every one of them. Persisted rounds use `reviewers_completed` when present. Legacy rounds use a valid `panel_selection.ran`, or the effective panel after a recorded `forced_full_sweep`. The current stdin round uses `panel_ran`, or the effective panel for a forced sweep. `reviewer_errors[]` and `shallow_review[]` disqualify the named reviewers. Unreadable review evidence cannot withdraw a finding.
 
 Owners **accumulate across sightings**, including those from earlier partial panels. If any sighting has unknown ownership, a later partial re-raise cannot establish all its owners. A legacy finding with only the singular `reviewer` is treated as that persona's alone. The adversary is not a panel persona. An adversary-owned finding requires a usable adversary review before its absence can withdraw it.

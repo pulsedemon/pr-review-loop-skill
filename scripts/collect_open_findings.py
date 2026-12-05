@@ -64,7 +64,6 @@ from functools import cache
 from pathlib import Path
 
 from finding_contract import (
-    SCOPES,
     base_summary,
     finding_key,
     located_fields_ok,
@@ -101,20 +100,19 @@ def _adversary_validator():
         return None
 
 
-def _settles(record: dict, field: str) -> bool:
+def _settled_field(record: dict, field: str) -> str | None:
     try:
         if field == "addressed":
-            addressed_record_field(record, field)
-        else:
-            validate_history_field(field, record, field, item=True)
+            return addressed_record_field(record, field)
+        validate_history_field(field, record, field, item=True)
     except StateSchemaError:
         raise
     except StateValidationError:
-        return False
-    return True
+        return None
+    return field
 
 
-def _settled(entry: dict) -> set[tuple]:
+def _settled(entry: dict) -> tuple[set[tuple], dict[tuple, dict]]:
     """Provenance records for findings this entry promoted, deferred or fixed.
 
     promote_findings.py appends a promoted suggestion to blockers[] without
@@ -139,18 +137,22 @@ def _settled(entry: dict) -> set[tuple]:
     where a short set silently ends the loop.
     """
     keys = set()
+    deferrals = {}
     for field in ("addressed", "deferred"):
         records = entry.get(field)
         if not isinstance(records, list):
             continue
         for record in records:
-            if not isinstance(record, dict) or not _settles(record, field):
+            actual_field = _settled_field(record, field) if isinstance(record, dict) else None
+            if actual_field is None:
                 continue
             severity = record.get("promoted_from", record.get("fixed_from"))
-            keys.add(
-                (record.get("file"), record.get("line"), base_summary(record["summary"]), severity)
-            )
-    return keys
+            summary = base_summary(record["summary"])
+            key = (record.get("file"), record.get("line"), summary, severity)
+            keys.add(key)
+            if actual_field == "deferred":
+                deferrals.setdefault(key, {**record, "summary": summary})
+    return keys, deferrals
 
 
 def _settlement_key(finding: dict) -> tuple:
@@ -337,8 +339,10 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
             # `iteration` is required by templates/state.schema.json, so an
             # entry without one was not written by this loop.
             continue
-        settled = _settled(entry)
+        settled, deferrals = _settled(entry)
         findings = _saved_findings(entry)
+        finding_keys = {_settlement_key(finding) for finding in findings}
+        standalone_deferrals = [row for key, row in deferrals.items() if key not in finding_keys]
         raw_findings = entry.get("findings")
         # an unreadable finding may be the one an owner re-raised.
         readable = isinstance(raw_findings, list) and len(raw_findings) == len(findings)
@@ -356,7 +360,7 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
         rounds.append(
             {
                 "iteration": iteration,
-                "findings": findings,
+                "findings": findings + standalone_deferrals,
                 "candidates": _candidates(findings, settled),
                 "settled": settled,
                 "ran": dict.fromkeys(OPEN_SEVERITIES, _ran(entry, panel)),
@@ -452,6 +456,7 @@ def _pair(items: list[dict], findings: list[dict], rnd: dict) -> dict[int, dict]
     the order decides *which* maximum matching, and this is the one that keeps
     the newer text on the item that has to survive on it.
     """
+    candidates = {id(finding) for finding in rnd["candidates"]}
     prefs: dict[int, list[int]] = {}
     for ii, item in enumerate(items):
         matches = [fi for fi, f in enumerate(findings) if is_match_or_summary(item["finding"], f)]
@@ -459,6 +464,7 @@ def _pair(items: list[dict], findings: list[dict], rnd: dict) -> dict[int, dict]
             key=lambda fi: (
                 -_rank(item["finding"], findings[fi])[0],
                 -_rank(item["finding"], findings[fi])[1],
+                id(findings[fi]) not in candidates,
                 fi,
             )
         )
@@ -569,8 +575,6 @@ def _validate_findings(data: dict, key: str, *, needs_owner: bool = True) -> str
             return f"every {key} entry must be an object"
         if not isinstance(finding.get("summary"), str):
             return f"every {key} entry needs a string 'summary'"
-        if key == "findings" and finding.get("scope") not in SCOPES:
-            return "every raw finding needs a valid scope"
         if needs_owner and not isinstance(finding.get("source_reviewers", []), list):
             return f"every {key} entry's 'source_reviewers' must be a list"
         if not located_fields_ok(finding):
@@ -594,20 +598,21 @@ def _current_round(data: dict) -> dict:
     suggestions = _partition(data.get("suggestions") or [], "suggestion")
     nits = _partition(data.get("nits") or [], "nit")
     blockers = data.get("blockers") or []
-    deferred = [f for f in data.get("findings") or [] if f.get("scope") == "out_of_scope"]
-    if deferred:
-        validate_persisted_findings(
-            [
-                {
-                    key: value
-                    for key, value in finding.items()
-                    if value is not None or key not in ("file", "line")
-                }
-                for finding in deferred
-            ],
-            "findings",
-            allow_source_only=True,
-        )
+    raw_findings = data.get("findings") or []
+    if raw_findings:
+        records = []
+        for finding in raw_findings:
+            record = {
+                key: value
+                for key, value in finding.items()
+                if value is not None or key not in ("file", "line")
+            }
+            # raw findings can settle an earlier match without carrying an owner.
+            if "reviewer" not in record and not record.get("source_reviewers"):
+                record["reviewer"] = APPROVER_LIST[0]
+            records.append(record)
+        validate_persisted_findings(records, "findings", allow_source_only=True)
+    deferred = [f for f in raw_findings if f.get("scope") == "out_of_scope"]
     deferred.extend(
         {**record, "summary": base_summary(record["summary"])}
         for record in data.get("deferred") or []
