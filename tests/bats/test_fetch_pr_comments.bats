@@ -863,7 +863,7 @@ JSON
       all(startswith("<!-- pr-review-loop-reply -->") | not))' "$fetched"
 
   cat > "$state" <<'JSON'
-{"iteration":0,"max_iterations":15,"status":"running","history":[],"approvers_required_list":["tests"]}
+{"owner":"owner","repo":"repo","pr_number":1,"loop_id":"large-envelope","iteration":0,"max_iterations":15,"status":"running","history":[],"approvers_required_list":["tests"]}
 JSON
   jq -n --slurpfile comments "$fetched" \
     '{phase:"comments",comments:$comments[0]}' |
@@ -878,7 +878,8 @@ JSON
       gate_fail_open:[],open_blocker_carryover:[]}
   }' > "$entry"
   read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## atomic append" >"$recipe"
-  env SKILL_ROOT="$REPO_ROOT" COMMENT_DIAGNOSTIC="$TMP/append.err" bash -c '
+  env SKILL_ROOT="$REPO_ROOT" LOOP_IDENTITY='["owner","repo",1,"large-envelope"]' \
+    COMMENT_DIAGNOSTIC="$TMP/append.err" bash -c '
     ENTRY=$(cat "$1")
     COMMENT_UPDATES="[]"
     source "$2"

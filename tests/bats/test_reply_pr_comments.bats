@@ -139,6 +139,7 @@ run_reply_artifact_lifecycle() {
   local original="$TMP/original-$iteration.json"
   local final="$TMP/final-$iteration.json"
   local packet="$TMP/packet-$iteration.json"
+  local identity='["owner","repo",1,"reply-lifecycle"]'
 
   : > "$MUTATION_LOG"
   cat > "$REMOTE_COMMENTS" <<'JSON'
@@ -151,7 +152,8 @@ JSON
     def comments: {fetch_error:null,issue_comments:[],review_comments:[],reviews:[],review_threads:[]};
     def panel: {mode:"full",ran:["tests"],skipped:[],gate_relevant:[],gate_fail_open:[],open_blocker_carryover:[]};
     def adversary: {reviewer:"adversary",verdict:"approve",findings:[],evidence:{files_read:["fixture.py"]}};
-    {iteration:$completed,max_iterations:15,status:"running",dry_run:false,
+    {owner:"owner",repo:"repo",pr_number:1,loop_id:"reply-lifecycle",
+     iteration:$completed,max_iterations:15,status:"running",dry_run:false,
      initial_head_sha:"reviewed-head",approvers_required_list:["tests"],comment_ledger:[],
      history:[range(1;$completed + 1) as $i |
        {iteration:$i,head_sha_before:"reviewed-head",head_sha_after:"reviewed-head",
@@ -196,7 +198,7 @@ JSON
       adversary:{reviewer:"adversary",verdict:"approve",findings:[],evidence:{files_read:["fixture.py"]}},
       human_comments:$original[0]},comment_updates:[]}
   ' > "$packet"
-  run env SKILL_ROOT="$REPO_ROOT" COMMENT_DIAGNOSTIC="$TMP/append.err" bash -ec '
+  run env SKILL_ROOT="$REPO_ROOT" LOOP_IDENTITY="$identity" COMMENT_DIAGNOSTIC="$TMP/append.err" bash -ec '
     ENTRY=$(jq -e .entry "$1")
     COMMENT_UPDATES=$(jq -e .comment_updates "$1")
     source "$2"
@@ -208,7 +210,7 @@ JSON
     reason:"ordinary feedback remains open",replied_at:"2026-09-21T10:02:00Z"}]' \
     "$packet" > "$TMP/packet-next-$iteration.json"
   mv "$TMP/packet-next-$iteration.json" "$packet"
-  run env SKILL_ROOT="$REPO_ROOT" COMMENT_DIAGNOSTIC="$TMP/append.err" bash -ec '
+  run env SKILL_ROOT="$REPO_ROOT" LOOP_IDENTITY="$identity" COMMENT_DIAGNOSTIC="$TMP/append.err" bash -ec '
     ENTRY=$(jq -e .entry "$1")
     COMMENT_UPDATES=$(jq -e .comment_updates "$1")
     source "$2"
