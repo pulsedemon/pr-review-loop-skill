@@ -230,7 +230,7 @@ Convert each failed check per [`docs/ci-conversion.md`](docs/ci-conversion.md). 
 
 Before editing, send `{"phase":"edit","iteration":N}` to `scripts/check_exit_conditions.py --state "$(git rev-parse --git-dir)/pr-loop/state.json"`. A terminal decision goes to Step 5. This check also covers blockers introduced by the adversary or CI. The last permitted iteration may approve, but cannot apply edits requiring another review.
 
-- Record the pre-edit SHA: `PRE_EDIT_SHA=$(git rev-parse HEAD)`. This is the rollback target if local validation regresses in 4f.
+- Record the pre-edit SHA: `PRE_EDIT_SHA=$(git rev-parse HEAD)`. Track the paths and hunks this iteration changes, including files it creates, so Step 4f can undo its edits safely.
 
 Implement each blocker in the plan. When higher-priority instructions require fixing small flaws a review reveals, also implement the required fixes: the suggestions and nits those instructions require you to fix, within their own scope and exceptions, from this iteration's partitions, in or out of scope, whose flaw you confirm in the current tree and that a small, verifiable change in any repository file fixes without a product decision. Record each as a `fixed_from` record in `addressed[]` (`templates/state.schema.json`). Rules:
 
@@ -246,12 +246,12 @@ bash "$SKILL_ROOT/scripts/run_local_validation.sh"
 
 The script detects the repo stack (Node, Python, Go, Rust, Ruby) and runs the standard test/lint/typecheck commands for it. Stderr carries a per-check pass/fail marker plus the tail of any failing output.
 
-Exit-code handling:
-
 - **0**: all detected validators passed (or nothing to run). Continue to 4g.
-- **1**: harness/setup error: not in a git repo, or a stack was detected but the required toolchain is missing. Treat as `SETUP_ERROR` → Step 5. The stderr `# setup-error:` line identifies which case fired (see `scripts/run_local_validation.sh` for the full enumeration).
+- **1**: harness or setup error. Report the stderr diagnostic and exit `SETUP_ERROR` → Step 5.
 - **2**: no recognized stack. Soft pass: log a note in state's history entry under `addressed` (e.g., `"local validation skipped: no recognized stack"`) and continue to 4g.
-- **3**: a validator failed. Revert this iteration's edits (`git reset --hard "$PRE_EDIT_SHA"`), record `tests_regressed: true` in state, exit with `TESTS_REGRESSED` → Step 5.
+- **3**: a validator failed. Read each failed command and its diagnostic tail. Inspect this iteration’s diff and the failing behavior. If the evidence supports an in-scope correction, correct or replace the edit once in this iteration, preserving the original fix and validator coverage. Rerun the full helper. Continue to 4g only on exit 0 after confirming every previously failing check actually ran and passed (npm/pnpm `--if-present` can silently skip a removed script).
+
+If no correction is supported or recovery fails, retain the outstanding check names and concise diagnostics, including checks skipped on rerun. Undo only the recorded edits and remove only files created by this iteration. Preserve pre-existing or concurrent changes and report any overlap that prevents safe restoration. On retry exit 1, report the setup diagnostic via `SETUP_ERROR`. Otherwise record `tests_regressed: true` and exit `TESTS_REGRESSED` directly to Step 5.
 
 #### 4g. Commit
 
