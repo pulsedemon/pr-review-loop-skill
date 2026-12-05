@@ -16,6 +16,10 @@ _CI_SENTENCES = {
     "skipping": "All CI checks were skipped.",
     "empty": "No CI checks were found on this PR.",
 }
+CI_SENTENCE = re.compile(
+    "|".join(map(re.escape, _CI_SENTENCES.values())),
+    re.IGNORECASE,
+)
 _RUN_BUCKETS = {
     "SUCCESS": "pass",
     "SKIPPED": "skipping",
@@ -145,8 +149,7 @@ def classify_ci(pr: dict[str, Any], reviewed_head: str) -> str:
 
 
 def with_ci_sentence(body: str, ci: str) -> str:
-    pattern = "|".join(re.escape(sentence) for sentence in _CI_SENTENCES.values())
-    match = re.search(pattern, body, re.IGNORECASE)
+    match = CI_SENTENCE.search(body)
     if not match:
         raise SummaryError("saved approval has no CI statement to refresh")
     sentence = _CI_SENTENCES[ci]
@@ -160,7 +163,9 @@ def _local_git(*args: str) -> str:
         return subprocess.check_output(
             ["git", *args], text=True, stderr=subprocess.PIPE, timeout=15
         ).strip()
-    except (OSError, subprocess.SubprocessError) as exc:
+    except subprocess.CalledProcessError as exc:
+        raise SummaryError(f"cannot verify checkout ({exc.stderr.strip() or exc})") from exc
+    except (OSError, subprocess.TimeoutExpired) as exc:
         raise SummaryError(f"cannot verify checkout ({exc})") from exc
 
 
@@ -223,6 +228,19 @@ def _approval_pr(target: Target) -> tuple[dict[str, Any], str | None]:
 
 def _review_base(pr: dict[str, Any]) -> dict[str, str]:
     return {"branch": pr["baseRefName"], "sha": pr["baseRefOid"]}
+
+
+def verify_approval_target(target: Target, state: dict[str, Any], allow_draft: bool) -> None:
+    entry = state["history"][-1]
+    pr = _read_pr(target, include_ci=False)
+    if not _eligible(pr, allow_draft):
+        raise SummaryError("the PR is not eligible for review-loop writes")
+    if not _origin_matches(target):
+        raise SummaryError("checkout origin no longer matches the PR repository")
+    if not _checkout_matches(state, pr, entry["head_sha_before"]):
+        raise SummaryError("checkout or PR head changed before approval publication")
+    if _review_base(pr) != entry["review_base"]:
+        raise SummaryError("PR base changed before approval publication")
 
 
 def _blocked_ci(state: dict[str, Any], ci: str) -> Recovery | None:

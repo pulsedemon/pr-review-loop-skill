@@ -37,7 +37,14 @@ from summary_comment import (
     find_summary,
     write_summary,
 )
-from summary_recovery import CI_TIMEOUT, Recovery, observe_recovery, with_ci_sentence
+from summary_recovery import (
+    CI_SENTENCE,
+    CI_TIMEOUT,
+    Recovery,
+    observe_recovery,
+    verify_approval_target,
+    with_ci_sentence,
+)
 
 STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
 
@@ -253,9 +260,24 @@ def load_state(path: str | Path) -> dict[str, Any]:
     return state
 
 
-def _validate_summary_body(body: str) -> None:
+def _validate_summary_body(body: str, status: str) -> None:
     if body.partition("\n")[0] != MARKER:
         raise StateValidationError("summary body must begin with the summary marker")
+    if status == "SUCCESS" and not CI_SENTENCE.search(body):
+        raise StateValidationError("approval summary must include its CI statement")
+
+
+def _validate_reviewed_base(state: dict[str, Any]) -> None:
+    history = state.get("history")
+    if not isinstance(history, list) or not history or not isinstance(history[-1], dict):
+        raise StateValidationError("approval publication requires a completed review")
+    entry = history[-1]
+    reviewed_head = _resume_head(state, _validated_iteration(state, require_present=True))
+    if entry.get("head_sha_before") != reviewed_head:
+        raise StateValidationError("approval publication requires a review of the final head")
+    if "review_base" not in entry:
+        raise StateValidationError("approval publication requires a reviewed base")
+    validate_history_field("review_base", entry["review_base"], "review_base")
 
 
 def _read_state(path: str | Path, *, missing_ok: bool) -> dict[str, Any] | None:
@@ -277,10 +299,12 @@ def _read_state(path: str | Path, *, missing_ok: bool) -> dict[str, Any] | None:
         if error is not None:
             field = ".".join(["pending_summary", *map(str, error.absolute_path)])
             raise StateValidationError(f"invalid {field}: {error.message}")
-        _validate_summary_body(pending["body"])
-        replacement_body = pending.get("replacement", {}).get("body")
-        if replacement_body is not None:
-            _validate_summary_body(replacement_body)
+        _validate_summary_body(pending["body"], pending["status"])
+        if pending["status"] == "SUCCESS":
+            _validate_reviewed_base(data)
+        replacement = pending.get("replacement", {})
+        if "body" in replacement:
+            _validate_summary_body(replacement["body"], replacement["status"])
     return data
 
 
@@ -1608,9 +1632,8 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
         return _finish_selected(args.state, state, status, args.timestamp, metric)
     if state.get("dry_run", False) or status not in SUMMARY_STATUSES:
         raise StateValidationError("this terminal route cannot publish a PR summary")
-    history = state.get("history") or []
-    if status == "SUCCESS" and (not history or "review_base" not in history[-1]):
-        raise StateValidationError("approval publication requires a reviewed base")
+    if status == "SUCCESS":
+        _validate_reviewed_base(state)
     snapshot = load_state(args.summary_state)
     require_current_loop(snapshot, loop_identity(state), args.iteration)
     pending = state.get("pending_summary")
@@ -1628,7 +1651,7 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
         print_json({"action": "scope_changed", "state": state})
         return 17
     body = Path(args.summary_body).read_text(encoding="utf-8")
-    _validate_summary_body(body)
+    _validate_summary_body(body, status)
     if replacement is not None:
         if "body" in replacement or replacement["status"] != status:
             raise LoopConflict("the rendered replacement summary changed")
@@ -1641,7 +1664,7 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
         state["pending_summary"] = {"status": status, "body": body}
     state.pop("iteration_reservation", None)
     write_state_file(args.state, state)
-    _publish_pending(args.state, state)
+    _publish_pending(args.state, state, args.allow_draft)
     return _finish_selected(args.state, state, status, args.timestamp, metric)
 
 
@@ -1674,12 +1697,15 @@ def _reconcile_pending(path: str, state: dict[str, Any]) -> None:
     write_state_file(path, state)
 
 
-def _publish_pending(path: str, state: dict[str, Any]) -> None:
+def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> None:
     target = _summary_target(state)
     pending = state["pending_summary"]
-    body = pending.get("replacement", pending)["body"]
+    publication = pending.get("replacement", pending)
+    body = publication["body"]
     actor = authenticated_user()
     comment = find_summary(target, actor)
+    if publication["status"] == "SUCCESS":
+        verify_approval_target(target, state, allow_draft)
     if comment is not None and comment["body"] == body:
         return
     identifier = comment["id"] if comment is not None else None
@@ -1840,7 +1866,7 @@ def _apply_summary_recovery(
             pending["body"] = updated_body
             write_state_file(args.state, state)
     if status in SUMMARY_STATUSES:
-        _publish_pending(args.state, state)
+        _publish_pending(args.state, state, args.allow_draft)
     code = _finish_selected(args.state, state, status, timestamp, metric)
     print_json({"action": "complete", "terminal_status": status, "reason": result.reason})
     return code

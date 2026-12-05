@@ -4,13 +4,13 @@
 stdin accepts blockers and ci_failed_checks for the existing comparisons.
 phases entry and comments use state.iteration + 1; comments requires a complete
 comment envelope and returns disposition_root_ids plus continue_full_panel.
-edit requires the active iteration;
-completion requires iteration, comments, current_head, remote_head, and a completed
-current review record in state.
+edit requires the active iteration. See docs/exit-conditions.md for completion
+inputs and the persisted review evidence they match.
 stdout contains terminal_status and reason, plus continue_full_panel on a
 nonterminal completion decision. --state selects the persisted state file.
 With --selected-iteration, validate the retained count and LOOP_IDENTITY before
-deciding. Exit 15 indicates a superseded selection. Exit 0 emits a decision.
+deciding. Exit 15 indicates a superseded selection or an active writer.
+Exit 0 emits a decision.
 Exit 2 reports malformed input or an unusable schema.
 """
 
@@ -210,6 +210,8 @@ def _completion(data: dict, state: dict) -> dict:
     reviewed_head = entry["head_sha_before"]
     if data["current_head"] != reviewed_head or data["remote_head"] != reviewed_head:
         return {"terminal_status": "EXTERNAL_PUSH", "reason": "head changed after review"}
+    if "remote_base" in data and "review_base" not in entry:
+        return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "missing reviewed PR base"}
     if "review_base" in entry:
         remote_base = data.get("remote_base")
         if not isinstance(remote_base, dict) or any(

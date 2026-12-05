@@ -276,7 +276,7 @@ state = state_reviewed_by(("tests", "security"), baseline=feedback)
 state.update(owner="owner", repo="repo", pr_number=1, iteration_reservation="writer")
 state["history"][-1].update(
     head_sha_before=sys.argv[1], head_sha_after=sys.argv[1],
-    review_base={"branch": "main", "sha": "reviewed-base"},
+    review_base={"branch": "main", "sha": "1" * 40},
 )
 Path(".git/pr-loop/state.json").write_text(json.dumps(state), encoding="utf-8")
 print(json.dumps(feedback))
@@ -288,14 +288,14 @@ PY
   '
 
   unset ITERATION
-  run env REVIEWED_HEAD="$head" BASE_SHA=reviewed-base SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
+  run env REVIEWED_HEAD="$head" BASE_SHA=1111111111111111111111111111111111111111 SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
     LOOP_IDENTITY='["owner","repo",1,null]' LOOP_RESERVATION=writer \
     PR_NUMBER=1 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
     COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
   [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
   jq -e '.terminal_status == null and .continue_full_panel == false and .reason == "comment handling complete"' <<<"$output"
 
-  run env REVIEWED_HEAD="$head" BASE_SHA=new-base SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
+  run env REVIEWED_HEAD="$head" BASE_SHA=2222222222222222222222222222222222222222 SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
     LOOP_IDENTITY='["owner","repo",1,null]' LOOP_RESERVATION=writer \
     PR_NUMBER=1 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
     COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"

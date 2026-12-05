@@ -5,9 +5,13 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import Event
 
+import pr_loop_state
 import pytest
 import summary_comment
 from completion_fixtures import comments
@@ -50,7 +54,7 @@ if args[0] == "graphql":
         pr = {
             "state": "OPEN", "isDraft": data.get("draft", False),
             "headRefName": "topic", "baseRefName": data.get("base", "main"), "headRefOid": head,
-            "baseRefOid": data.get("base_sha", "fixture-base"),
+            "baseRefOid": data.get("base_sha", "1" * 40),
             "commits": {"nodes": [{"commit": {
                 "oid": data.get("ci_head", head), "statusCheckRollup": data.get("rollup"),
             }}]},
@@ -188,6 +192,20 @@ class Checkout:
             for line in self.state.with_name("metrics.jsonl").read_text().splitlines()
         ]
 
+    def environment(self, generation=None, reservation="", status="NO_PROGRESS", iteration=0):
+        return {
+            **os.environ,
+            "PATH": f"{self.bin}:{Path(sys.executable).parent}:{os.environ['PATH']}",
+            "LOOP_IDENTITY": json.dumps(["o", "r", 1, generation or self.generation]),
+            "LOOP_ITERATION": str(iteration),
+            "LOOP_RESERVATION": reservation,
+            "TERMINAL_STATUS": status,
+            "FIXTURE_REMOTE": str(self.remote),
+            "FIXTURE_HEAD": self.head,
+            "TMPDIR": str(self.root),
+            "GIT_ALLOW_PROTOCOL": "file",
+        }
+
     def run(
         self,
         interpreter,
@@ -201,18 +219,7 @@ class Checkout:
         result = subprocess.run(
             [interpreter, str(SCRIPTS / script), *args],
             cwd=self.repo,
-            env={
-                **os.environ,
-                "PATH": f"{self.bin}:{Path(sys.executable).parent}:{os.environ['PATH']}",
-                "LOOP_IDENTITY": json.dumps(["o", "r", 1, generation or self.generation]),
-                "LOOP_ITERATION": str(iteration),
-                "LOOP_RESERVATION": reservation,
-                "TERMINAL_STATUS": status,
-                "FIXTURE_REMOTE": str(self.remote),
-                "FIXTURE_HEAD": self.head,
-                "TMPDIR": str(self.root),
-                "GIT_ALLOW_PROTOCOL": "file",
-            },
+            env=self.environment(generation, reservation, status, iteration),
             check=False,
             capture_output=True,
             text=True,
@@ -258,7 +265,7 @@ def expect(result, code):
     return result.stdout
 
 
-def test_delayed_summary_cannot_overwrite_a_replacement(checkout):
+def test_delayed_summary_cannot_overwrite_a_replacement(checkout, monkeypatch):
     old = checkout.save_state()
     selected = checkout.run(
         sys.executable,
@@ -278,10 +285,53 @@ def test_delayed_summary_cannot_overwrite_a_replacement(checkout):
     delayed = checkout.root / "selected.json"
     delayed.write_text(json.dumps(json.loads(expect(selected, 0))["state"]))
     checkout.set_remote(inspect_lock=True)
-    expect(checkout.publish(old, "first"), 0)
-    checkout.generation = "replacement"
-    current = checkout.save_state()
-    expect(checkout.publish(current, "new result"), 0)
+    original_lock = pr_loop_state.state_lock
+    unlocked = Event()
+    resume = Event()
+
+    @contextmanager
+    def pause_at_unlock(state):
+        with original_lock(state):
+            yield
+        if not unlocked.is_set():
+            unlocked.set()
+            assert resume.wait(timeout=30)
+
+    body = checkout.root / "first.md"
+    body.write_text(summary("first"))
+    monkeypatch.chdir(checkout.repo)
+    for key, value in checkout.environment().items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(pr_loop_state, "state_lock", pause_at_unlock)
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        first = workers.submit(
+            pr_loop_state._main,
+            [
+                "complete-loop",
+                "--state",
+                str(checkout.state),
+                "--iteration",
+                "0",
+                "--terminal-status",
+                "NO_PROGRESS",
+                "--timestamp",
+                "2026-12-05T19:00:00Z",
+                "--summary-body",
+                str(body),
+                "--summary-state",
+                str(old),
+            ],
+        )
+        try:
+            assert unlocked.wait(timeout=30)
+            assert checkout.saved()["status"] == "no_progress"
+            assert checkout.remote_data()["comment"]["body"] == summary("first")
+            checkout.generation = "replacement"
+            current = checkout.save_state()
+            expect(checkout.publish(current, "new result"), 0)
+        finally:
+            resume.set()
+        assert first.result(timeout=30) == 0
     expect(checkout.publish(delayed, "stale result", generation="selected"), 15)
     assert checkout.remote_data()["comment"]["body"] == summary("new result")
     assert checkout.remote_data()["writes"] == 2
@@ -315,6 +365,41 @@ def test_recovery_rejects_intent_without_the_body_to_publish(checkout, pending):
     expect(result, 2)
     assert "body" in result.stderr
     assert checkout.requests() == []
+
+
+def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout):
+    snapshot = approval_snapshot(checkout)
+    result = checkout.publish(snapshot, "checks cleared", status="SUCCESS", iteration=1)
+    expect(result, 2)
+    assert "CI statement" in result.stderr
+    assert "pending_summary" not in checkout.saved()
+    assert checkout.requests() == []
+
+
+def test_pending_approval_requires_completed_review_history(checkout):
+    checkout.save_state(pending_summary={"status": "SUCCESS", "body": summary("CI is green.")})
+    result = checkout.recover()
+    expect(result, 2)
+    assert "completed review" in result.stderr
+    assert checkout.requests() == []
+
+
+def test_first_approval_publication_rechecks_the_reviewed_base(checkout):
+    snapshot = approval_snapshot(checkout)
+    checkout.set_remote(base_sha="2" * 40, rollup=rollup())
+    result = checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1)
+    expect(result, 16)
+    assert "base changed" in result.stderr
+    assert checkout.remote_data()["writes"] == 0
+    assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
+    recovery = json.loads(expect(checkout.recover(iteration=1), 0))
+    assert recovery["state"]["pending_summary"]["replacement"]["status"] == "EXTERNAL_PUSH"
+
+
+def test_pending_summary_statuses_match_publication_routes():
+    schema = json.loads(pr_loop_state.STATE_SCHEMA_PATH.read_text())
+    declared = schema["properties"]["pending_summary"]["properties"]["status"]["enum"]
+    assert set(declared) == pr_loop_state.SUMMARY_STATUSES
 
 
 def test_unconfirmed_patch_waits_for_the_original_write(checkout):
@@ -380,7 +465,7 @@ def test_failed_gh_launch_leaves_summary_retryable(checkout, monkeypatch):
 
     monkeypatch.setattr(summary_comment.subprocess, "Popen", fail_launch)
     with pytest.raises(SummaryError, match="GitHub CLI did not start"):
-        _publish_pending(str(checkout.state), state)
+        _publish_pending(str(checkout.state), state, allow_draft=False)
     assert checkout.saved()["pending_summary"] == {"status": "NO_PROGRESS", "body": summary("new")}
 
 
@@ -526,11 +611,12 @@ def test_split_summary_uses_live_scope_and_wins_over_budget_exit(checkout):
 
 
 def approval_snapshot(checkout, *, max_iterations=1, branch="main"):
+    checkout.set_remote(base=branch)
     entry = make_history_entry(
         iteration=1,
         head_sha_before=checkout.head,
         head_sha_after=checkout.head,
-        review_base={"branch": branch, "sha": "fixture-base"},
+        review_base={"branch": branch, "sha": "1" * 40},
         reviewers_completed=["correctness"],
         human_comments=comments(),
         adversary={
@@ -661,7 +747,7 @@ def test_recovery_waits_for_the_matching_origin(checkout):
 
 
 @pytest.mark.parametrize(
-    "reviewed_branch,remote_sha", [("release-base", "fixture-base"), ("main", "later-base")]
+    "reviewed_branch,remote_sha", [("release-base", "1" * 40), ("main", "2" * 40)]
 )
 def test_recovery_cannot_replay_an_approval_after_the_base_changes(
     checkout, reviewed_branch, remote_sha
@@ -806,6 +892,57 @@ def test_release_approval_reservation_only_after_terminal_handoff(checkout):
     )
     assert "iteration_reservation" not in checkout.saved()
     assert checkout.metrics() == ["REVIEW_INCOMPLETE"]
+
+
+@pytest.mark.parametrize("retain", [False, True])
+def test_append_hands_off_reservation_and_consumes_full_panel_flag(checkout, retain):
+    checkout.save_state(force_full_panel=True)
+    entry = make_history_entry(head_sha_before=checkout.head, head_sha_after=checkout.head)
+    flags = ("--retain-reservation",) if retain else ()
+    reservation = ""
+    if not retain:
+        reservation = expect(
+            checkout.run(
+                sys.executable,
+                "pr_loop_state.py",
+                "reserve-iteration",
+                "--state",
+                str(checkout.state),
+            ),
+            0,
+        ).strip()
+    result = checkout.run(
+        sys.executable,
+        "pr_loop_state.py",
+        "append-history",
+        "--state",
+        str(checkout.state),
+        "--input-json",
+        json.dumps({"entry": entry}),
+        *flags,
+        reservation=reservation,
+    )
+    saved = json.loads(expect(result, 0))
+    assert "force_full_panel" not in saved
+    if retain:
+        assert saved["iteration_reservation"]
+        assert checkout.saved()["iteration_reservation"] == saved["iteration_reservation"]
+    else:
+        assert "iteration_reservation" not in checkout.saved()
+
+
+@pytest.mark.parametrize(
+    "active",
+    [
+        {"iteration_reservation": "active-writer"},
+        {"pending_summary": {"status": "NO_PROGRESS", "body": summary("pending")}},
+    ],
+)
+def test_bound_initialization_refuses_an_active_writer(checkout, active):
+    checkout.save_state(**active)
+    before = checkout.saved()
+    expect(checkout.run("bash", "state_init.sh", "o", "r", "1", "15", "false"), 15)
+    assert checkout.saved() == before
 
 
 @pytest.mark.parametrize("abandoned", [False, True])

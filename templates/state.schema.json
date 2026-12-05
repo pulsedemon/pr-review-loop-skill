@@ -54,6 +54,15 @@
     "status",
     "history"
   ],
+  "if": {
+    "required": ["pending_summary"],
+    "properties": {
+      "pending_summary": { "properties": { "status": { "const": "SUCCESS" } } }
+    }
+  },
+  "then": {
+    "properties": { "history": { "minItems": 1 } }
+  },
   "properties": {
     "pr_url": { "type": "string", "format": "uri" },
     "pr_number": { "type": "integer" },
@@ -295,7 +304,7 @@
             "required": ["branch", "sha"],
             "properties": {
               "branch": { "type": "string", "minLength": 1 },
-              "sha": { "type": "string", "minLength": 1 }
+              "sha": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" }
             }
           },
           "findings_recorded": {
