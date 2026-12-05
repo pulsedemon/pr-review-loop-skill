@@ -83,9 +83,13 @@ EOF
 > ## Context gathering
 
 <code>[example](_context_addendum.md)</code>
+
+[rules under Output](_context_addendum.md)
 EOF
   [[ "$(resolve_markdown_link "$source" "$addendum" "## Context gathering")" == "$expected" ]]
-  [[ -z "$(resolve_markdown_link "$source" "$addendum" "## Output")" ]]
+  [[ "$(resolve_markdown_link "$source" "$addendum" "## Output")" == "$expected" ]]
+  sed '/^\[rules\]/d' "$source" >"${source}.quoted"
+  [[ -z "$(resolve_markdown_link "${source}.quoted" "$addendum" "## Context gathering")" ]]
   for input in \
     '[rules](_context_addendum.md/)' \
     '[rules](_context_addendum.md unquoted title)' \
@@ -124,12 +128,19 @@ _panel_files() {
 
 setup_file() {
   local file
+  local files=()
   mkdir -p "${BATS_FILE_TMPDIR}/prose"
   while IFS= read -r file; do
+    files+=("$file")
     read_markdown_prose "$file" >"${BATS_FILE_TMPDIR}/prose/${file##*/}" || return 1
   done < <(_panel_files)
   file="${REPO_ROOT}/reviewers/adversary.md"
-  read_markdown_prose "$file" >"${BATS_FILE_TMPDIR}/prose/${file##*/}"
+  read_markdown_prose "$file" >"${BATS_FILE_TMPDIR}/prose/${file##*/}" || return 1
+  read_markdown_links "${files[@]}" "$file" >"${BATS_FILE_TMPDIR}/prompt-links.json"
+}
+
+_resolve_persona_link() {
+  resolve_markdown_link "$@" "${BATS_FILE_TMPDIR}/prompt-links.json"
 }
 
 # Extract an H2 section by exact heading, ending at the next "## " heading.
@@ -191,7 +202,7 @@ _extract_section() {
       echo " orchestrator's in-progress edit.)"
       return 1
     }
-    resolved=$(resolve_markdown_link "$f" "$WORKING_TREE_ADDENDUM" "## Working tree")
+    resolved=$(_resolve_persona_link "$f" "$WORKING_TREE_ADDENDUM" "## Working tree")
     [[ -n "$resolved" ]] || {
       echo "'## Working tree' section in $f does not link ${WORKING_TREE_ADDENDUM}"
       echo "section body:"
@@ -222,7 +233,7 @@ _extract_section() {
     echo " the same rules.)"
     return 1
   }
-  resolved=$(resolve_markdown_link "$f" "$WORKING_TREE_ADDENDUM" "## Working tree")
+  resolved=$(_resolve_persona_link "$f" "$WORKING_TREE_ADDENDUM" "## Working tree")
   [[ "$resolved" = "$expected" ]] || {
     echo "adversary working-tree link resolves to '$resolved', not '$expected'"
     return 1
@@ -246,7 +257,7 @@ _extract_section() {
         echo "'$heading' section missing in $f"
         return 1
       }
-      resolved=$(resolve_markdown_link "$f" "$addendum" "$heading")
+      resolved=$(_resolve_persona_link "$f" "$addendum" "$heading")
       [[ "$resolved" = "$expected" ]] || {
         echo "$addendum link in $f resolves to '$resolved', not '$expected'"
         return 1
@@ -404,7 +415,7 @@ _extract_section() {
       echo "'## Output' section missing in $f"
       return 1
     }
-    resolved=$(resolve_markdown_link "$f" "$OUTPUT_ADDENDUM" "## Output")
+    resolved=$(_resolve_persona_link "$f" "$OUTPUT_ADDENDUM" "## Output")
     [[ "$resolved" = "$expected" ]] || {
       echo "output link in $f resolves to '$resolved', not '$expected'"
       echo "(without it the reviewer is never told which keys the schema"
@@ -424,7 +435,7 @@ _extract_section() {
     echo "'## Output' section missing in reviewers/adversary.md"
     return 1
   }
-  resolved=$(resolve_markdown_link "$f" "$OUTPUT_ADDENDUM" "## Output")
+  resolved=$(_resolve_persona_link "$f" "$OUTPUT_ADDENDUM" "## Output")
   [[ "$resolved" = "$expected" ]] || {
     echo "adversary output link resolves to '$resolved', not '$expected'"
     return 1
@@ -494,7 +505,7 @@ _extract_section() {
       echo "Context gathering section missing in $f"
       return 1
     }
-    resolved=$(resolve_markdown_link "$f" "$CONTEXT_ADDENDUM" "## Context gathering")
+    resolved=$(_resolve_persona_link "$f" "$CONTEXT_ADDENDUM" "## Context gathering")
     [[ "$resolved" = "$expected" ]] || {
       echo "context link in $f resolves to '$resolved', expected '$expected'"
       return 1
@@ -509,4 +520,14 @@ _extract_section() {
       return 1
     }
   done
+}
+
+@test "addendums: shared context keeps the procedure and shallow-review rule" {
+  local procedure
+  procedure=$(read_markdown_prose "${REPO_ROOT}/reviewers/${CONTEXT_ADDENDUM}")
+  grep -Fq 'For every file in the diff, read it **in full**' <<<"$procedure"
+  grep -Fq 'grep the repo for callers and for tests that reference it' <<<"$procedure"
+  grep -Fq 'grep for the basename and any new exports to confirm something consumes them' <<<"$procedure"
+  grep -Fq 'Record what you read in `evidence`' <<<"$procedure"
+  grep -Fq 'missing or empty `evidence.files_read` is flagged as a shallow review' <<<"$procedure"
 }

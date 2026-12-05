@@ -2,7 +2,7 @@
 
 load test_helper
 
-_step5_section() {
+_active_section() {
   python3 -c '
 import re
 import sys
@@ -10,30 +10,32 @@ from pathlib import Path
 
 from markdown_it import MarkdownIt
 
-blocks = MarkdownIt().parse(Path(sys.argv[1]).read_text(encoding="utf-8"))
-in_step5 = False
+source, level, title = sys.argv[1:]
+blocks = MarkdownIt().parse(Path(source).read_text(encoding="utf-8"))
+in_section = False
 quote_depth = 0
-html_code = False
+html_depth = 0
 for i, block in enumerate(blocks):
-    if block.type == "heading_open" and block.level == 0 and block.tag in ("h1", "h2", "h3"):
-        in_step5 = block.tag == "h3" and blocks[i + 1].content.startswith("Step 5:")
+    if block.type == "heading_open" and block.level == 0 and block.tag <= level:
+        text = "".join(t.content for t in blocks[i + 1].children if t.type in ("text", "code_inline"))
+        in_section = block.tag == level and text == title
         continue
     if block.type in ("blockquote_open", "blockquote_close"):
         quote_depth += block.nesting
     if block.type == "html_block" and re.match(r"\s*</(?:pre|code)\b", block.content, re.I):
-        html_code = False
-    if not in_step5 or quote_depth or block.type != "inline":
+        html_depth = max(0, html_depth - 1)
+    if not in_section or quote_depth or block.type != "inline":
         continue
     line = []
     for token in block.children or []:
         if token.type == "html_inline":
             tag = re.match(r"<(/?)(?:pre|code)\b", token.content, re.I)
-            if tag:
-                html_code = not tag[1]
-        if html_code:
+            if tag and not token.content.endswith("/>"):
+                html_depth = max(0, html_depth + (-1 if tag[1] else 1))
+        if html_depth:
             continue
         if token.type == "text":
-            line.append(token.content)
+            line.append(token.content.replace("[", "&#91;").replace("]", "&#93;"))
         elif token.type == "code_inline" and re.fullmatch(
             r"[^\s]+|<!-- pr-review-loop-summary -->", token.content
         ):
@@ -46,15 +48,18 @@ for i, block in enumerate(blocks):
         elif token.type in ("softbreak", "hardbreak"):
             line.append("\n")
     print("".join(line))
-' "${REPO_ROOT}/SKILL.md"
+' "$@"
+}
+
+_step5_section() {
+  _active_section "${REPO_ROOT}/SKILL.md" h3 "Step 5: Post final summary comment"
 }
 
 _summary_section() {
-  read_markdown_prose "${REPO_ROOT}/docs/step5-summary.md" |
-    awk -v heading="$1" '$0 == heading { found=1; next } /^## / { found=0 } found'
+  _active_section "${REPO_ROOT}/docs/step5-summary.md" h2 "$1"
 }
 
-_summary_routing_table() {
+_summary_routing_instruction() {
   python3 -c '
 import sys
 from pathlib import Path
@@ -62,11 +67,13 @@ from pathlib import Path
 from markdown_it import MarkdownIt
 
 source = Path(sys.argv[1]).read_text(encoding="utf-8")
+status = sys.argv[2]
 blocks = MarkdownIt().enable("table").parse(source)
 in_routing = False
 for i, block in enumerate(blocks):
     if block.type == "heading_open" and block.level == 0 and block.tag in ("h1", "h2"):
-        in_routing = block.tag == "h2" and blocks[i + 1].content == "Terminal-status routing"
+        text = "".join(t.content for t in blocks[i + 1].children if t.type in ("text", "code_inline"))
+        in_routing = block.tag == "h2" and text == "Terminal-status routing"
     if in_routing and block.type == "table_open" and block.level == 0:
         for j in range(i + 1, len(blocks)):
             cell = blocks[j]
@@ -76,10 +83,10 @@ for i, block in enumerate(blocks):
                 cells = []
             if cell.type == "td_open":
                 cells.append(blocks[j + 1].content)
-            if cell.type == "tr_close" and len(cells) == 2:
-                print("| " + " | ".join(cells) + " |")
+            if cell.type == "tr_close" and len(cells) == 2 and cells[0] == f"`{status}`":
+                print(cells[1])
         break
-' "${REPO_ROOT}/docs/step5-summary.md"
+' "${REPO_ROOT}/docs/step5-summary.md" "$1"
 }
 
 @test "SKILL.md Step 5 pins the single marker-tagged summary comment rule" {
@@ -92,9 +99,9 @@ for i, block in enumerate(blocks):
 
 @test "docs/step5-summary.md routes scope_split_recommended to split addendum" {
   local routing split
-  routing=$(_summary_routing_table)
-  split=$(_summary_section '## Additional section: SCOPE_SPLIT_RECOMMENDED only')
-  grep -Fxq '| `SCOPE_SPLIT_RECOMMENDED` | Needs-attention template with the **Recommended split** section populated from the `pr_scope` block in state |' <<<"$routing"
+  routing=$(_summary_routing_instruction "SCOPE_SPLIT_RECOMMENDED")
+  split=$(_summary_section 'Additional section: SCOPE_SPLIT_RECOMMENDED only')
+  [[ "$routing" == 'Needs-attention template with the **Recommended split** section populated from the `pr_scope` block in state' ]]
   grep -qE '^Replace the findings sections with the body in `templates/summary_split_addendum\.md`\.' <<<"$split"
 }
 
@@ -107,8 +114,8 @@ for i, block in enumerate(blocks):
 
 @test "the split comment reports size without claiming it crossed the threshold" {
   local section
-  section=$(_summary_section '## Additional section: SCOPE_SPLIT_RECOMMENDED only')
-  grep -Fq 'This PR was paused to split its changes into smaller PRs (\<new_loc_total\> new LOC, configured threshold \<threshold\>).' \
+  section=$(_summary_section 'Additional section: SCOPE_SPLIT_RECOMMENDED only')
+  grep -Fq 'This PR was paused to split its changes into smaller PRs (<new_loc_total> new LOC, configured threshold <threshold>).' \
     <<<"$section"
 }
 
@@ -149,28 +156,27 @@ for i, block in enumerate(blocks):
   grep -qF 'never** on the §4c `DRY_RUN_COMPLETE` path' "${REPO_ROOT}/SKILL.md"
   local section summary
   section=$(_step5_section)
-  summary=$(_summary_routing_table)
+  summary=$(_summary_routing_instruction "DRY_RUN_COMPLETE")
   grep -Fq 'Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field.' <<<"$section"
   grep -Eq '^Run Step 5 on every terminal status\..* With the effective `dry_run=true`, make no PR writes\..* With the effective `dry_run=false`, post one PR summary comment when the \[routing table\]' <<<"$section"
   grep -Fq 'Report the outcome and any collected findings locally, including partial partitions for an incomplete review.' <<<"$section"
   grep -Fq 'On a dry-run `SCOPE_SPLIT_RECOMMENDED` exit, report the saved split recommendation and remaining work from `pr_scope` in the session.' <<<"$section"
-  grep -qE '^\| `DRY_RUN_COMPLETE` \| No PR comment\. Report all partitions from \[§4c\]' <<<"$summary"
+  [[ "$summary" == 'No PR comment. Report all partitions from [§4c](../SKILL.md#4c-synthesize) in the session and return. §4c already recorded the findings through §4i'\''s no-commit path and skipped comment disposition and replies.' ]]
   grep -qF 'not** run on that one' "${REPO_ROOT}/docs/comment-handling.md"
 }
 
 @test "terminal metrics require matching unfinished loop state" {
   local summary routing validation resynthesis synthesis
-  summary=$(_summary_section "## Terminal metric write (mandatory)")
-  routing=$(_summary_routing_table)
+  summary=$(_summary_section "Terminal metric write (mandatory)")
+  routing=$(_summary_routing_instruction "SETUP_ERROR")
   validation=$(read_markdown_prose "${REPO_ROOT}/SKILL.md" |
     awk '/^#### 4f\./ { found=1; next } /^#### / { found=0 } found')
-  resynthesis=$(read_markdown_prose "${REPO_ROOT}/docs/adversary.md" |
-    awk '/^## §4d\.0\.5 / { found=1; next } /^## / { found=0 } found')
+  resynthesis=$(_active_section "${REPO_ROOT}/docs/adversary.md" h2 "§4d.0.5 Re-synthesize after adversary")
   synthesis=$(read_markdown_prose "${REPO_ROOT}/docs/synthesis.md" |
     awk '/^## Promotion paths$/ { found=1; next } /^## / { found=0 } found')
   grep -Fq 'verify that the saved loop is unfinished and its owner, repository, and PR number match the current invocation.' <<<"$summary"
   grep -Fq 'If no matching unfinished state exists, skip the metric and report the terminal result locally.' <<<"$summary"
-  grep -qE '^\| `SETUP_ERROR` \| No PR comment\. If the saved loop is eligible, write the terminal metric before printing the diagnostic\.' <<<"$routing"
+  [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic.'* ]]
   grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
   grep -Fq 'If validation or the promotion pipeline fails, capture stderr for Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"
   grep -Fxq -- '- Exit 2: synthesizer error. Capture stderr from the pipeline for Step 5 and exit `SETUP_ERROR`.' <<<"$synthesis"

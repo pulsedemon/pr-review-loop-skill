@@ -35,6 +35,8 @@ blocks = MarkdownIt().enable("table").parse(original)
 for i, block in enumerate(blocks):
     if block.type in ("html_block", "fence", "code_block"):
         start, end = block.map
+        if block.type == "html_block" and re.match(r"\s*</(?:pre|code)\b", block.content, re.I):
+            continue
         lines[start:end] = ["\n"] * (end - start)
     elif block.type == "heading_open" and block.level == 0:
         start, end = block.map
@@ -53,7 +55,7 @@ tokens = re.compile(
 
 next_delimiter = {}
 following = {}
-delimiters = list(re.finditer(r"(?P<escape>\\*)(?P<run>`+)|\n[ \t]*\n", source))
+delimiters = list(re.finditer(r"(?<!\\)(?P<escape>\\*)(?P<run>`+)|\n[ \t]*\n", source))
 for delimiter in reversed(delimiters):
     if not delimiter["run"]:
         following.clear()
@@ -89,10 +91,10 @@ sys.stdout.write(source[cursor:])
 ' <"$file"
 }
 
-# resolve the first active link under the requested H2, or in the whole file.
-resolve_markdown_link() {
-  local source="$1" basename="$2" heading="${3:-}"
+# index active links by their file and document-level section.
+read_markdown_links() {
   python3 -c '
+import json
 import os
 import re
 import sys
@@ -101,34 +103,52 @@ from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 
-source, basename, heading = sys.argv[1:]
-blocks = MarkdownIt().parse(Path(source).read_text(encoding="utf-8"))
-section = ""
-code_depth = 0
-for i, block in enumerate(blocks):
-    if block.type == "heading_open" and block.level == 0 and block.tag in ("h1", "h2"):
-        text = "".join(t.content for t in blocks[i + 1].children if t.type in ("text", "code_inline"))
-        section = "#" * int(block.tag[1:]) + " " + text
-        continue
-    if block.type == "html_block" and re.match(r"\s*</(?:pre|code)\b", block.content, re.I):
-        code_depth = max(0, code_depth - 1)
-    for token in block.children or []:
-        if token.type == "html_inline":
-            tag = re.match(r"<(/?)(?:pre|code)\b", token.content, re.I)
-            if tag and not token.content.endswith("/>"):
-                code_depth = max(0, code_depth + (-1 if tag[1] else 1))
-        if token.type != "link_open" or code_depth or (heading and heading != section):
+parser = MarkdownIt()
+index = {}
+for source in sys.argv[1:]:
+    blocks = parser.parse(Path(source).read_text(encoding="utf-8"))
+    links = []
+    index[source] = links
+    section = ""
+    code_depth = 0
+    for i, block in enumerate(blocks):
+        if block.type == "heading_open" and block.level == 0 and block.tag in ("h1", "h2"):
+            text = "".join(t.content for t in blocks[i + 1].children if t.type in ("text", "code_inline"))
+            section = "#" * int(block.tag[1:]) + " " + text
             continue
-        url = urlsplit(token.attrGet("href"))
-        if url.scheme or url.netloc:
-            continue
-        path = unquote(url.path)
-        if os.path.basename(path) == basename:
+        if block.type == "html_block" and re.match(r"\s*</(?:pre|code)\b", block.content, re.I):
+            code_depth = max(0, code_depth - 1)
+        for token in block.children or []:
+            if token.type == "html_inline":
+                tag = re.match(r"<(/?)(?:pre|code)\b", token.content, re.I)
+                if tag and not token.content.endswith("/>"):
+                    code_depth = max(0, code_depth + (-1 if tag[1] else 1))
+            if token.type != "link_open" or code_depth:
+                continue
+            url = urlsplit(token.attrGet("href"))
+            if url.scheme or url.netloc:
+                continue
+            path = unquote(url.path)
             target = os.path.join(os.path.dirname(source), path)
-            if os.path.isfile(target):
-                print(os.path.realpath(target))
-            sys.exit()
-' "$source" "$basename" "$heading"
+            links.append({
+                "section": section,
+                "basename": os.path.basename(path),
+                "destination": os.path.realpath(target) if os.path.isfile(target) else None,
+            })
+print(json.dumps(index))
+' "$@"
+}
+
+# resolve the first active link under the requested H2, or in the whole file.
+resolve_markdown_link() {
+  local source="$1" basename="$2" heading="${3:-}" index="${4:-}"
+  local filter='[.[$source][] | select(.basename == $name and ($heading == "" or .section == $heading))][0].destination // empty'
+  if [[ -n "$index" ]]; then
+    jq -r --arg source "$source" --arg name "$basename" --arg heading "$heading" "$filter" "$index"
+  else
+    read_markdown_links "$source" |
+      jq -r --arg source "$source" --arg name "$basename" --arg heading "$heading" "$filter"
+  fi
 }
 
 # Create a fresh temp git repo under BATS_TEST_TMPDIR/repo and cd into it.
