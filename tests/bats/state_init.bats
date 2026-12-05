@@ -375,7 +375,7 @@ import time
 scripts = Path(sys.argv[1])
 state = Path(".git/pr-loop/state.json")
 metrics = state.with_name("metrics.jsonl")
-old = {**os.environ, "LOOP_IDENTITY": '["o","r",42,"old"]', "LOOP_ITERATION": "0", "TERMINAL_STATUS": "SUCCESS"}
+old = {**os.environ, "LOOP_IDENTITY": '["o","r",42,"old"]', "LOOP_ITERATION": "0", "TERMINAL_STATUS": "REVIEW_INCOMPLETE"}
 fresh = {**os.environ, "LOOP_IDENTITY": "null"}
 
 

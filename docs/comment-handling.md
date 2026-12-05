@@ -187,6 +187,7 @@ set -eu
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
   APPEND_INPUT=$(jq -se '{entry:.[0],comment_updates:.[1]}' <<<"$ENTRY"$'\n'"$COMMENT_UPDATES")
   LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
+    LOOP_RESERVATION="${LOOP_RESERVATION:-}" \
     python3 "$SKILL_ROOT/scripts/pr_loop_state.py" append-history \
     --state "$LOOP_GIT_DIR/pr-loop/state.json" --input-json - <<<"$APPEND_INPUT"
 } 2> "$COMMENT_DIAGNOSTIC"
@@ -196,6 +197,8 @@ the shared guard rejects an append that lacks a fresh receipt for any required
 root. the helper atomically appends `ENTRY`, advances the iteration, and upserts
 `comment_ledger` by root id with the latest successful disposition. run
 `write_iteration_metric.sh` only after this append, as specified in `SKILL.md`.
+Set `--retain-reservation` on the append for an approval gate or direct Step 5
+handoff. Use the returned token and completed count through the next decision.
 
 on any disposition, reply, or append failure, do not advance the reviewed
 baseline or receipt ledger. Exit 15 ends locally. Other append failures route to `SETUP_ERROR` with their
@@ -223,8 +226,10 @@ set -eu
     --arg remote "$REMOTE_HEAD" \
     '{phase:"completion",iteration:$n,comments:.,
       current_head:$local,remote_head:$remote}' <<<"$FINAL_COMMENTS")
-  python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
-    --state "$LOOP_GIT_DIR/pr-loop/state.json" <<<"$COMMENT_CHECK_INPUT"
+  LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_RESERVATION="$LOOP_RESERVATION" \
+    python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
+      --state "$LOOP_GIT_DIR/pr-loop/state.json" --selected-iteration "$LOOP_ITERATION" \
+      <<<"$COMMENT_CHECK_INPUT"
 } 2> "$COMPLETION_DIAGNOSTIC"
 ```
 
@@ -240,6 +245,10 @@ the completion result means:
 - changed feedback at the cap returns `MAX_ITERATIONS`
 - unchanged feedback with complete receipts permits `SUCCESS`
 - a changed head returns `EXTERNAL_PUSH`
+
+Keep the [iteration reservation](resume.md#iteration-writes) through this gate.
+Release it when the gate sends the loop back to a full-panel iteration, or
+pass it to Step 5 on any terminal outcome.
 
 issue comments and review bodies never enter the inline ledger. they still
 trigger review when added or edited and are acknowledged by the Step 5 summary.

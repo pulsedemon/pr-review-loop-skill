@@ -329,6 +329,29 @@ prepare_resume() {
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 
+@test "a pending summary saved during head lookup routes to recovery" {
+  prepare_resume
+  export FETCH_TEST_NEW_STATE="${BATS_TEST_TMPDIR}/pending.json"
+  jq '.pending_summary = {id: "intent", status: "NO_PROGRESS", body: "<!-- pr-review-loop-summary -->"}' \
+    .git/pr-loop/state.json >"$FETCH_TEST_NEW_STATE"
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 16 ]]
+  [[ "$output" == *'Loop iteration: 0'* ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
+@test "summary supersession refreshes the base before dispatching a full panel" {
+  prepare_resume
+  export FETCH_TEST_TRACE="${BATS_TEST_TMPDIR}/trace"
+  jq '.loop_id = "successor" | .force_full_panel = true' .git/pr-loop/state.json > successor.json
+  mv successor.json .git/pr-loop/state.json
+  LOOP_IDENTITY='["owner","repo",1,"successor"]' LOOP_ITERATION=0 \
+    run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 0 && "$output" == *"Force full panel: true"* ]]
+  grep -Fxq 'git fetch origin main:refs/remotes/origin/main --quiet' "$FETCH_TEST_TRACE"
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
 @test "a replacement loop at the same iteration ends setup locally" {
   prepare_resume
   export FETCH_TEST_NEW_STATE="${BATS_TEST_TMPDIR}/new-state.json"

@@ -6,7 +6,7 @@
 # Exit 2 reports invalid input or state. An append failure leaves completion recorded.
 set -euo pipefail
 
-if [[ -z "${TERMINAL_STATUS:-}" ]]; then
+if [[ "${1:-}" != --recover && -z "${TERMINAL_STATUS:-}" ]]; then
   echo "write_terminal_metric: TERMINAL_STATUS must be set" >&2
   exit 2
 fi
@@ -26,7 +26,12 @@ if [[ ! -d "${STATE%/*}" ]]; then
   echo "write_terminal_metric: state file missing at $STATE" >&2
   exit 2
 fi
+if [[ "${1:-}" == --recover ]]; then
+  shift
+  exec python3 "${HERE}/pr_loop_state.py" recover-summary \
+    --state "$STATE" --iteration "$LOOP_ITERATION" "$@"
+fi
 STAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 exec python3 "${HERE}/pr_loop_state.py" complete-loop \
   --state "$STATE" --iteration "$LOOP_ITERATION" \
-  --terminal-status "$TERMINAL_STATUS" --timestamp "$STAMP"
+  --terminal-status "$TERMINAL_STATUS" --timestamp "$STAMP" "$@"

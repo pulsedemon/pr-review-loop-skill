@@ -26,17 +26,74 @@ decision and saved summary inputs. The selector reads the snapshot under the
 state lock so it sees the result of scope persistence or rollback. Save it to a private temporary
 file and retain its path as `SUMMARY_STATE` for rendering helpers.
 
-Run the terminal helper after posting or updating the summary comment.
-On local-only exits with matching state, including a dry run that ends with a scope split recommendation, run it before returning.
-Writing completion before a required comment can lose that comment on resume.
+For a comment route, write the rendered body to `SUMMARY_BODY` and pass the
+body and its state snapshot to the terminal helper. This helper is the sole
+summary publisher. On a local-only route, omit both file arguments and run the
+helper before returning, including for a dry-run scope split. Include the
+invocation’s reservation when it still owns the iteration.
+For a terminal decision from Step 4, pass `--from-iteration` so the locked
+admission still honors a scope abort that appeared during review.
 
 ```bash
-LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"
+LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
+  LOOP_RESERVATION="${LOOP_RESERVATION:-}" TERMINAL_STATUS=<status> \
+  bash "$SKILL_ROOT/scripts/write_terminal_metric.sh" \
+  --summary-body "$SUMMARY_BODY" --summary-state "$SUMMARY_STATE"
 ```
 
-The helper checks the retained identity and iteration under the state lock. If they match, it builds the rollup, records the completion timestamp
-and appends the metric under that lock. If it fails, log the diagnostic and
-continue reporting the result.
+The helper holds the state lock through selection validation, marker lookup,
+publication, completion and the metric append. An existing owned comment with
+the exact body confirms publication without a write. Exit 15 ends locally for a
+superseded selection or competing writer. Exit 16 reports a publication failure
+and leaves the loop unfinished. Stop there so a later invocation can recover
+the saved intent. Exit 17 supplies current state in `.state` when the saved
+scope decision changed. Apply the live abort or continue decision, rerender a
+split from that state when applicable, and preserve checkout-safety precedence.
+If exit 17 returns `action: "recover"`, discard the rendered candidate and
+repeat the recovery command with the retained selection.
+Other failures report locally. A metric append failure after completion does
+not roll back a confirmed publication.
+
+## Recover a pending summary
+
+When Step 1 observes a matching pending intent, run the recovery command below
+with `--reconcile-only`, after authentication and before the PR eligibility
+decision. This can confirm an outstanding mutation even if the PR is now a
+draft. Surface an unconfirmed result and retain the intent. The normal
+eligibility checks still apply to subsequent publication, completion, and
+review.
+
+When Step 2 exits 16, retain the identity and count that it emitted. Run
+recovery with `--allow-draft` only when the invocation allows drafts.
+
+```bash
+LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
+  bash "$SKILL_ROOT/scripts/write_terminal_metric.sh" --recover
+```
+
+- `action: "complete"` has already recorded the terminal result.
+- `action: "render"` supplies the retained identity, count, and `.state`.
+  Render `.state.pending_summary.replacement.status` from that snapshot. Use
+  the replacement’s `reason` for the local diagnostic and its `ci` field for
+  the failed or indeterminate CI statement when present. Save the exact `.state` as
+  `SUMMARY_STATE` and invoke the terminal helper with the rendered body.
+  Pass `--allow-draft` here as well if the invocation permits drafts.
+- `action: "continue"` supplies a new identity and the preserved count. Start
+  at Step 2 with that selection. Normal resume refreshes the base ref and
+  dispatches a full panel.
+
+Recovery checks checkout safety before replaying a terminal decision. For
+`SUCCESS`, it also checks current CI on the reviewed commit and reruns the
+completion gate. It updates the ready summary’s CI sentence from the same
+observation that admits completion. When CI now fails, recovery starts a new
+review if budget remains or reports the budget exit with failed CI. New
+review work uses the normal CI failure handling.
+
+If a mutation is unconfirmed, an unchanged old body or missing comment does
+not prove rejection. Keep the intent until the write is observed or there is
+definitive rejection evidence. After obtaining that evidence, run recovery
+with `--rejected-attempt <attempt-id>` to mark that specific attempt retryable.
+This prepares a retry without publishing.
 
 ## Local terminal output (not the posted comment)
 

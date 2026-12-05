@@ -7,6 +7,8 @@ recorded branch and never checks out or pulls. It reads the PR head directly fro
 the remote ref and refreshes the base ref after validation. fetch exits 12, 13,
 and 14 map to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`;
 exit 8 maps to `SETUP_ERROR`.
+Exit 16 takes the [pending summary recovery path](step5-summary.md#recover-a-pending-summary)
+before checkout, scope or iteration-budget dispatch.
 
 ## dispatch
 
@@ -46,6 +48,34 @@ unrecorded push still fails the head check above. do not guess or reset. see
 
 resume uses persisted `dry_run`; omitting the invocation flag cannot turn a dry
 run into a normal run. absent fields keep their existing legacy defaults.
+
+## Iteration writes
+
+Before the first edit or approval reply write, run this command and retain its
+stdout as `LOOP_RESERVATION` across shell calls. Exit 15 ends locally if another
+invocation owns the iteration or a summary is pending.
+
+```bash
+LOOP_GIT_DIR=$(git rev-parse --git-dir)
+LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
+  python3 "$SKILL_ROOT/scripts/pr_loop_state.py" reserve-iteration \
+    --state "$LOOP_GIT_DIR/pr-loop/state.json"
+```
+
+Pass the token to every guarded command between reservation and append,
+including the approval completion gate. On a terminal exit keep the token for
+Step 5. If the approval gate sends the loop back to review, run
+`release-iteration` with the same state path and the retained identity, count
+and token. Ordinary code-changing append releases it automatically. Clear the
+invocation’s token after release.
+
+If a reservation was interrupted, verify that the writer and its commands have
+exited. Inspect the checkout and remote against the recorded history. Apply
+the interruption rules above for any unrecorded commit or push. With that
+inspection complete, `release-iteration --abandoned <saved-token>` takes the
+old selection and rotates its identity before clearing the exact reservation.
+Use only the identity it returns. Do not adopt another invocation’s token to
+perform its work.
 
 ## Loop identity
 

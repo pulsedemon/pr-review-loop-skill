@@ -65,6 +65,51 @@
     "initial_head_sha": { "type": "string" },
     "pr_author": { "type": "string" },
     "loop_id": { "type": "string", "minLength": 1 },
+    "iteration_reservation": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Token retained by the invocation that owns iteration side effects."
+    },
+    "force_full_panel": {
+      "type": "boolean",
+      "description": "Set when a pending approval gives way to another review."
+    },
+    "pending_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "status"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "status": {
+          "enum": ["SUCCESS", "MAX_ITERATIONS", "NO_PROGRESS", "TESTS_REGRESSED", "CI_STUCK", "EXTERNAL_PUSH", "SCOPE_SPLIT_RECOMMENDED"]
+        },
+        "body": { "type": "string", "minLength": 1 },
+        "replacement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "reason"],
+          "properties": {
+            "status": {
+              "enum": ["SUCCESS", "MAX_ITERATIONS", "NO_PROGRESS", "TESTS_REGRESSED", "CI_STUCK", "EXTERNAL_PUSH", "SCOPE_SPLIT_RECOMMENDED"]
+            },
+            "reason": { "type": "string" },
+            "ci": { "enum": ["fail", "indeterminate"] },
+            "body": { "type": "string", "minLength": 1 }
+          }
+        },
+        "attempt": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "actor", "comment_id"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "actor": { "type": "string", "minLength": 1 },
+            "comment_id": { "type": ["integer", "null"], "minimum": 1 }
+          }
+        }
+      },
+      "dependentRequired": { "attempt": ["body"] }
+    },
     "loop_started_at": { "type": "string", "format": "date-time" },
     "completed_at": {
       "type": "string",

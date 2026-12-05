@@ -193,7 +193,8 @@ EOF
   grep -Fq 'at a different iteration, report locally. Use the returned `state` snapshot' <<<"$summary"
   local recipe
   recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Terminal metric write (mandatory)")
-  grep -Fxq 'LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"' <<<"$recipe"
+  grep -Fq 'bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"' <<<"$recipe"
+  grep -Fq -- '--summary-body "$SUMMARY_BODY" --summary-state "$SUMMARY_STATE"' <<<"$recipe"
   [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return.' ]]
   grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
   grep -Fq 'If any command fails, pass its exit code and captured stderr to Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"
@@ -271,6 +272,7 @@ from completion_fixtures import comments, state_reviewed_by
 
 feedback = comments(issues=[{"id": "issue-1", "body": "Reviewed feedback"}])
 state = state_reviewed_by(("tests", "security"), baseline=feedback)
+state.update(owner="owner", repo="repo", pr_number=1, iteration_reservation="writer")
 state["history"][-1].update(head_sha_before=sys.argv[1], head_sha_after=sys.argv[1])
 Path(".git/pr-loop/state.json").write_text(json.dumps(state), encoding="utf-8")
 print(json.dumps(feedback))
@@ -283,6 +285,7 @@ PY
 
   unset ITERATION
   run env REVIEWED_HEAD="$head" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
+    LOOP_IDENTITY='["owner","repo",1,null]' LOOP_RESERVATION=writer \
     PR_NUMBER=1 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
     COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
   [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
@@ -294,7 +297,7 @@ PY
   recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## SUCCESS gate (§4d.1)")
   make_tmp_repo
   mkdir -p .git/pr-loop
-  printf '%s\n' '{"iteration":1,"max_iterations":15}' >.git/pr-loop/state.json
+  printf '%s\n' '{"owner":"owner","repo":"repo","pr_number":1,"iteration":1,"max_iterations":15}' >.git/pr-loop/state.json
   real_git=$(command -v git)
   stub_cmd git '
     if [[ "$FAILURE" == "directory" && "$*" == "rev-parse --git-dir" ]]; then
@@ -319,6 +322,7 @@ PY
 
   while IFS='|' read -r failure code reason; do
     run env FAILURE="$failure" REAL_GIT="$real_git" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
+      LOOP_IDENTITY='["owner","repo",1,null]' LOOP_RESERVATION='' \
       PR_NUMBER=1 LOOP_ITERATION=1 FINAL_COMMENTS='{}' COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
     [[ "$status" -eq "$code" && -z "$output" && "$(cat "$diagnostic")" == "$reason" ]]
   done <<'EOF'
@@ -465,7 +469,7 @@ EOF
 @test "a dry-run scope split records completion for matching state before returning" {
   local summary step5
   summary=$(_summary_section "Terminal metric write (mandatory)")
-  grep -Fq 'On local-only exits with matching state, including a dry run that ends with a scope split recommendation, run it before returning.' <<<"$summary"
+  grep -Fq 'helper before returning, including for a dry-run scope split.' <<<"$summary"
   step5=$(_cached_section SKILL.md "### Step 3.5: PR-scope check (optional)")
   grep -Fq 'When the agent recommends a split, the user can **abort** and route `SCOPE_SPLIT_RECOMMENDED` to Step 5' <<<"$step5"
 }

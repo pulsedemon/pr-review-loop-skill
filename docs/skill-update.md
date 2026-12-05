@@ -37,6 +37,12 @@ install and refresh any affected copies. Reload or restart the hosts
 before restoring automatic sync or resuming saved state. Existing unfinished
 state can resume with the new workflow.
 
+Apply the same procedure when first upgrading to guarded summary publication.
+Let old Step 5 writes reach a confirmed outcome. If an old publisher stops
+with a request outstanding, hold the affected PR until there is evidence of
+that specific write or its definitive rejection. A pre-existing body match or
+an exited local command is insufficient to settle the request.
+
 ## Contract
 
 - **Best-effort:** sync failures never produce `SETUP_ERROR` and never block

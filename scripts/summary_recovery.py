@@ -1,0 +1,279 @@
+"""Refresh the evidence that can admit a saved terminal summary."""
+
+import json
+import re
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from summary_comment import SummaryError, Target, github_json
+
+_PROTECTED_BRANCHES = {"main", "master", "develop", "release", "prod", "production"}
+_CI_SENTENCES = {
+    "pass": "CI is green.",
+    "skipping": "All CI checks were skipped.",
+    "empty": "No CI checks were found on this PR.",
+}
+_RUN_BUCKETS = {
+    "SUCCESS": "pass",
+    "SKIPPED": "skipping",
+    "NEUTRAL": "skipping",
+    "ACTION_REQUIRED": "fail",
+    "CANCELLED": "fail",
+    "FAILURE": "fail",
+    "STALE": "fail",
+    "STARTUP_FAILURE": "fail",
+    "TIMED_OUT": "fail",
+    "IN_PROGRESS": "pending",
+    "PENDING": "pending",
+    "QUEUED": "pending",
+    "WAITING": "pending",
+}
+_CONTEXT_BUCKETS = {
+    "SUCCESS": "pass",
+    "ERROR": "fail",
+    "FAILURE": "fail",
+    "EXPECTED": "pending",
+    "PENDING": "pending",
+}
+CI_TIMEOUT = "timed out refreshing CI for approval"
+_PR_FIELDS = """
+    isDraft headRefName baseRefName headRefOid
+"""
+_CI_FIELDS = """
+    commits(last: 1) { nodes { commit {
+        oid
+        statusCheckRollup { contexts(first: 1) {
+            totalCount checkRunCount statusContextCount
+            checkRunCountsByState { count state }
+            statusContextCountsByState { count state }
+        } }
+    } } }
+"""
+
+
+@dataclass(frozen=True)
+class Recovery:
+    action: str
+    status: str | None = None
+    reason: str = ""
+    ci: str | None = None
+
+
+def _read_pr(target: Target, include_ci: bool) -> dict[str, Any]:
+    fields = _PR_FIELDS + (_CI_FIELDS if include_ci else "")
+    query = """
+        query($owner: String!, $repo: String!, $number: Int!) {
+            repository(owner: $owner, name: $repo) {
+                pullRequest(number: $number) { FIELDS }
+            }
+        }
+    """.replace("FIELDS", fields)
+    result = github_json(
+        "graphql",
+        "-f",
+        f"query={query}",
+        "-f",
+        f"owner={target.owner}",
+        "-f",
+        f"repo={target.repo}",
+        "-F",
+        f"number={target.number}",
+    )
+    try:
+        if result.get("errors"):
+            raise ValueError(result["errors"])
+        pr = result["data"]["repository"]["pullRequest"]
+        if (
+            not isinstance(pr, dict)
+            or any(
+                not isinstance(pr.get(key), str) or not pr[key]
+                for key in ("headRefName", "baseRefName", "headRefOid")
+            )
+            or type(pr.get("isDraft")) is not bool
+        ):
+            raise ValueError("missing PR metadata")
+        return pr
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise SummaryError(f"could not verify current PR metadata ({exc})") from exc
+
+
+def _totals(rows: Any, buckets: dict[str, str], expected: int) -> dict[str, int]:
+    counts = dict.fromkeys(("pass", "skipping", "fail", "pending"), 0)
+    if not isinstance(rows, list) or type(expected) is not int or expected < 0:
+        raise ValueError("invalid state counts")
+    seen = set()
+    for row in rows:
+        state = row["state"]
+        count = row["count"]
+        if type(count) is not int or count < 0 or state in seen:
+            raise ValueError("invalid or duplicate check state count")
+        seen.add(state)
+        if count:
+            counts[buckets[state]] += count
+    if sum(counts.values()) != expected:
+        raise ValueError("state counts do not match the check total")
+    return counts
+
+
+def classify_ci(pr: dict[str, Any], reviewed_head: str) -> str:
+    """Classify one SHA-bound observation of the whole check rollup."""
+    try:
+        commits = pr["commits"]["nodes"]
+        if len(commits) != 1:
+            raise ValueError("expected one PR head commit")
+        commit = commits[0]["commit"]
+        if commit["oid"] != reviewed_head or pr["headRefOid"] != reviewed_head:
+            raise ValueError("CI rollup does not belong to the reviewed head")
+        rollup = commit["statusCheckRollup"]
+        if rollup is None:
+            return "empty"
+        contexts = rollup["contexts"]
+        checks = _totals(contexts["checkRunCountsByState"], _RUN_BUCKETS, contexts["checkRunCount"])
+        statuses = _totals(
+            contexts["statusContextCountsByState"], _CONTEXT_BUCKETS, contexts["statusContextCount"]
+        )
+        counts = {key: checks[key] + statuses[key] for key in checks}
+        total = contexts["totalCount"]
+        if type(total) is not int or sum(counts.values()) != total:
+            raise ValueError("check and status totals disagree")
+    except (IndexError, KeyError, TypeError, ValueError) as exc:
+        raise SummaryError(f"could not verify the reviewed commit's CI rollup ({exc})") from exc
+    return next((key for key in ("fail", "pending", "pass", "skipping") if counts[key]), "empty")
+
+
+def with_ci_sentence(body: str, ci: str) -> str:
+    pattern = "|".join(re.escape(sentence) for sentence in _CI_SENTENCES.values())
+    match = re.search(pattern, body, re.IGNORECASE)
+    if not match:
+        raise SummaryError("saved approval has no CI statement to refresh")
+    sentence = _CI_SENTENCES[ci]
+    if match[0][0].islower():
+        sentence = sentence[0].lower() + sentence[1:]
+    return body[: match.start()] + sentence + body[match.end() :]
+
+
+def _local_git(*args: str) -> str:
+    try:
+        return subprocess.check_output(
+            ["git", *args], text=True, stderr=subprocess.PIPE, timeout=15
+        ).strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SummaryError(f"cannot verify checkout ({exc})") from exc
+
+
+def _checkout_matches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: str) -> bool:
+    return (
+        _local_git("rev-parse", "--abbrev-ref", "HEAD") == state["head_branch"] == pr["headRefName"]
+        and _local_git("rev-parse", "HEAD") == reviewed_head == pr["headRefOid"]
+        and not _local_git("status", "--porcelain", "--untracked-files=all")
+    )
+
+
+def _comments(target: Target, author: str) -> dict[str, Any]:
+    script = Path(__file__).resolve().with_name("fetch_pr_comments.sh")
+    try:
+        return json.loads(
+            subprocess.check_output(
+                ["bash", str(script), target.owner, target.repo, str(target.number), author],
+                text=True,
+                timeout=45,
+            )
+        )
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise SummaryError(f"could not refresh review feedback ({exc})") from exc
+
+
+def _eligible(pr: dict[str, Any], allow_draft: bool) -> bool:
+    return (
+        pr["headRefName"] not in _PROTECTED_BRANCHES
+        and pr["headRefName"] != pr["baseRefName"]
+        and (allow_draft or not pr["isDraft"])
+    )
+
+
+def _approval_pr(target: Target) -> tuple[dict[str, Any], str | None]:
+    try:
+        return _read_pr(target, include_ci=True), None
+    except SummaryError as exc:
+        return _read_pr(target, include_ci=False), str(exc)
+
+
+def _blocked_ci(state: dict[str, Any], ci: str) -> Recovery | None:
+    if ci == "fail":
+        if state["iteration"] >= state["max_iterations"]:
+            return Recovery("replace", "MAX_ITERATIONS", "current CI is failing", ci)
+        return Recovery("continue", reason="current CI is failing")
+    if ci == "pending":
+        return Recovery("wait", ci=ci)
+    return None
+
+
+def observe_recovery(
+    target: Target,
+    state: dict[str, Any],
+    reviewed_head: str,
+    allow_draft: bool,
+    *,
+    final: bool,
+) -> Recovery:
+    from check_exit_conditions import decide
+
+    status = state["pending_summary"]["status"]
+    if status == "SUCCESS":
+        pr, ci_error = _approval_pr(target)
+    else:
+        pr, ci_error = _read_pr(target, include_ci=False), None
+    if not _eligible(pr, allow_draft):
+        return Recovery("hold", reason="the PR is not eligible for review-loop writes")
+    if not _checkout_matches(state, pr, reviewed_head):
+        return Recovery(
+            "resume" if status == "EXTERNAL_PUSH" else "replace",
+            "EXTERNAL_PUSH",
+            "checkout or PR head differs from the recorded review head",
+        )
+    if status == "EXTERNAL_PUSH":
+        reason = "checkout and PR head match the recorded review head again"
+        if state["iteration"] >= state["max_iterations"]:
+            return Recovery("replace", "MAX_ITERATIONS", reason)
+        return Recovery("continue", reason=reason)
+    if status != "SUCCESS":
+        return Recovery("resume", status)
+    if ci_error is not None:
+        return Recovery("replace", "CI_STUCK", ci_error)
+    ci = classify_ci(pr, reviewed_head)
+    blocked = _blocked_ci(state, ci)
+    if blocked is not None:
+        return blocked
+    comments = None
+    if final:
+        comments = _comments(target, state.get("pr_author", ""))
+        pr, ci_error = _approval_pr(target)
+        if not _eligible(pr, allow_draft):
+            return Recovery("hold", reason="the PR is not eligible for review-loop writes")
+        if not _checkout_matches(state, pr, reviewed_head):
+            return Recovery("replace", "EXTERNAL_PUSH", "checkout changed during summary recovery")
+        if ci_error is not None:
+            return Recovery("replace", "CI_STUCK", ci_error)
+        ci = classify_ci(pr, reviewed_head)
+        blocked = _blocked_ci(state, ci)
+        if blocked is not None:
+            return blocked
+    if not final:
+        return Recovery("resume", status, ci=ci)
+    decision = decide(
+        {
+            "phase": "completion",
+            "iteration": state["iteration"],
+            "comments": comments,
+            "current_head": reviewed_head,
+            "remote_head": pr["headRefOid"],
+        },
+        state,
+    )
+    if decision["terminal_status"] is not None:
+        return Recovery("replace", decision["terminal_status"], decision["reason"])
+    if decision.get("continue_full_panel"):
+        return Recovery("continue", reason=decision["reason"])
+    return Recovery("resume", status, ci=ci)

@@ -22,6 +22,7 @@
 #   13: MAX_ITERATIONS on exhausted resume
 #   14: SCOPE_SPLIT_RECOMMENDED on recorded scope abort
 #   15: selected loop changed before repository setup
+#   16: selected loop has a pending PR summary
 
 set -euo pipefail
 
@@ -110,6 +111,13 @@ echo "Loop identity: $IDENTITY"
 RESUMING=false
 if [[ "$IDENTITY" != null ]]; then
   echo "Loop iteration: $(jq -r '.iteration' <<<"$SELECTION")"
+  if jq -e '.state.pending_summary != null' <<<"$SELECTION" >/dev/null; then
+    exit 16
+  fi
+  if jq -e '.state.iteration_reservation != null' <<<"$SELECTION" >/dev/null; then
+    echo "fetch_pr: an invocation owns the selected iteration" >&2
+    exit 15
+  fi
   if ! RECORDED_BRANCH=$(jq -er '.state.head_branch | select(type == "string" and length > 0)' <<<"$SELECTION"); then
     echo "error: state has no recorded head branch" >&2
     exit 8
@@ -141,8 +149,8 @@ if [[ "$RESUMING" == true ]]; then
     --live-state "${GIT_DIR}/pr-loop/state.json" \
     --current-head "$(git rev-parse HEAD)" --remote-head "$REMOTE_HEAD" <<<"$SELECTION") || {
     result=$?
-    if [[ "$result" == 15 ]]; then
-      exit 15
+    if [[ "$result" == 15 || "$result" == 16 ]]; then
+      exit "$result"
     fi
     exit 8
   }
@@ -173,6 +181,9 @@ if [[ "$RESUMING" == true ]]; then
   fi
   echo "resuming '$CURRENT_BRANCH' at its recorded head"
   echo "next iteration: $(jq -r '.next_iteration' <<<"$DECISION")"
+  if [[ $(jq -r '.force_full_panel // false' <<<"$DECISION") == true ]]; then
+    echo "Force full panel: true"
+  fi
 else
   python3 "${HERE}/pr_loop_state.py" checkout-fresh-loop \
     --state "${GIT_DIR}/pr-loop/state.json" --repository "${OWNER}/${REPO}" \
