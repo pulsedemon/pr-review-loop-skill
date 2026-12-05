@@ -3,7 +3,7 @@
 load test_helper
 
 _step5_section() {
-  strip_markdown_comments < "${REPO_ROOT}/SKILL.md" |
+  read_markdown_prose "${REPO_ROOT}/SKILL.md" |
     awk '/^### Step 5:/ { found=1; next } found && /^#{1,3} / { exit } found'
 }
 
@@ -28,8 +28,11 @@ _step5_section() {
 }
 
 @test "the split comment reports size without claiming it crossed the threshold" {
+  local section
+  section=$(read_markdown_prose "${REPO_ROOT}/docs/step5-summary.md" |
+    awk '/^## Additional section: .*SCOPE_SPLIT_RECOMMENDED/ { found=1; next } found && /^## / { exit } found')
   grep -Fq 'This PR was paused to split its changes into smaller PRs (\<new_loc_total\> new LOC, configured threshold \<threshold\>).' \
-    "${REPO_ROOT}/docs/step5-summary.md"
+    <<<"$section"
 }
 
 @test "summary_split_addendum.md keeps the required split headings and move-not-recreate text" {
@@ -69,8 +72,8 @@ _step5_section() {
   grep -qF 'never** on the §4c `DRY_RUN_COMPLETE` path' "${REPO_ROOT}/SKILL.md"
   local section
   section=$(_step5_section)
-  grep -Eq '^Run Step 5 on every terminal status\. With the effective `dry_run=true`, make no PR writes, including when Step 3\.5 ends the loop\. .* Otherwise, post one PR summary comment when the \[routing table\]' <<<"$section"
-  grep -Fq 'including partial partitions for an incomplete review' <<<"$section"
+  grep -Eq '^Run Step 5 on every terminal status\..*Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits\..* With the effective `dry_run=true`, make no PR writes\..* Otherwise, post one PR summary comment when the \[routing table\]' <<<"$section"
+  grep -Fq 'Report the outcome and any collected findings locally, including partial partitions for an incomplete review.' <<<"$section"
   grep -Fq '| `DRY_RUN_COMPLETE` | No PR comment. Report all partitions from [§4c]' "${REPO_ROOT}/docs/step5-summary.md"
   grep -qF 'not** run on that one' "${REPO_ROOT}/docs/comment-handling.md"
 }

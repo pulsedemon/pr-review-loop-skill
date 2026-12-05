@@ -53,11 +53,11 @@ PERSONA_MOVE_C_MAX_LINES=10
 # "## Procedure move C" heading, ends at the next "## " heading.
 _extract_persona_move_c() {
   local file="$1"
-  awk '
+  read_markdown_prose "$file" links | awk '
     /^## Procedure move C/ { capturing = 1 }
     capturing && /^## / && !/^## Procedure move C/ { capturing = 0 }
     capturing { print }
-  ' "$file"
+  '
 }
 
 # Resolve the Move C personas from the manifest, expressed as
@@ -299,7 +299,6 @@ _move_c_files() {
     }
     # require a link label so a bare parenthesized path fails the guard.
     link_path=$(echo "$section" \
-      | strip_markdown_comments \
       | grep -oE '[[][^]]+[]]\([^)]*procedure-moves\.md[^)]*\)' \
       | head -1 \
       | sed -E 's/^[^]]*\]\(//; s/\)$//; s/#.*$//')
@@ -413,7 +412,7 @@ _move_c_files() {
     echo "reviewers/adversary.md missing — adversary inheritance contract cannot be checked"
     return 1
   }
-  strip_markdown_comments < "$adv" | grep -qE '[[][^]]+[]]\([^)]*procedure-moves\.md[^)]*\)' || {
+  read_markdown_prose "$adv" links | grep -qE '[[][^]]+[]]\([^)]*procedure-moves\.md[^)]*\)' || {
     echo "reviewers/adversary.md does not contain a markdown link to procedure-moves.md"
     echo "(the adversary inherits Move C and needs the canonical-body pointer in its"
     echo " prompt — see the inheritance note in docs/procedure-moves.md.)"

@@ -20,15 +20,36 @@ inode_of() {
 # shellcheck disable=SC2034  # used by *.bats files that `load` this helper
 SCRIPTS="${REPO_ROOT}/scripts"
 
-# preserve inline code such as the literal summary marker.
-strip_markdown_comments() {
+# ignore comments and examples before matching active instructions.
+read_markdown_prose() {
+  local file="$1" mode="${2:-prose}"
+  local hidden='<!--|^ {0,3}(`{3,}|~{3,})'
+  if [[ "$mode" == links ]]; then
+    hidden="$hidden"'|`[^`]*\]\([^`]*`'
+  fi
+  if ! grep -Eq "$hidden" "$file"; then
+    cat "$file"
+    return
+  fi
   python3 -c '
 import re
 import sys
 
-tokens = re.compile(r"(`+)[^\n]*?\1|<!--.*?(?:-->|$)", re.S)
-sys.stdout.write(tokens.sub(lambda match: match[0] if match[1] else "", sys.stdin.read()))
-'
+tokens = re.compile(
+    r"(?P<fence>^ {0,3}(?P<marker>`{3,}|~{3,})[^\n]*\n.*?"
+    r"(?:^ {0,3}(?P=marker)[`~]*[ \t]*(?:\n|\Z)|\Z))"
+    r"|(?P<inline>(?P<ticks>`+)[^\n]*?(?P=ticks))"
+    r"|<!--.*?(?:-->|\Z)",
+    re.M | re.S,
+)
+
+def visible(match):
+    if not match["inline"]:
+        return "\n" * match[0].count("\n")
+    return "code" if sys.argv[1] == "links" and "](" in match[0] else match[0]
+
+sys.stdout.write(tokens.sub(visible, sys.stdin.read()))
+' "$mode" <"$file"
 }
 
 # Create a fresh temp git repo under BATS_TEST_TMPDIR/repo and cd into it.

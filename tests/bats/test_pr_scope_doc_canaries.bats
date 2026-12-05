@@ -10,7 +10,7 @@
 #      declined_agent, agent_failed, continue, abort): these are the
 #      resume-skip branches; missing one means the resume contract is
 #      unreadable.
-#   3. The three agent verdicts appear (under_threshold, atomic,
+#   3. The stored scope verdicts appear (under_threshold, atomic,
 #      request_split), the schema's `pr_scope.verdict.enum`.
 #      `declined_agent` is a `user_decision` value (covered by the
 #      check above), not a verdict.
@@ -49,16 +49,24 @@ CANONICAL="${REPO_ROOT}/${CANONICAL_PATH_FROM_REPO}"
   done
 }
 
-@test "docs/pr-scope.md names every agent verdict (under_threshold, atomic, request_split)" {
+@test "docs/pr-scope.md names every stored scope verdict" {
   local v
   for v in under_threshold atomic request_split; do
     grep -qwF "$v" "$CANONICAL" || {
       echo "docs/pr-scope.md missing verdict '${v}'"
-      echo "  the verdict-branch table must list every value the agent can return"
+      echo "  the verdict-branch table must list every stored value"
       echo "  (declined_agent is a user_decision, not a verdict; the user_decision canary above covers it)"
       return 1
     }
   done
+}
+
+@test "the scope gate prompt accepts below-threshold reviews" {
+  local introduction
+  introduction=$(read_markdown_prose "${REPO_ROOT}/gates/pr-scope.md" |
+    awk '/^## / { exit } /^# / || !NF { next } { print; exit }')
+  [[ "$introduction" == *'the user opted in to a split review'* ]]
+  [[ "$introduction" != *'more new lines of code than the configured threshold'* ]]
 }
 
 @test "docs/pr-scope.md documents both non-interactive defaults" {

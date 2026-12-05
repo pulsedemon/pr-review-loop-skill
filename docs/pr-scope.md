@@ -26,7 +26,7 @@ Skip entirely if `pr_scope=false`. Otherwise:
    - **Yes** → spawn one subagent with the prompt from `gates/pr-scope.md`, passing PR metadata + body + linked tickets, the full diff against base, the per-file breakdown from step 1, `new_loc_total`, `max_new_loc`, and `excluded_paths`. The agent returns strict JSON matching `gates/pr-scope.md`; validate any `request_split` payload with [`scripts/validate_pr_scope_output.py`](../scripts/validate_pr_scope_output.py), then `finalize` + `persist` with the gate result. An agent that errors, times out or returns invalid output is reported to the user and recorded with `finalize --agent-error <error>`, once per failed agent, beside any valid result; with no valid result, `finalize` with `user_decision: "agent_failed"`, then `persist`, and continue to Step 4.
    - **Non-interactive default:** skip and continue (record `user_decision: "declined_agent"`, proceed to Step 4).
 
-4. **Act on the agent's verdict.** The agent's `verdict` enum is exactly `{under_threshold, atomic, request_split}` (per `templates/state.schema.json` `pr_scope.verdict.enum`); `declined_agent` is a `pr_scope.user_decision` value recorded when the user opts out at substep 3 and is **not** a verdict. The branches:
+4. **Handle the scope decision.** The agent returns `atomic` or `request_split`. Substep 2 can record `under_threshold` before the agent runs. The state schema lists the stored outcomes.
 
    | Branch | Action | `user_decision` | Next step |
    | --- | --- | --- | --- |

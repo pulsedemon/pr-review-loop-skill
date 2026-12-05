@@ -52,11 +52,11 @@ _panel_files() {
 # Extract an H2 section by exact heading, ending at the next "## " heading.
 _extract_section() {
   local file="$1" heading="$2"
-  awk -v h="$heading" '
+  read_markdown_prose "$file" links | awk -v h="$heading" '
     $0 == h { capturing = 1; print; next }
     capturing && /^## / { capturing = 0 }
     capturing { print }
-  ' "$file"
+  '
 }
 
 # Resolve the first markdown link target in $section whose path ends in
@@ -73,7 +73,6 @@ _resolve_link() {
   # test_move_c_drift_guard.bats.
   base_re=$(printf '%s' "$base" | sed 's/[.[\*^$()+?{|]/\\&/g')
   link_path=$(echo "$section" \
-    | strip_markdown_comments \
     | grep -oE "[[][^]]+[]]\([^)]*${base_re}[^)]*\)" \
     | head -1 \
     | sed -E 's/^[^]]*\]\(//; s/\)$//; s/#.*$//')
