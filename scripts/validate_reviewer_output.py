@@ -17,9 +17,8 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
-from referencing import Registry
 from referencing.exceptions import Unresolvable
-from referencing.jsonschema import DRAFT202012
+from schema_references import index_schema
 
 REPO = Path(__file__).resolve().parent.parent
 SCHEMA_PATH = REPO / "reviewers" / "output.schema.json"
@@ -54,12 +53,15 @@ def response_errors(validator: Draft202012Validator, response: object) -> Iterat
 
 
 def load_validator() -> Draft202012Validator:
-    schema = json.loads(SCHEMA_PATH.read_text())
+    try:
+        schema = json.loads(SCHEMA_PATH.read_text())
+    except RecursionError as exc:
+        raise ValueError(f"{SCHEMA_PATH}: exceeds schema recursion limit") from exc
     if not isinstance(schema, dict):
         raise ValueError(f"{SCHEMA_PATH}: schema root must be an object")
     try:
         Draft202012Validator.check_schema(schema)
-    except OverflowError as exc:
+    except (OverflowError, RecursionError) as exc:
         raise ValueError(f"{SCHEMA_PATH}: {exc}") from exc
     schema_id = schema.get("$id")
     if schema_id != EXPECTED_SCHEMA_ID:
@@ -82,34 +84,16 @@ def load_validator() -> Draft202012Validator:
     items = paths.get("items") if isinstance(paths, dict) and paths.get("type") == "array" else None
     if not isinstance(items, dict) or items.get("type") != "string":
         raise ValueError("schema must define evidence.files_read as an array of strings")
-    return response_validator(schema)
+    return response_validator(schema, SCHEMA_PATH)
 
 
-def response_validator(schema: dict) -> Draft202012Validator:
-    resource = DRAFT202012.create_resource(schema)
-    uri = resource.id() or ""
-    registry = Registry().with_resource(uri, resource)
+def response_validator(schema: dict, source: Path) -> Draft202012Validator:
     # instance validation can skip rules such as the item schema of an empty array.
-    pending = [(resource, registry.resolver(uri))]
     try:
-        while pending:
-            node, resolver = pending.pop()
-            if isinstance(node.contents, dict):
-                for keyword in ("$ref", "$dynamicRef"):
-                    if keyword in node.contents:
-                        reference = node.contents[keyword]
-                        target = resolver.lookup(reference).contents
-                        try:
-                            Draft202012Validator.check_schema(target)
-                        except SchemaError as exc:
-                            raise ValueError(
-                                f"schema reference {reference!r} has an invalid target: "
-                                f"{exc.message}"
-                            ) from exc
-            pending.extend((child, resolver.in_subresource(child)) for child in node.subresources())
-    except (Unresolvable, RecursionError, OverflowError) as exc:
+        indexed = index_schema(schema, source)
+    except ValueError as exc:
         raise ValueError(f"cannot resolve response schema: {exc}") from exc
-    return Draft202012Validator(schema, registry=registry)
+    return Draft202012Validator(schema, registry=indexed.registry)
 
 
 def main() -> int:

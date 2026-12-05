@@ -29,20 +29,20 @@ SCHEMA_PATH = Path(__file__).resolve().parent.parent / "reviewers" / "gate.schem
 def load_gate_validator() -> Draft202012Validator:
     try:
         schema = json.loads(SCHEMA_PATH.read_text())
-    except (OSError, ValueError) as exc:
+    except (OSError, RecursionError, ValueError) as exc:
         raise ValueError(f"cannot load schema ({exc})") from exc
     if not isinstance(schema, dict):
         raise ValueError("schema root must be an object")
     try:
         Draft202012Validator.check_schema(schema)
-    except (jsonschema.SchemaError, OverflowError) as exc:
+    except (jsonschema.SchemaError, OverflowError, RecursionError) as exc:
         raise ValueError(f"schema is malformed ({exc})") from exc
     require_response_fields(
         schema, {"reviewer": "string", "relevant": "boolean", "reason": "string"}
     )
     if schema["properties"]["reason"].get("minLength", 0) < 1:
         raise ValueError("schema must require a nonempty reason")
-    return response_validator(schema)
+    return response_validator(schema, SCHEMA_PATH)
 
 
 def main() -> int:

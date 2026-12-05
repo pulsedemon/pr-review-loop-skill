@@ -10,20 +10,16 @@ import os
 import re
 import sys
 import tempfile
-from collections.abc import Iterator
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 
 from comment_context import comment_projection, disposition_roots, reviewed_comments
 from finding_contract import classification_error, finding_key, owners, source_reviewers_error
 from jsonschema import Draft202012Validator
 from jsonschema import exceptions as schema_errors
-from referencing import Registry
 from referencing.exceptions import Unresolvable
-from referencing.jsonschema import DRAFT202012
+from schema_references import SchemaIndex, index_schema
 from select_panel import full_panel_selection
 
 STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
@@ -79,136 +75,8 @@ class StateSchemaError(StateValidationError):
     """raised when the installed state schema cannot validate a record."""
 
 
-_SCHEMA_MAPS = ("$defs", "definitions", "dependentSchemas", "patternProperties", "properties")
-_SCHEMA_ARRAYS = ("allOf", "anyOf", "oneOf", "prefixItems")
-_SCHEMA_VALUES = (
-    "additionalProperties",
-    "contains",
-    "contentSchema",
-    "else",
-    "if",
-    "items",
-    "not",
-    "propertyNames",
-    "then",
-    "unevaluatedItems",
-    "unevaluatedProperties",
-)
-
-
-def _schema_uri(base_uri: str, value: str, pointer: str) -> tuple[str, str]:
-    if value.startswith("#"):
-        return base_uri, value[1:]
-    try:
-        joined = urljoin(base_uri, value)
-        urlsplit(joined)
-    except ValueError as exc:
-        raise StateValidationError(
-            f"{STATE_SCHEMA_PATH}: invalid URI {value!r} at {pointer}: {exc}"
-        ) from exc
-    return urldefrag(joined)
-
-
-@dataclass(frozen=True)
-class _SchemaLocation:
-    pointer: str
-    value: Any
-    resource_uri: str
-    is_resource: bool
-
-
-@dataclass(frozen=True)
-class _LoadedStateSchema:
-    document: Any
-    locations: dict[str, _SchemaLocation]
-    registry: Registry
-
-
-def _schema_locations(schema: Any, retrieval_uri: str) -> Iterator[_SchemaLocation]:
-    """walk schema-bearing keywords, leaving annotation data untouched."""
-    pending = [("", retrieval_uri, schema)]
-    while pending:
-        pointer, parent_uri, node = pending.pop()
-        identifier = node.get("$id") if isinstance(node, dict) else None
-        resource_uri = parent_uri
-        if identifier is not None:
-            resource_uri, _ = _schema_uri(parent_uri, identifier, f"{pointer}/$id")
-        yield _SchemaLocation(pointer, node, resource_uri, not pointer or identifier is not None)
-        if not isinstance(node, dict):
-            continue
-        for keyword in _SCHEMA_VALUES:
-            if keyword in node:
-                pending.append((f"{pointer}/{keyword}", resource_uri, node[keyword]))
-        for keyword in _SCHEMA_ARRAYS:
-            for index, child in enumerate(node.get(keyword, [])):
-                pending.append((f"{pointer}/{keyword}/{index}", resource_uri, child))
-        for keyword in _SCHEMA_MAPS:
-            for name, child in node.get(keyword, {}).items():
-                escaped = name.replace("~", "~0").replace("/", "~1")
-                pending.append((f"{pointer}/{keyword}/{escaped}", resource_uri, child))
-
-
-def _index_state_schema(schema: Any) -> _LoadedStateSchema:
-    retrieval_uri = STATE_SCHEMA_PATH.as_uri()
-    locations = {
-        location.pointer: location for location in _schema_locations(schema, retrieval_uri)
-    }
-    resources = {}
-    anchors = set()
-    for location in locations.values():
-        if location.is_resource:
-            uri = location.resource_uri
-            if uri in resources:
-                first = resources[uri].pointer or "/"
-                raise StateValidationError(
-                    f"{STATE_SCHEMA_PATH}: duplicate schema resource {uri!r} at "
-                    f"{first} and {location.pointer}"
-                )
-            resources[uri] = location
-        if not isinstance(location.value, dict):
-            continue
-        for keyword in ("$anchor", "$dynamicAnchor"):
-            if keyword in location.value:
-                anchors.add((location.resource_uri, location.value[keyword]))
-
-    for location in locations.values():
-        if not isinstance(location.value, dict):
-            continue
-        for keyword in ("$ref", "$dynamicRef"):
-            if keyword not in location.value:
-                continue
-            reference = location.value[keyword]
-            uri, fragment = _schema_uri(
-                location.resource_uri, reference, f"{location.pointer}/{keyword}"
-            )
-            resource = resources.get(uri)
-            if resource is None:
-                raise StateValidationError(
-                    f"{STATE_SCHEMA_PATH}: schema reference {reference!r} "
-                    "points outside the installed schema"
-                )
-            if fragment and not fragment.startswith("/"):
-                declared = (uri, fragment) in anchors
-            else:
-                declared = resource.pointer + unquote(fragment) in locations
-            if not declared:
-                raise StateValidationError(
-                    f"{STATE_SCHEMA_PATH}: unresolved schema reference {reference!r}"
-                )
-
-    try:
-        registry = (
-            Registry().with_resource(retrieval_uri, DRAFT202012.create_resource(schema)).crawl()
-        )
-    except AttributeError as exc:
-        raise StateValidationError(
-            f"{STATE_SCHEMA_PATH}: cannot index schema resources: {exc}"
-        ) from exc
-    return _LoadedStateSchema(schema, locations, registry)
-
-
 @functools.cache
-def _load_state_schema() -> _LoadedStateSchema:
+def _load_state_schema() -> SchemaIndex:
     """defer the schema read so _main can report failures as exit 2."""
     try:
         schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -224,8 +92,8 @@ def _load_state_schema() -> _LoadedStateSchema:
     except OverflowError as exc:
         raise StateSchemaError(f"{STATE_SCHEMA_PATH}: invalid state schema: {exc}") from exc
     try:
-        return _index_state_schema(schema)
-    except StateValidationError as exc:
+        return index_schema(schema, STATE_SCHEMA_PATH)
+    except ValueError as exc:
         raise StateSchemaError(str(exc)) from exc
 
 
@@ -444,6 +312,7 @@ def adversary_gave_up(entry: dict) -> bool:
 def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
     schema = _load_state_schema()
     pointer = f"{_HISTORY_PROPERTIES}/{field}"
+    item_rule = None
     if field in ("findings", "addressed", "deferred"):
         item_rule = schema.locations.get(f"{pointer}/items")
         if item_rule is None:
@@ -457,6 +326,12 @@ def validate_history_field(field: str, value: Any, label: str, *, item: bool = F
         raise StateSchemaError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}")
     try:
         validator = Draft202012Validator(schema.document, registry=schema.registry)
+        if item_rule is not None:
+            empty_record_errors = validator.descend(
+                {}, item_rule.value, resolver=schema.registry.resolver(item_rule.resource_uri)
+            )
+            if next(empty_record_errors, None) is None:
+                raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {field}.items accepts empty records")
         errors = validator.descend(
             value, location.value, resolver=schema.registry.resolver(location.resource_uri)
         )
@@ -558,8 +433,12 @@ def _validate_new_history_field(field: str, records: Any) -> None:
         validate_current_deferrals(records)
         return
     validate_history_field(field, records, field)
-    if field == "reviewer_errors" and any(not record["reviewer"].strip() for record in records):
-        raise StateValidationError("reviewer_errors must identify each reviewer by name")
+    if field == "reviewer_errors":
+        for record in records:
+            if not record["reviewer"].strip():
+                raise StateValidationError("reviewer_errors must identify each reviewer by name")
+            if not record["error"].strip():
+                raise StateValidationError("reviewer_errors must include a nonblank diagnostic")
     if field == "shallow_review" and source_reviewers_error(records):
         raise StateValidationError("shallow_review must contain nonblank reviewer names")
     if field != "addressed" or not isinstance(records, list):

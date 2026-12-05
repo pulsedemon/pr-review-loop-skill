@@ -31,6 +31,7 @@ from pr_loop_state import (  # type: ignore[import-not-found]
     resume_decision,
 )
 from pr_scope_step import _main as scope_main
+from referencing import Registry
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -1164,6 +1165,7 @@ def test_append_history_entry_rejects_invalid_receipts_without_mutating_state(co
     [
         ("reviewer_errors", [{"error": "timed out"}], "'reviewer' is a required property"),
         ("reviewer_errors", [{"reviewer": " ", "error": "timed out"}], "each reviewer by name"),
+        ("reviewer_errors", [{"reviewer": "tests", "error": " "}], "nonblank diagnostic"),
         ("shallow_review", [None], "shallow_review"),
         ("shallow_review", [" "], "nonblank reviewer names"),
     ],
@@ -1693,14 +1695,14 @@ def test_history_replay_indexes_named_targets_once(monkeypatch, isolated_schema_
         "history": [{"iteration": 1, **make_history_entry(addressed=records)}],
     }
     indexed = []
-    original_index = loop_state._index_state_schema
+    original_index = loop_state.index_schema
 
-    def index(document):
+    def index(document, source):
         indexed.append(document)
-        return original_index(document)
+        return original_index(document, source)
 
-    monkeypatch.setattr(loop_state, "_index_state_schema", index)
-    original_crawl = loop_state.Registry.crawl
+    monkeypatch.setattr(loop_state, "index_schema", index)
+    original_crawl = Registry.crawl
     discovered_resources = []
 
     def crawl(registry):
@@ -1708,7 +1710,7 @@ def test_history_replay_indexes_named_targets_once(monkeypatch, isolated_schema_
             discovered_resources.append(registry)
         return original_crawl(registry)
 
-    monkeypatch.setattr(loop_state.Registry, "crawl", crawl)
+    monkeypatch.setattr(Registry, "crawl", crawl)
     replayed = panel_history(state)
     assert [finding["summary"] for finding in replayed["fixed"]] == [
         record["summary"] for record in records
@@ -1724,7 +1726,9 @@ def test_empty_addressed_resolves_targets_in_the_containing_resource(
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
     branch = _provenance_reference(schema, "addressed")
     branch["$id"] = "urn:pr-loop:embedded"
-    branch["$defs"] = {"a~/ b": {"$dynamicAnchor": "contained", "type": "object"}}
+    provenance = copy.deepcopy(schema["$defs"]["promotion_provenance"])
+    provenance["$dynamicAnchor"] = "contained"
+    branch["$defs"] = {"a~/ b": provenance}
     branch["$ref"] = reference
     isolated_schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr("sys.stdin", io.StringIO("[]"))

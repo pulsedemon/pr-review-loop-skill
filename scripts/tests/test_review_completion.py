@@ -234,6 +234,10 @@ def test_missing_fresh_head_is_a_cli_setup_error(
         "unresolved",
         "unresolved_finding",
         "non_schema_target",
+        "property_map",
+        "annotation",
+        "boolean_annotation",
+        "recursion",
         "boolean_items",
     ],
 )
@@ -251,6 +255,16 @@ def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypat
             schema["properties"]["findings"]["items"]["$ref"] = "#/$defs/missing"
         elif fault == "non_schema_target":
             schema["properties"]["findings"]["items"]["$ref"] = "#/title"
+        elif fault == "property_map":
+            schema["properties"]["findings"]["items"]["$ref"] = "#/properties"
+        elif fault == "annotation":
+            schema["examples"] = [{"$ref": "#/$defs/missing"}]
+            schema["properties"]["findings"]["items"]["$ref"] = "#/examples/0"
+        elif fault == "boolean_annotation":
+            schema["examples"] = [False]
+            schema["properties"]["findings"]["items"]["$ref"] = "#/examples/0"
+        elif fault == "recursion":
+            schema["$defs"] = {"deep": json.loads('{"not":' * 260 + "{}" + "}" * 260)}
         else:
             schema["properties"]["findings"]["items"] = True
         schema_path.write_text(json.dumps(schema))
@@ -265,8 +279,10 @@ def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypat
         assert "repetition number is too large" in captured.err
     elif fault in {"unresolved", "unresolved_finding"}:
         assert "cannot resolve response schema" in captured.err
-    elif fault == "non_schema_target":
-        assert "has an invalid target" in captured.err
+    elif fault in {"non_schema_target", "property_map", "annotation", "boolean_annotation"}:
+        assert "unresolved schema reference" in captured.err
+    elif fault == "recursion":
+        assert "recursion" in captured.err.lower()
     elif fault == "boolean_items":
         assert "must define a finding object" in captured.err
 
