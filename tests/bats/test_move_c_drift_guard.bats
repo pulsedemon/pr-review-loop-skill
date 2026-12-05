@@ -298,7 +298,7 @@ _move_c_files() {
       echo " has no '## Procedure move C' heading)"
       return 1
     }
-    resolved=$(resolve_markdown_link "$f" "$section" "${CANONICAL##*/}")
+    resolved=$(resolve_markdown_link "$f" "${CANONICAL##*/}" "${section%%$'\n'*}")
     [[ "$resolved" == "$expected_real" ]] || {
       echo "Move C link in $f resolves to '$resolved', expected '$expected_real'"
       return 1
@@ -382,7 +382,7 @@ _move_c_files() {
     return 1
   }
   local resolved expected_real
-  resolved=$(resolve_markdown_link "$adv" "$(read_markdown_prose "$adv")" "${CANONICAL##*/}")
+  resolved=$(resolve_markdown_link "$adv" "${CANONICAL##*/}")
   expected_real=$(cd "$(dirname "$CANONICAL")" && pwd -P)/${CANONICAL##*/}
   [[ "$resolved" == "$expected_real" ]] || {
     echo "adversary Move C link resolves to '$resolved', expected '$expected_real'"

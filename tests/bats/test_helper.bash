@@ -27,15 +27,20 @@ read_markdown_prose() {
 import re
 import sys
 
-source = sys.stdin.read()
+from markdown_it import MarkdownIt
+
+original = sys.stdin.read()
+lines = original.splitlines(keepends=True)
+for block in MarkdownIt().enable("table").parse(original):
+    if block.type in ("html_block", "fence", "code_block"):
+        start, end = block.map
+        lines[start:end] = ["\n"] * (end - start)
+source = "".join(lines)
 tokens = re.compile(
-    r"(?P<fence>^ {0,3}(?P<marker>`{3,}|~{3,})[^\n]*\n.*?"
-    r"(?:^ {0,3}(?P=marker)[`~]*[ \t]*(?:\n|\Z)|\Z))"
-    r"|(?P<ticks>`+)"
-    r"|<(?P<html>pre|code)\b(?:[^<>\"\x27]|\"[^\"]*\"|\x27[^\x27]*\x27)*>"
+    r"(?P<ticks>`+)"
+    r"|<(?P<html>code)\b(?:[^<>\"\x27]|\"[^\"]*\"|\x27[^\x27]*\x27)*>"
     r".*?(?:</(?P=html)\s*>|\Z)"
     r"|<!--.*?(?:-->|\Z)"
-    r"|(?P<indent>^(?: {4}|[ \t]*\t)[^\n]*)"
     r"|(?P<escaped_tick>(?<!\\)(?:\\\\)*\\`)",
     re.M | re.S | re.I,
 )
@@ -74,31 +79,39 @@ sys.stdout.write(source[cursor:])
 ' <"$file"
 }
 
-# resolve the first active link whose destination has the requested basename.
+# resolve the first active link under the requested H2, or in the whole file.
 resolve_markdown_link() {
-  local source="$1" prose="$2" basename="$3"
+  local source="$1" basename="$2" heading="${3:-}"
   python3 -c '
+import os
 import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from markdown_it import MarkdownIt
 
-source, basename = sys.argv[1:]
-for block in MarkdownIt().parse(sys.stdin.read()):
+source, basename, heading = sys.argv[1:]
+blocks = MarkdownIt().parse(Path(source).read_text(encoding="utf-8"))
+section = ""
+for i, block in enumerate(blocks):
+    if block.type == "heading_open" and block.tag in ("h1", "h2"):
+        section = f"{block.markup} {blocks[i + 1].content}"
+        continue
+    if heading and heading != section:
+        continue
     for token in block.children or []:
         if token.type != "link_open":
             continue
         url = urlsplit(token.attrGet("href"))
         if url.scheme or url.netloc:
             continue
-        path = Path(unquote(url.path))
-        if path.name == basename:
-            target = Path(source).parent / path
-            if target.is_file():
-                print(target.resolve())
+        path = unquote(url.path)
+        if os.path.basename(path) == basename:
+            target = os.path.join(os.path.dirname(source), path)
+            if os.path.isfile(target):
+                print(os.path.realpath(target))
             sys.exit()
-' "$source" "$basename" <<<"$prose"
+' "$source" "$basename" "$heading"
 }
 
 # Create a fresh temp git repo under BATS_TEST_TMPDIR/repo and cd into it.

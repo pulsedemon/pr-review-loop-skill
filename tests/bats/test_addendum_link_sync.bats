@@ -28,7 +28,7 @@
 
 load test_helper
 
-@test "the Markdown guard distinguishes active pointers from examples and images" {
+@test "the Markdown guards distinguish active prose and links from examples" {
   local fixture="${BATS_TEST_TMPDIR}/links.md"
   cat >"$fixture" <<'EOF'
 `unclosed
@@ -46,26 +46,57 @@ Read [the rules](_context_addendum.md).
     [indented example](_context_addendum.md)
 
 \`quoted `Read [escaped-delimiter example](_context_addendum.md)`
+
+~~~
+~~~`
+Read [fenced example](_context_addendum.md).
+~~~
+
+<div>
+<!-- Raw HTML -->
+Read [raw HTML example](_context_addendum.md).
+</div>
 EOF
-  local prose source
-  source="${REPO_ROOT}/reviewers/tests.md"
+  local addendum="_context_addendum.md" expected prose
+  touch "${BATS_TEST_TMPDIR}/$addendum"
+  expected="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/$addendum"
+  [[ "$(resolve_markdown_link "$fixture" "$addendum")" == "$expected" ]]
+  sed '/^Read \[the rules\]/d' "$fixture" >"${fixture}.inactive"
+  [[ -z "$(resolve_markdown_link "${fixture}.inactive" "$addendum")" ]]
   prose=$(read_markdown_prose "$fixture")
-  [[ "$(resolve_markdown_link "$source" "$prose" "_context_addendum.md")" == "${REPO_ROOT}/reviewers/_context_addendum.md" ]]
-  prose=$(sed '/^Read \[the rules\]/d' <<<"$prose")
-  [[ -z "$(resolve_markdown_link "$source" "$prose" "_context_addendum.md")" ]]
+  [[ "$prose" == *'[the rules]'* ]]
+  [[ "$prose" != *'[fenced example]'* && "$prose" != *'[raw HTML example]'* ]]
 }
 
 @test "the resolver uses the destination of a complete Markdown link" {
-  local source="${REPO_ROOT}/reviewers/tests.md"
-  local addendum="_context_addendum.md" resolved
-  resolved=$(resolve_markdown_link "$source" '[rules](_context_addendum.md "context")' "$addendum")
-  [[ "$resolved" == "${REPO_ROOT}/reviewers/$addendum" ]]
-  [[ -z "$(resolve_markdown_link "$source" '[rules](_context_addendum.md unquoted title)' "$addendum")" ]]
-  [[ -z "$(resolve_markdown_link "$source" '[rules](_context_addendum.md "unterminated title)' "$addendum")" ]]
-  [[ -z "$(resolve_markdown_link "$source" '[rules](tests.md "See [context](_context_addendum.md)")' "$addendum")" ]]
-  [[ -z "$(resolve_markdown_link "$source" '[rules](tests.md "See \"context\" [context](_context_addendum.md)")' "$addendum")" ]]
-  [[ -z "$(resolve_markdown_link "$source" '[rules [v2]]( tests.md "See [context](_context_addendum.md)")' "$addendum")" ]]
-  [[ -z "$(resolve_markdown_link "$source" '![rules](tests.md "See [context](_context_addendum.md)")' "$addendum")" ]]
+  local source="${BATS_TEST_TMPDIR}/links.md"
+  local addendum="_context_addendum.md" expected input
+  touch "${BATS_TEST_TMPDIR}/$addendum"
+  expected="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/$addendum"
+  cat >"$source" <<'EOF'
+## Context gathering
+
+[rules](_context_addendum.md "context")
+
+## Output
+
+There is no context link here.
+EOF
+  [[ "$(resolve_markdown_link "$source" "$addendum" "## Context gathering")" == "$expected" ]]
+  [[ -z "$(resolve_markdown_link "$source" "$addendum" "## Output")" ]]
+  for input in \
+    '[rules](_context_addendum.md/)' \
+    '[rules](_context_addendum.md unquoted title)' \
+    '[rules](_context_addendum.md "unterminated title)' \
+    '[rules](tests.md "See [context](_context_addendum.md)")' \
+    '[rules](tests.md "See \"context\" [context](_context_addendum.md)")' \
+    '[rules [v2]]( tests.md "See [context](_context_addendum.md)")' \
+    '![rules](tests.md "See [context](_context_addendum.md)")' \
+    '[rules]<!-- hidden -->(_context_addendum.md)' \
+    '[rules](_context<!-- hidden -->_addendum.md)'; do
+    printf '%s\n' "$input" >"$source"
+    [[ -z "$(resolve_markdown_link "$source" "$addendum")" ]]
+  done
 }
 
 WORKING_TREE_ADDENDUM="_working_tree_addendum.md"
@@ -158,7 +189,7 @@ _extract_section() {
       echo " orchestrator's in-progress edit.)"
       return 1
     }
-    resolved=$(resolve_markdown_link "$f" "$section" "$WORKING_TREE_ADDENDUM")
+    resolved=$(resolve_markdown_link "$f" "$WORKING_TREE_ADDENDUM" "## Working tree")
     [[ -n "$resolved" ]] || {
       echo "'## Working tree' section in $f does not link ${WORKING_TREE_ADDENDUM}"
       echo "section body:"
@@ -189,7 +220,7 @@ _extract_section() {
     echo " the same rules.)"
     return 1
   }
-  resolved=$(resolve_markdown_link "$f" "$section" "$WORKING_TREE_ADDENDUM")
+  resolved=$(resolve_markdown_link "$f" "$WORKING_TREE_ADDENDUM" "## Working tree")
   [[ "$resolved" = "$expected" ]] || {
     echo "adversary working-tree link resolves to '$resolved', not '$expected'"
     return 1
@@ -213,7 +244,7 @@ _extract_section() {
         echo "'$heading' section missing in $f"
         return 1
       }
-      resolved=$(resolve_markdown_link "$f" "$section" "$addendum")
+      resolved=$(resolve_markdown_link "$f" "$addendum" "$heading")
       [[ "$resolved" = "$expected" ]] || {
         echo "$addendum link in $f resolves to '$resolved', not '$expected'"
         return 1
@@ -371,7 +402,7 @@ _extract_section() {
       echo "'## Output' section missing in $f"
       return 1
     }
-    resolved=$(resolve_markdown_link "$f" "$section" "$OUTPUT_ADDENDUM")
+    resolved=$(resolve_markdown_link "$f" "$OUTPUT_ADDENDUM" "## Output")
     [[ "$resolved" = "$expected" ]] || {
       echo "output link in $f resolves to '$resolved', not '$expected'"
       echo "(without it the reviewer is never told which keys the schema"
@@ -391,7 +422,7 @@ _extract_section() {
     echo "'## Output' section missing in reviewers/adversary.md"
     return 1
   }
-  resolved=$(resolve_markdown_link "$f" "$section" "$OUTPUT_ADDENDUM")
+  resolved=$(resolve_markdown_link "$f" "$OUTPUT_ADDENDUM" "## Output")
   [[ "$resolved" = "$expected" ]] || {
     echo "adversary output link resolves to '$resolved', not '$expected'"
     return 1
@@ -457,7 +488,7 @@ _extract_section() {
   for p in comments correctness performance readability requirements security tests; do
     f="${REPO_ROOT}/reviewers/${p}.md"
     section=$(_extract_section "$f" "## Context gathering")
-    resolved=$(resolve_markdown_link "$f" "$section" "$CONTEXT_ADDENDUM")
+    resolved=$(resolve_markdown_link "$f" "$CONTEXT_ADDENDUM" "## Context gathering")
     [[ "$resolved" = "$expected" ]] || {
       echo "context link in $f resolves to '$resolved', expected '$expected'"
       return 1
