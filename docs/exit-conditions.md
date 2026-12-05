@@ -20,7 +20,7 @@ the comparison output is `{"terminal_status": "NO_PROGRESS"|"CI_STUCK"|null,
 `REVIEW_INCOMPLETE`, or `EXTERNAL_PUSH`. comments returns
 `disposition_root_ids` and `continue_full_panel`; completion includes
 `continue_full_panel` when no terminal status applies. a `null` status means no
-exit fires. exit code 2 is reserved for malformed input. the key matches the
+exit fires. exit code 2 reports malformed input or an unusable schema. the key matches the
 `TERMINAL_STATUS` that `scripts/write_terminal_metric.sh` consumes, so the
 value passes straight through to Step 5.
 
@@ -108,12 +108,9 @@ Compares the current blocker set against `history[-1]` and `history[-2]`, each *
 [`synthesis.md`](synthesis.md)) plus one fallback. Reviewers reword the same finding between runs, so
 string equality lets a stuck loop keep going.
 
-The fallback exists because `findings[]` makes `file` and `line` independently optional while §4c
-handles their absence in two different and equally wrong ways: a missing `line` is rejected outright,
-so a CI-derived blocker carrying `file` and no `line` never matches its own repeat; and two absent
-`file` values compare *equal*, so unlocated findings would match on fuzzy overlap. When either side
-is unlocated the comparison instead falls back to exact equality of normalized summaries
-(lowercased, tokenized, stop-words dropped).
+Synthesis requires both `file` and `line` before calling `is_match`. The lookback checks locations
+first, then compares normalized summaries by exact equality when either side lacks a location. This lets
+CI-derived blockers without a line match a repeat.
 
 Four details in that fallback are load-bearing:
 
@@ -129,8 +126,8 @@ Four details in that fallback are load-bearing:
 
 ## CI_STUCK
 
-Walks `history` backwards to the most recent entry that recorded any `ci_failed_checks`, and fires on
-a **non-empty intersection** with this visit's names.
+Walks `history` backwards to the most recent failure with a nonempty list of valid `ci_failed_checks`.
+It fires on a **non-empty intersection** with this visit's names.
 
 - **Not `history[-1]`.** §4d.1 runs only when the panel has nothing left to flag, so iterations in
   between persist `ci_status: "skipped"` and no names. Absent and `[]` mean the same thing.
@@ -147,15 +144,13 @@ See [`ci-conversion.md`](ci-conversion.md) for how `ci_wait.sh` exit codes map t
 
 ## When history is unusable
 
-Missing, empty, or malformed `history[]` fires **neither** exit. Malformed means the whole entry, not
-the bad item: dropping one unparseable finding or promotion record would leave a smaller set that a
-current set could match exactly, firing `NO_PROGRESS` on a blocker set that genuinely shrank. An
-unusable entry is skipped whole, and the other lookback entry is still consulted.
+Missing or empty `history[]` gives both checks no prior evidence. The `NO_PROGRESS` lookback skips an
+entry with an unparseable finding or promotion record because dropping just that record could make a
+shrinking blocker set appear to repeat. It still consults the other lookback entry. `CI_STUCK` uses
+the failure status and check names independently of finding records.
 
-A persisted finding is usable only if it satisfies the schema's whole finding contract: `reviewer`,
-`severity`, `scope`, `summary`, plus well-typed `file`/`line`. Checking a subset is not enough:
-anything the severity filter reads but the check ignores gets dropped silently, which is the same
-shrinking-set bug by another route. A missed `NO_PROGRESS` costs
-iterations up to `max_iterations`, which is the backstop; a spurious one aborts a healthy run. That
-is the opposite bias from `select_panel.py`, which fails open toward running the full panel, because
-there the expensive mistake is skipping a persona that owns an open blocker.
+`NO_PROGRESS` validates saved findings against the full
+[`history[].findings` schema](../templates/state.schema.json) before filtering for blockers.
+A missed repeat costs iterations up to `max_iterations`. A spurious repeat aborts a healthy run.
+`select_panel.py` runs the full panel when it cannot trust history, so an open blocker keeps
+its reviewer.

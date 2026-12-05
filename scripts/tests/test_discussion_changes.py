@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 
 import pytest
-from comment_context import _comment_projection, _discussion_changes, _disposition_roots
+from comment_context import comment_projection, discussion_changes, disposition_roots
 
 
 def comment(comment_id: str, body: str, author: str = "reviewer") -> dict[str, object]:
@@ -59,7 +59,7 @@ def envelope() -> dict[str, object]:
 
 
 def projected(snapshot: dict[str, object]) -> dict[str, object]:
-    result = _comment_projection(snapshot)
+    result = comment_projection(snapshot)
     assert result is not None
     return result
 
@@ -134,7 +134,7 @@ def test_new_or_edited_feedback_changes_discussion(change, expected_roots, start
     after_snapshot = copy.deepcopy(before_snapshot)
     change(after_snapshot)
 
-    roots, changed = _discussion_changes(projected(before_snapshot), projected(after_snapshot))
+    roots, changed = discussion_changes(projected(before_snapshot), projected(after_snapshot))
 
     assert roots == expected_roots
     assert changed is True
@@ -155,7 +155,7 @@ def test_thread_followup_detection_does_not_filter_by_author_or_body_prefix(auth
     after_snapshot = copy.deepcopy(before_snapshot)
     after_snapshot["review_threads"][0]["replies"].append(comment(f"reply-{author}", body, author))
 
-    assert _discussion_changes(projected(before_snapshot), projected(after_snapshot)) == (
+    assert discussion_changes(projected(before_snapshot), projected(after_snapshot)) == (
         {"root-1"},
         True,
     )
@@ -166,6 +166,8 @@ def test_transport_metadata_line_movement_and_order_do_not_change_discussion():
     second = comment("reply-2", "second reply")
     before_snapshot = envelope()
     before_snapshot["review_threads"] = [thread(replies=[first, second])]
+    before_snapshot["issue_comments"].append(comment("issue-2", "second issue"))
+    before_snapshot["reviews"].append({**comment("review-2", "second review"), "state": "APPROVED"})
     after_snapshot = copy.deepcopy(before_snapshot)
     after_snapshot["fetched_at"] = "2026-09-11T00:00:00Z"
     current_thread = after_snapshot["review_threads"][0]
@@ -176,7 +178,7 @@ def test_transport_metadata_line_movement_and_order_do_not_change_discussion():
     after_snapshot["issue_comments"].reverse()
     after_snapshot["reviews"].reverse()
 
-    assert _discussion_changes(projected(before_snapshot), projected(after_snapshot)) == (
+    assert discussion_changes(projected(before_snapshot), projected(after_snapshot)) == (
         set(),
         False,
     )
@@ -187,7 +189,7 @@ def test_resolution_only_does_not_change_discussion():
     after_snapshot = copy.deepcopy(before_snapshot)
     after_snapshot["review_threads"][0]["is_resolved"] = True
 
-    assert _discussion_changes(projected(before_snapshot), projected(after_snapshot)) == (
+    assert discussion_changes(projected(before_snapshot), projected(after_snapshot)) == (
         set(),
         False,
     )
@@ -200,7 +202,7 @@ def test_deletion_only_does_not_change_discussion():
     after_snapshot["issue_comments"] = []
     after_snapshot["reviews"] = []
 
-    assert _discussion_changes(projected(before_snapshot), projected(after_snapshot)) == (
+    assert discussion_changes(projected(before_snapshot), projected(after_snapshot)) == (
         set(),
         False,
     )
@@ -210,15 +212,15 @@ def test_legacy_thread_without_replies_is_not_a_complete_snapshot():
     snapshot = envelope()
     del snapshot["review_threads"][0]["replies"]
 
-    assert _comment_projection(snapshot) is None
+    assert comment_projection(snapshot) is None
 
 
 def test_absent_baseline_requires_a_full_review_without_inventing_changed_roots():
-    assert _discussion_changes(None, projected(envelope())) == (set(), True)
+    assert discussion_changes(None, projected(envelope())) == (set(), True)
 
 
 def test_handled_unchanged_root_is_redispositioned_only_after_code_changes():
     snapshot = projected(envelope())
 
-    assert _disposition_roots(snapshot, snapshot, {"root-1"}) == set()
-    assert _disposition_roots(snapshot, snapshot, {"root-1"}, code_changed=True) == {"root-1"}
+    assert disposition_roots(snapshot, snapshot, {"root-1"}) == set()
+    assert disposition_roots(snapshot, snapshot, {"root-1"}, code_changed=True) == {"root-1"}

@@ -67,11 +67,13 @@ echo '{"iteration": <n>, "suggestions": [...], "nits": [...], "blockers": [...],
 
 stdin is this iteration's synthesized partitions, passed through from `promote_findings.py` unchanged, plus the raw findings used to build this iteration's history and what §4a.1 and §4c know about who reviewed. Retain out-of-scope findings for this input before rendering their deferral strings. The script walks `history[]` and returns `{suggestions, nits, carried}`.
 
+For a history-only resume, pass `{"iteration": <n>}`. A live round can withdraw a suggestion or nit by omission only when its corresponding array is present. Supply all three of `suggestions`, `nits`, and `blockers` to complete an older approval whose findings were omitted. Pass any `deferred` findings separately, including when all three arrays are empty.
+
 | Field | What to pass |
 | --- | --- |
 | `iteration` | The iteration Step 5 is exiting from, read off `history[]` rather than computed: `history[-1].iteration` when §4i already appended this iteration (the §4d.1 `SUCCESS` path, and any other path where you ran §4i), `history[-1].iteration + 1` when it did not, and `0` when `history[]` is empty. Do not derive it from `state.iteration`: that is the *last appended* entry's number, which is the same value in the first case and one short in the second. |
 | `suggestions`, `nits` | This iteration's partitions verbatim. Do not add a `reviewer` field; the owner is read from `source_reviewers`, which is what a synthesized finding carries. |
-| `blockers` | De-duplication only. A promoted suggestion belongs under **Outstanding blockers**, not in both sections. |
+| `blockers` | De-duplicate promoted suggestions. Include this array when supplying the complete result for an older approval. |
 | `findings`, `deferred` | Raw current findings, including out-of-scope items, and the current deferral partition. These settle prior open items even before history is appended. Deferral strings remain presentation text; structured provenance retains the identity of failed-evidence findings. |
 | `panel_ran` | `panel_selection.ran` for this iteration. |
 | `reviewer_errors`, `shallow_review` | This iteration's, from §4c. Selection is not review: without these, a persona whose output failed validation or came back shallow reads as having looked again. |
@@ -88,17 +90,20 @@ An item raised in iteration `i` stays open unless some later iteration settled i
 
 | What a later iteration did | Effect on the item |
 | --- | --- |
-| Re-raised it (matched per [the §4c rule](synthesis.md#matcher)) | Stays open with the newer file/line, still dated `first_seen_iteration: i` |
+| Re-raised it (matched per [the blocker lookback rule](exit-conditions.md#no_progress)) | Stays open with the newer file/line, still dated `first_seen_iteration: i` |
 | Re-raised it as a blocker, promoted it, or deferred it | Dropped: that section owns it now |
 | Fixed it: `addressed[]` holds its `fixed_from` record, which the raising iteration can also carry | Dropped; a later re-raise opens it again |
 | Ran its owning persona and did not re-raise it | Dropped: the owner looked again and let it go |
 | Skipped its owning persona | Settles nothing; the item carries |
 
-An item's owning personas are its `source_reviewers`, every one of them, since §4c unions that list when two personas surface the same issue and one going quiet is not the panel withdrawing it. "Ran" reads `panel_selection.ran`, widened to the whole panel by `forced_full_sweep` or `mode: "full"`, minus anyone in `reviewer_errors[]` or `shallow_review[]`.
+When a re-raise and a deferral match an earlier finding equally well, the re-raised open item keeps
+the earlier date. This applies to both live summaries and saved replay.
 
-Owners **accumulate across sightings**; a re-raise never narrows them. `source_reviewers` is a per-iteration artifact ([`docs/synthesis.md`](synthesis.md) notes that `promote_findings.py` counts it within one call and never reads `history[]`), so a delta-gated iteration that runs one of two co-owners re-raises the finding with the shorter list, and reading the newest sighting's list would let that persona alone retire what the panel co-owns. The item keeps the union of every list it has been seen under. Two consequences: a finding the §4d.0.5 merge gave `adversary` as a co-owner needs an adversary re-run to be settled, which a full panel sweep is not; and `source_reviewers` must survive §4i, which is why [`templates/state.schema.json`](../templates/state.schema.json) declares it on `history[].findings[]`. A finding persisted with only the singular `reviewer` is treated as that persona's alone. The adversary is not a panel persona, so a full sweep never speaks for it; only an adversary run that dropped the finding does. A missing or malformed `panel_selection` settles nothing: a stale bullet is noise the author can wave off, while a dropped one is the defect this closes.
+An item's owning personas are its `source_reviewers`, every one of them. Persisted rounds use `reviewers_completed` when present. Legacy rounds use a valid `panel_selection.ran`, or the effective panel after a recorded `forced_full_sweep`. The current stdin round uses `panel_ran`, or the effective panel for a forced sweep. `reviewer_errors[]` and `shallow_review[]` disqualify the named reviewers. Unreadable review evidence cannot withdraw a finding.
 
-State written before the §4d.1 approval entry recorded its findings carries `findings: []` there, which read literally is "the full panel re-raised nothing" and would erase every carried item. Passing that iteration's own number on stdin folds its partitions onto the entry either way.
+Owners **accumulate across sightings**, including those from earlier partial panels. If any sighting has unknown ownership, a later partial re-raise cannot establish all its owners. A legacy finding with only the singular `reviewer` is treated as that persona's alone. The adversary is not a panel persona. An adversary-owned finding requires a usable adversary review before its absence can withdraw it.
+
+New entries carry `findings_recorded`, so an empty saved approval can establish a withdrawal. An empty legacy approval can represent omitted findings and leaves them open when its partitions are unavailable. Pass the current iteration number and its `suggestions`, `nits`, and `blockers` arrays to fold the live result into a saved round. The fold retains saved review evidence and honors a forced sweep for a legacy round without receipts.
 
 ### What this does not accumulate
 
@@ -112,7 +117,7 @@ Bullets keep the `<file:line> — <summary>` shape. The script drops `reviewer` 
 
 Body lives in `templates/summary_ready.md`. Render verbatim, substituting `<N>`, the per-iteration `<...>` bullets, and the suggestion and nit bullets from the open sets above.
 
-Each iteration bullet describes that iteration's merged review result from its `history[]` entry: blockers, suggestions, nits and deferrals from every reviewer that ran, and what was addressed. Deferrals are the items in `deferred[]`, including out-of-scope findings whatever their severity. Count an in-scope finding as a blocker when its severity is `blocker` or `addressed[]` holds its promotion record; a promoted suggestion keeps `severity: "suggestion"` in `findings`. A `fixed_from` record is a suggestion or nit fixed that iteration: describe it as addressed, not as a blocker or a deferral. State the blocker count separately from the other findings, and describe findings by severity, never by the reviewer that raised them. Write "no findings" only when the iteration's complete result is known to be empty. For the final iteration, use the partitions passed to `collect_open_findings.py`; they equal its recorded findings when those exist. An earlier approval entry with `findings: []` comes from older state: say it had no blockers and that its non-blocking result was not recorded.
+Each iteration bullet describes that iteration's merged review result from its `history[]` entry: blockers, suggestions, nits and deferrals from every reviewer that ran, and what was addressed. Deferrals are the items in `deferred[]`, including out-of-scope findings whatever their severity. Count legacy `addressed[]` entries with `promotion_reason: "evidence_verification_failed"` as deferrals too. Count an in-scope finding as a blocker when its severity is `blocker` or `addressed[]` holds its promotion record; a promoted suggestion keeps `severity: "suggestion"` in `findings`. A `fixed_from` record is a suggestion or nit fixed that iteration: describe it as addressed, not as a blocker or a deferral. State the blocker count separately from the other findings, and describe findings by severity, never by the reviewer that raised them. Write "no findings" only when the iteration's complete result is known to be empty. For the final iteration, use the partitions passed to `collect_open_findings.py`; they equal its recorded findings when those exist. The `findings_recorded: true` marker makes an earlier approval's empty findings array authoritative. Check the deferral records before describing the iteration as empty. For a legacy empty approval with no marker, say it had no blockers and that its non-blocking result was not recorded.
 
 Pick the CI sentence from this iteration's `ci_status`: `"success"` renders `CI is green.`; `"skipped"` renders `No CI checks were found on this PR.` `SUCCESS` is reachable with `ci_status: "skipped"` when `ci_wait.sh` exits 4 (no checks ever registered), so claiming green there would assert a check that never ran.
 

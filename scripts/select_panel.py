@@ -22,7 +22,7 @@
 import json
 import sys
 
-from finding_contract import classification_error, is_open_blocker, promoted_keys
+from finding_contract import classification_error, finding_key, is_open_blocker
 
 REQUIRED = ("panel", "iteration", "delta_gate", "delta_gate_min_candidates")
 
@@ -46,29 +46,60 @@ def _usable_prev_history(prev_history: dict | None) -> bool:
     )
 
 
-def _open_blocker_personas(prev_history: dict, panel: list) -> list:
-    """Personas that owned an open (not deferred) blocker in history[N-1].
+def _open_blocker_personas(prev_history: dict, panel: list) -> list | None:
+    """include owners from the finding and its promotion, or signal unreadable history."""
+    promoted = {}
+    addressed = prev_history.get("addressed", [])
+    if not isinstance(addressed, list) or any(not isinstance(record, str) for record in addressed):
+        from pr_loop_state import StateSchemaError, promotion_sources
 
-    Owners are `source_reviewers` plus the singular `reviewer` that
-    templates/state.schema.json requires on a persisted finding. Read both so
-    a blocker never loses an owner: a blocker cannot vanish via skipping.
-    """
-    promoted = promoted_keys(prev_history)
-    if promoted is None:
-        return list(panel)
+        try:
+            promoted = promotion_sources(prev_history)
+        except StateSchemaError:
+            return None
+        if promoted is None:
+            return None
     panel_set = set(panel)
     out = []
     for finding in prev_history["findings"]:
         if not is_open_blocker(finding, promoted):
             continue
-        owners = list(finding.get("source_reviewers") or [])
+        owners = set(finding.get("source_reviewers", []))
         reviewer = finding.get("reviewer")
         if isinstance(reviewer, str):
-            owners.append(reviewer)
+            owners.add(reviewer)
+        if finding["severity"] == "suggestion":
+            owners.update(promoted.get(finding_key(finding), ()))
         for src in owners:
             if src in panel_set and src not in out:
                 out.append(src)
     return [p for p in panel if p in out]  # panel order, stable
+
+
+def _gate_verdicts(results: object) -> dict[str, bool | None]:
+    if not isinstance(results, list) or not results:
+        return {}
+    from validate_gate_output import load_gate_validator
+    from validate_reviewer_output import response_errors
+
+    try:
+        validator = load_gate_validator()
+    except ValueError:
+        return {}
+    verdicts: dict[str, bool | None] = {}
+    for result in results:
+        name = result.get("reviewer") if isinstance(result, dict) else None
+        if not isinstance(name, str):
+            continue
+        try:
+            error = next(response_errors(validator, result), None)
+        except ValueError:
+            return {}
+        verdict = result["relevant"] if error is None else None
+        if name in verdicts and verdicts[name] != verdict:
+            verdict = None
+        verdicts[name] = verdict
+    return verdicts
 
 
 def select(data: dict) -> dict:
@@ -84,6 +115,8 @@ def select(data: dict) -> dict:
         return full_panel_selection(panel)
 
     carryover = _open_blocker_personas(prev_history, panel)
+    if carryover is None:
+        return full_panel_selection(panel)
     carry_set = set(carryover)
     candidates = [p for p in panel if p not in carry_set]
 
@@ -94,17 +127,14 @@ def select(data: dict) -> dict:
         # Below the cap: the gate is not worth running; every persona runs.
         ran = list(panel)
     else:
-        verdicts = {
-            g["reviewer"]: g["relevant"]
-            for g in data.get("gate_results") or []
-            if isinstance(g, dict) and "reviewer" in g and "relevant" in g
-        }
+        verdicts = _gate_verdicts(data.get("gate_results"))
         ran = list(carryover)
         for c in candidates:
-            if c not in verdicts:
+            verdict = verdicts.get(c)
+            if verdict is None:
                 gate_fail_open.append(c)  # fail-open: no trustworthy verdict
                 ran.append(c)
-            elif verdicts[c]:
+            elif verdict:
                 gate_relevant.append(c)
                 ran.append(c)
             # verdicts[c] is False => skipped

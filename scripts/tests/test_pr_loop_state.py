@@ -31,6 +31,7 @@ from pr_loop_state import (  # type: ignore[import-not-found]
     resume_decision,
 )
 from pr_scope_step import _main as scope_main
+from referencing import Registry
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -1132,7 +1133,9 @@ def test_append_history_entry_appends_and_increments_iteration() -> None:
     )
 
     assert updated["iteration"] == 2
-    assert updated["history"] == [{**make_history_entry(), "iteration": 2}]
+    assert updated["history"] == [
+        {**make_history_entry(), "iteration": 2, "findings_recorded": True}
+    ]
 
 
 @pytest.mark.parametrize("completed", [[], ["tests"], _MISSING])
@@ -1155,6 +1158,76 @@ def test_append_history_entry_rejects_invalid_receipts_without_mutating_state(co
     with pytest.raises(StateValidationError, match="reviewers_completed"):
         append_history_entry(state=state, entry=entry)
     assert json.dumps([state, entry], sort_keys=True) == original
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "diagnostic"),
+    [
+        ("reviewer_errors", [{"error": "timed out"}], "'reviewer' is a required property"),
+        ("reviewer_errors", [{"reviewer": " ", "error": "timed out"}], "each reviewer by name"),
+        ("reviewer_errors", [{"reviewer": "tests", "error": " "}], "nonblank diagnostic"),
+        ("shallow_review", [None], "shallow_review"),
+        ("shallow_review", [" "], "nonblank reviewer names"),
+    ],
+)
+def test_append_history_entry_rejects_unattributed_review_evidence(field, value, diagnostic):
+    state = {"iteration": 0, "history": []}
+    with pytest.raises(StateValidationError, match=diagnostic):
+        append_history_entry(state=state, entry=make_history_entry(**{field: value}))
+    assert state == {"iteration": 0, "history": []}
+
+
+def test_append_history_entry_rejects_an_unreadable_finding():
+    state = {"iteration": 0, "history": []}
+    with pytest.raises(StateValidationError, match=r"findings\[0\]"):
+        append_history_entry(state=state, entry=make_history_entry(findings=[None]))
+    assert state == {"iteration": 0, "history": []}
+
+
+@pytest.mark.parametrize(
+    ("ownership", "diagnostic"),
+    [
+        ({"reviewer": " "}, "expected an owner"),
+        ({"reviewer": " ", "source_reviewers": ["tests"]}, "nonblank name"),
+        ({"source_reviewers": [" "]}, "blank owner"),
+    ],
+)
+def test_append_history_entry_rejects_unusable_reviewer_names(ownership, diagnostic):
+    state = {"iteration": 0, "history": []}
+    finding = {
+        "reviewer": "tests",
+        "scope": "in_scope",
+        "severity": "blocker",
+        "summary": "blank input",
+    }
+    with pytest.raises(StateValidationError, match=diagnostic):
+        append_history_entry(state=state, entry=make_history_entry(findings=[finding | ownership]))
+    assert state == {"iteration": 0, "history": []}
+
+
+def test_panel_history_attributes_a_legacy_blank_reviewer_to_its_source():
+    finding = {
+        "reviewer": " ",
+        "source_reviewers": ["tests"],
+        "scope": "in_scope",
+        "severity": "blocker",
+        "summary": "parser forgot to clear the cache",
+    }
+    saved = {"history": [{"iteration": 1, **make_history_entry(findings=[finding])}]}
+    assert panel_history(saved)["fixed"][0]["reviewers"] == ["tests"]
+
+
+@pytest.mark.parametrize("invalid", [{"detail": None}, {"suggested_fix": 5}])
+def test_panel_history_rejects_invalid_optional_finding_fields(invalid):
+    finding = {
+        "reviewer": "tests",
+        "scope": "in_scope",
+        "severity": "blocker",
+        "summary": "blank input",
+    }
+    record = make_history_entry(findings=[finding | invalid]) | {"iteration": 1}
+    with pytest.raises(StateValidationError, match=r"history\[1\]\.findings\[0\]"):
+        panel_history({"history": [record]})
 
 
 def test_append_history_entry_rejects_non_string_status() -> None:
@@ -1385,6 +1458,15 @@ def test_append_keeps_deferred_notes_and_failed_evidence() -> None:
     )
 
     assert updated["history"][-1]["deferred"] == deferred
+
+
+def test_append_requires_an_explicit_failure_reason_for_new_deferrals() -> None:
+    record = {key: value for key, value in _FAILED_EVIDENCE.items() if key != "promotion_reason"}
+    with pytest.raises(StateValidationError, match="expected a failed adversary evidence check"):
+        append_history_entry(
+            state={"status": "running", "iteration": 0, "history": []},
+            entry=make_history_entry(deferred=[record]),
+        )
 
 
 def test_precommit_check_accepts_notes_and_rejects_failed_promotions(monkeypatch, capsys) -> None:
@@ -1625,14 +1707,22 @@ def test_history_replay_indexes_named_targets_once(monkeypatch, isolated_schema_
         "history": [{"iteration": 1, **make_history_entry(addressed=records)}],
     }
     indexed = []
-    original_index = loop_state._index_state_schema
+    original_index = loop_state.index_schema
 
-    def index(document):
+    def index(document, source):
         indexed.append(document)
-        return original_index(document)
+        return original_index(document, source)
 
-    monkeypatch.setattr(loop_state, "_index_state_schema", index)
-    original_crawl = loop_state.Registry.crawl
+    monkeypatch.setattr(loop_state, "index_schema", index)
+    checked = []
+    original_check = loop_state._check_history_items
+
+    def check(schema, validator, field):
+        checked.append(field)
+        return original_check(schema, validator, field)
+
+    monkeypatch.setattr(loop_state, "_check_history_items", check)
+    original_crawl = Registry.crawl
     discovered_resources = []
 
     def crawl(registry):
@@ -1640,13 +1730,14 @@ def test_history_replay_indexes_named_targets_once(monkeypatch, isolated_schema_
             discovered_resources.append(registry)
         return original_crawl(registry)
 
-    monkeypatch.setattr(loop_state.Registry, "crawl", crawl)
+    monkeypatch.setattr(Registry, "crawl", crawl)
     replayed = panel_history(state)
     assert [finding["summary"] for finding in replayed["fixed"]] == [
         record["summary"] for record in records
     ]
     assert len(indexed) == 1
     assert len(discovered_resources) == 1
+    assert checked.count("addressed") == 1
 
 
 @pytest.mark.parametrize("reference", ["#contained", "#/$defs/a~0~1%20b"])
@@ -1656,7 +1747,9 @@ def test_empty_addressed_resolves_targets_in_the_containing_resource(
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
     branch = _provenance_reference(schema, "addressed")
     branch["$id"] = "urn:pr-loop:embedded"
-    branch["$defs"] = {"a~/ b": {"$dynamicAnchor": "contained", "type": "object"}}
+    provenance = copy.deepcopy(schema["$defs"]["promotion_provenance"])
+    provenance["$dynamicAnchor"] = "contained"
+    branch["$defs"] = {"a~/ b": provenance}
     branch["$ref"] = reference
     isolated_schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr("sys.stdin", io.StringIO("[]"))
@@ -1815,7 +1908,9 @@ def test_new_promotion_records_reject_invalid_owners(
 ) -> None:
     record = {
         **_FAILED_EVIDENCE,
-        "promotion_reason": "adversary_endorsed",
+        "promotion_reason": "adversary_endorsed"
+        if field == "addressed"
+        else "evidence_verification_failed",
         "source_reviewers": ["tests", owner],
     }
     state_path = tmp_path / "state.json"
@@ -1853,6 +1948,22 @@ def test_new_promotion_records_reject_invalid_owners(
         assert replayed["deferred"] == [{"iteration": 1, "entry": record}]
 
 
+@pytest.mark.parametrize(
+    "promotion",
+    [
+        {"promotion_reason": "evidence_gated_solo_adversary"},
+        {"promoted_by": "multi-persona"},
+        {"source_reviewers": ["adversary", "tests"]},
+    ],
+)
+def test_new_deferrals_require_an_adversary_evidence_failure(promotion):
+    record = {**_FAILED_EVIDENCE, **promotion}
+    state = {"iteration": 0, "history": []}
+    with pytest.raises(StateValidationError, match=r"deferred\[0\]"):
+        append_history_entry(state=state, entry=make_history_entry(deferred=[record]))
+    assert state == {"iteration": 0, "history": []}
+
+
 @pytest.mark.parametrize("field", ["addressed", "deferred"])
 def test_history_uses_the_declared_relative_resource(field, isolated_schema_path) -> None:
     schema = json.loads((_REPO_ROOT / "templates" / "state.schema.json").read_text())
@@ -1861,15 +1972,16 @@ def test_history_uses_the_declared_relative_resource(field, isolated_schema_path
     second = copy.deepcopy(first)
     first["$id"] = "nested/promotion.json"
     second["$id"] = "nested/nested/promotion.json"
-    second["required"].append("promotion_reason")
+    second["properties"]["line"]["minimum"] = 2
     schema["$defs"].update(first=first, second=second)
     _provenance_reference(schema, field)["$ref"] = second["$id"]
     isolated_schema_path.write_text(json.dumps(schema))
     state = {"status": "running", "iteration": 0, "history": []}
-    record = {**_FAILED_EVIDENCE, "promotion_reason": "adversary_endorsed"}
+    reason = "adversary_endorsed" if field == "addressed" else "evidence_verification_failed"
+    record = {**_FAILED_EVIDENCE, "line": 2, "promotion_reason": reason}
     updated = append_history_entry(state=state, entry=make_history_entry(**{field: [record]}))
     assert updated["history"][0][field] == [record]
-    del record["promotion_reason"]
+    record["line"] = 1
     with pytest.raises(StateValidationError, match=re.escape(f"{field}[0]")):
         append_history_entry(state=state, entry=make_history_entry(**{field: [record]}))
 
@@ -2303,9 +2415,7 @@ def test_append_history_entry_persists_ci_failed_checks():
     ],
 )
 def test_append_history_entry_rejects_nameless_failure(checks: object, message: str) -> None:
-    """A failure entry with no names is the CI_STUCK miss: §4d.1 walks back to the
-    most recent failure entry, finds nothing recorded, and a permanently-red check
-    keeps burning iterations."""
+    """reject failure records that CI_STUCK would skip as unreadable."""
     entry = make_history_entry(ci_status="failure")
     if checks is not _MISSING:
         entry["ci_failed_checks"] = checks

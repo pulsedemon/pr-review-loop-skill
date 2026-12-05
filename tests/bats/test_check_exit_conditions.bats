@@ -159,6 +159,20 @@ setup() {
   [[ "$(status_of "$output")" == "null" ]]
 }
 
+@test "malformed addressed history cannot establish a repeated blocker" {
+  local current addressed
+  current=$(blocker "src/db.ts" 88 "$SQL")
+  for addressed in 7 '{}' '[null]' '[{}]' \
+    '[{"file":"src/db.ts","summary":"unlocated note","promoted_from":"suggestion","promoted_by":"multi-persona","source_reviewers":["tests"]}]' \
+    '[{"file":"src/db.ts","line":88,"summary":"unknown owner","promoted_from":"suggestion","promoted_by":"multi-persona","source_reviewers":[null]}]'; do
+    write_state "$STATE" "$(jq -nc --argjson b "$current" --argjson a "$addressed" \
+      '[{iteration:1,findings:[$b],addressed:$a}]')"
+    run check_exit "$(jq -nc --argjson b "$current" '{blockers:[$b]}')" "$STATE"
+    [[ "$status" -eq 0 ]]
+    [[ "$(status_of "$output")" == "null" ]]
+  done
+}
+
 @test "a blocker with a non-integer line exits 2" {
   # is_match coerces with int(), so "88" would match line 88 and true would
   # become line 1.
@@ -167,6 +181,37 @@ setup() {
     run bash -c "echo '{\"blockers\":[{\"severity\":\"blocker\",\"file\":\"a.ts\",\"line\":${bad},\"summary\":\"x y z\"}]}' |
       python3 '${SCRIPTS}/check_exit_conditions.py' --state '${STATE}'"
     [[ "$status" -eq 2 ]] || { echo "line=${bad} gave status ${status}"; return 1; }
+  done
+}
+
+@test "schema-integral blocker lines can match a repeated blocker" {
+  printf '%s\n' '{"iteration":2,"history":[{"iteration":1,"findings":[{"reviewer":"tests","severity":"blocker","scope":"in_scope","file":"a.py","line":10.0,"summary":"reject blank input"}]}]}' > "$STATE"
+  run check_exit '{"blockers":[{"file":"a.py","line":10.0,"summary":"reject blank input"}]}' "$STATE"
+  [[ "$status" -eq 0 ]]
+  [[ "$(status_of "$output")" == "NO_PROGRESS" ]]
+}
+
+@test "explicit null in a stored location cannot establish a repeated blocker" {
+  local field original
+  original=$(blocker "src/parse.ts" 31 "$NULLDEREF")
+  for field in file line; do
+    write_state "$STATE" "$(jq -nc --argjson f "$original" --arg field "$field" \
+      '[{iteration:1,findings:[($f | .[$field] = null)]}]')"
+    run check_exit "$(jq -nc --argjson f "$original" '{blockers:[$f]}')" "$STATE"
+    [[ "$status" -eq 0 ]]
+    [[ "$(status_of "$output")" == "null" ]]
+  done
+}
+
+@test "invalid optional metadata in a saved finding cannot stop the loop" {
+  local malformed original
+  original=$(blocker "src/parse.ts" 31 "$NULLDEREF")
+  for malformed in '{"source_reviewers":[null]}' '{"detail":null}'; do
+    write_state "$STATE" "$(jq -nc --argjson f "$original" --argjson bad "$malformed" \
+      '[{iteration:1,findings:[($f + $bad)]}]')"
+    run check_exit "$(jq -nc --argjson f "$original" '{blockers:[$f]}')" "$STATE"
+    [[ "$status" -eq 0 ]]
+    [[ "$(status_of "$output")" == "null" ]]
   done
 }
 
@@ -183,9 +228,7 @@ setup() {
 }
 
 @test "a history finding violating any required field makes the entry unusable" {
-  # _well_formed has to cover every field the severity filter reads. A finding
-  # that passes a partial check is dropped by the filter, and the smaller set
-  # fires NO_PROGRESS on a blocker set that really shrank.
+  # filtering a malformed finding can leave a smaller set that falsely repeats.
   local a; a=$(blocker "src/parse.ts" 31 "$NULLDEREF")
   local base='{reviewer:"correctness",severity:"blocker",scope:"in_scope",file:"src/db.ts",line:88,summary:"unchecked error from fetch"}'
   local mutation
@@ -250,8 +293,7 @@ setup() {
 }
 
 @test "a fixed suggestion record in history is not a promotion" {
-  # promoted_keys reads promoted_from only, so a suggestion SKILL.md §4e fixed
-  # must neither count as a repeated blocker nor spoil the entry's real blockers.
+  # a fixed suggestion must not change the entry's blocker set.
   local fixed auth
   fixed=$(jq -nc --arg s "$SQL" \
     '{reviewer:"correctness",severity:"suggestion",scope:"in_scope",file:"src/db.ts",line:88,summary:$s}')
@@ -305,6 +347,21 @@ setup() {
   [[ "$status" -eq 0 ]]
   [[ "$(status_of "$output")" == "CI_STUCK" ]]
   [[ "$output" == *"build"* ]]
+}
+
+@test "malformed check names do not hide the last usable CI failure" {
+  local malformed
+  for malformed in 'null' '" "'; do
+    write_state "$STATE" "$(jq -nc --argjson malformed "$malformed" '
+      [{iteration:1,ci_status:"failure",ci_failed_checks:["build"]},
+       {iteration:2,ci_status:"failure",ci_failed_checks:["lint",$malformed]}]')"
+    run check_exit '{"ci_failed_checks":["build"]}' "$STATE"
+    [[ "$status" -eq 0 ]]
+    [[ "$(status_of "$output")" == "CI_STUCK" ]]
+    run check_exit '{"ci_failed_checks":["lint"]}' "$STATE"
+    [[ "$status" -eq 0 ]]
+    [[ "$(status_of "$output")" == "null" ]]
+  done
 }
 
 @test "intervening skipped iterations do not clear a failing check" {

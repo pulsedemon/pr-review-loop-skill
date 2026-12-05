@@ -9,7 +9,7 @@ completion requires iteration, comments, current_head, remote_head, and a comple
 current review record in state.
 stdout contains terminal_status and reason, plus continue_full_panel on a
 nonterminal completion decision. --state selects the persisted state file.
-exit 0 emits a decision; exit 2 reports malformed input.
+exit 0 emits a decision. exit 2 reports malformed input or an unusable schema.
 """
 
 import argparse
@@ -17,28 +17,27 @@ import json
 import sys
 from pathlib import Path
 
+from comment_context import (
+    comment_projection,
+    discussion_changes,
+    disposition_roots,
+    reviewed_comments,
+)
+from finding_contract import is_open_blocker, located_fields_ok
+from finding_matcher import is_match_or_summary
 from jsonschema.exceptions import SchemaError
-
-SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
-
-from comment_context import (  # noqa: E402
-    _comment_projection,
-    _discussion_changes,
-    _disposition_roots,
-    _reviewed_comments,
-)
-from finding_contract import is_open_blocker, promoted_keys, well_formed  # noqa: E402
-from finding_matcher import is_match_or_summary  # noqa: E402
-from flag_shallow_reviews import is_shallow  # noqa: E402
-from pr_loop_state import (  # noqa: E402
+from pr_loop_state import (
     APPROVER_LIST,
+    StateSchemaError,
     StateValidationError,
+    adversary_gave_up,
     load_state,
+    promotion_sources,
+    valid_panel_reviewers,
     validate_comment_ledger,
+    validate_persisted_findings,
 )
-from validate_reviewer_output import load_validator  # noqa: E402
+from validate_reviewer_output import has_read_evidence, load_validator, response_errors
 
 LOOKBACK = 2
 
@@ -52,18 +51,16 @@ def _blockers(entry: dict) -> list[dict] | None:
     a blocker set that genuinely shrank. Treat the whole entry as unusable.
     """
     findings = entry.get("findings")
-    if not isinstance(findings, list):
+    try:
+        validate_persisted_findings(findings)
+    except StateSchemaError:
+        raise
+    except StateValidationError:
         return None
-    promoted = promoted_keys(entry)
+    promoted = promotion_sources(entry)
     if promoted is None:
         return None
-    blockers = []
-    for f in findings:
-        if not isinstance(f, dict) or not well_formed(f):
-            return None
-        if is_open_blocker(f, promoted):
-            blockers.append(f)
-    return blockers
+    return [finding for finding in findings if is_open_blocker(finding, promoted)]
 
 
 def _pairs_off(current: list[dict], previous: list[dict]) -> bool:
@@ -102,6 +99,8 @@ def _same_set(current: list[dict], previous: list[dict]) -> bool:
 
 
 def _check_no_progress(blockers: list[dict], history: list[dict]) -> str | None:
+    if not blockers:
+        return None
     # Compare against each of the last two entries separately. Pooling them
     # would let a current {A,B} match a union of {B} and {A} and fire on a set
     # that repeats neither iteration. An oscillation (A/B/A) repeats no
@@ -119,10 +118,7 @@ def _check_no_progress(blockers: list[dict], history: list[dict]) -> str | None:
 
 
 def _check_ci_stuck(failed: list[str], history: list[dict]) -> str | None:
-    # Walk back to the most recent entry that recorded failures. Iterations
-    # that skip §4d.1 persist ci_status "skipped" and no ci_failed_checks, so
-    # comparing against history[-1] would intersect with nothing and never
-    # fire. Absent and [] mean the same thing: nothing recorded.
+    # a skipped or unreadable entry cannot replace the last usable failure.
     if not failed:
         return None
     for entry in reversed(history):
@@ -134,11 +130,15 @@ def _check_ci_stuck(failed: list[str], history: list[dict]) -> str | None:
         if entry.get("ci_status") != "failure":
             continue
         previous = entry.get("ci_failed_checks")
-        if not isinstance(previous, list) or not previous:
+        if (
+            not isinstance(previous, list)
+            or not previous
+            or any(not isinstance(c, str) or not c.strip() for c in previous)
+        ):
             continue
         # Intersection, not equality: {build, lint} followed by {build} is a
         # stuck build, and equality would read the departed lint as progress.
-        shared = sorted(set(failed) & {c for c in previous if isinstance(c, str)})
+        shared = sorted(set(failed).intersection(previous))
         if shared:
             names = ", ".join(shared)
             return f"still failing since iteration {entry.get('iteration')}: {names}"
@@ -148,13 +148,7 @@ def _check_ci_stuck(failed: list[str], history: list[dict]) -> str | None:
 
 def _review_completion_reason(state: dict) -> str | None:
     required = state.get("approvers_required_list", APPROVER_LIST)
-    if (
-        not isinstance(required, list)
-        or not required
-        or any(not isinstance(name, str) or not name for name in required)
-        or len(required) != len(set(required))
-        or not set(required).issubset(APPROVER_LIST)
-    ):
+    if not valid_panel_reviewers(required) or not required:
         raise StateValidationError("invalid approvers_required_list")
 
     history = state.get("history")
@@ -174,12 +168,7 @@ def _review_completion_reason(state: dict) -> str | None:
         return "current head requires review"
 
     completed = entry.get("reviewers_completed")
-    if (
-        not isinstance(completed, list)
-        or any(not isinstance(name, str) or not name for name in completed)
-        or len(completed) != len(set(completed))
-        or set(completed) != set(required)
-    ):
+    if not valid_panel_reviewers(completed) or set(completed) != set(required):
         return "required panel reviews did not complete"
     reviewer_errors = entry.get("reviewer_errors", [])
     if not isinstance(reviewer_errors, list) or reviewer_errors:
@@ -188,22 +177,20 @@ def _review_completion_reason(state: dict) -> str | None:
         return "final adversary review failed"
 
     try:
+        adversary = entry.get("adversary")
         validator = load_validator()
+        error = next(response_errors(validator, adversary), None)
     except (OSError, SchemaError, ValueError) as exc:
         raise StateValidationError(f"invalid or unreadable reviewer schema: {exc}") from exc
-    adversary = entry.get("adversary")
-    if not validator.is_valid(adversary):
+    if error is not None:
         return "missing or invalid final adversary response"
     if adversary.get("reviewer") != "adversary":
         return "final adversary identity mismatch"
     if not adversary["findings"] and adversary["verdict"] != "approve":
         return "final adversary returned no findings without approval"
-    if is_shallow(adversary) or (
-        adversary["verdict"] == "approve"
-        and not any(path.strip() for path in adversary["evidence"]["files_read"])
-    ):
+    if adversary["verdict"] == "approve" and not has_read_evidence(adversary):
         return "final adversary approval lacks read evidence"
-    if entry.get("adversary_shallow_giveup"):
+    if adversary_gave_up(entry):
         return "final adversary review did not complete"
     return None
 
@@ -219,10 +206,10 @@ def _completion(data: dict, state: dict) -> dict:
     reviewed_head = state["history"][-1]["head_sha_before"]
     if data["current_head"] != reviewed_head or data["remote_head"] != reviewed_head:
         return {"terminal_status": "EXTERNAL_PUSH", "reason": "head changed after review"}
-    current = _comment_projection(data.get("comments"))
+    current = comment_projection(data.get("comments"))
     if current is None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "incomplete comment content"}
-    previous = _reviewed_comments(state)
+    previous = reviewed_comments(state)
     if previous is None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "missing reviewed comments"}
     ledger = state.get("comment_ledger", [])
@@ -236,7 +223,7 @@ def _completion(data: dict, state: dict) -> dict:
             "terminal_status": "REVIEW_INCOMPLETE",
             "reason": "required replies remain unhandled",
         }
-    changed_roots, feedback_changed = _discussion_changes(previous, current)
+    changed_roots, feedback_changed = discussion_changes(previous, current)
     current_required = {
         root_id for root_id, thread in current["threads"].items() if thread["required"]
     }
@@ -265,7 +252,7 @@ def _completion(data: dict, state: dict) -> dict:
 
 
 def _comment_iteration(data: dict, state: dict) -> dict:
-    current = _comment_projection(data.get("comments"))
+    current = comment_projection(data.get("comments"))
     if current is None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "incomplete comment content"}
     ledger = state.get("comment_ledger", [])
@@ -273,15 +260,15 @@ def _comment_iteration(data: dict, state: dict) -> dict:
     code_changed = data.get("code_changed", False)
     if type(code_changed) is not bool:
         raise StateValidationError("code_changed must be a boolean")
-    previous = _reviewed_comments(state)
+    previous = reviewed_comments(state)
     handled = {entry["id"] for entry in ledger}
-    roots = _disposition_roots(
+    roots = disposition_roots(
         previous,
         current,
         handled,
         code_changed=code_changed,
     )
-    _, feedback_changed = _discussion_changes(previous, current)
+    _, feedback_changed = discussion_changes(previous, current)
     return {
         "terminal_status": None,
         "reason": "discussion context inspected",
@@ -359,13 +346,8 @@ def main(argv: list[str] | None = None) -> int:
             return _fail("every blocker must be an object")
         if not isinstance(finding.get("summary"), str):
             return _fail("every blocker needs a string 'summary'")
-        if finding.get("file") is not None and not isinstance(finding["file"], str):
-            return _fail("every blocker's 'file' must be a string")
-        # bool is an int subclass, and is_match coerces with int(), so `true`
-        # would silently become line 1.
-        line = finding.get("line")
-        if line is not None and (not isinstance(line, int) or isinstance(line, bool)):
-            return _fail("every blocker's 'line' must be an integer")
+        if not located_fields_ok(finding):
+            return _fail("every blocker's 'file'/'line' must be a string/integer")
     for check in data.get("ci_failed_checks") or []:
         if not isinstance(check, str):
             return _fail("every ci_failed_checks entry must be a string")

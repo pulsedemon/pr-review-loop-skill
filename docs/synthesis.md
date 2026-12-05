@@ -29,7 +29,7 @@ jq --argjson f "$findings" --argjson dem "$demoted" \
 The three promotion paths, applied in order per `suggestion`:
 
 1. **Adversary endorsement** (`promotion_reason: "adversary_endorsed"`, `promoted_by: "adversary"`): `"adversary" in source_reviewers` AND `len(set(source_reviewers)) >= 2`. Promotes regardless of `suggestion_promotion_threshold`. Disabled when `adversary_promotion=false`.
-2. **Multi-source** (`promotion_reason: "multi_source"`, `promoted_by: "multi-persona"`): `len(set(source_reviewers)) >= suggestion_promotion_threshold > 0`.
+2. **Multi-source** (`promotion_reason: "multi_source"`, `promoted_by: "multi-persona"`) applies when the distinct reviewers reach a positive `suggestion_promotion_threshold`. A suggestion raised only by the adversary uses the solo-adversary path.
 3. **Evidence-gated solo-adversary** (`promotion_reason: "evidence_gated_solo_adversary"`, `promoted_by: "adversary"`): `source_reviewers == ["adversary"]` AND severity `suggestion`, scope `in_scope`, `finding_evidence` present and well-formed, no entry in this or an earlier iteration's `demoted[]` with same `file` and `abs(line - finding_evidence.line) <= 5`. The window is a location heuristic, not finding identity: an earlier iteration's line may have moved since. On promotion, the script verifies the evidence against the working tree (file exists, line in range, symbol/snippet present). On any verification failure: the finding lands in `deferred[]` with `promotion_reason: "evidence_verification_failed"`. Disabled when `adversary_solo_promotion=false`.
 
 What does NOT get promoted:

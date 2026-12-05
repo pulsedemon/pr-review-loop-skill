@@ -3,7 +3,7 @@
 
 Owns all three promotion paths the skill uses:
 
-  - multi_source                   (existing rule, moved out of the §4c synthesis prompt)
+  - multi_source                   (see docs/synthesis.md for the threshold and eligibility)
   - adversary_endorsed             (adversary co-signs a panel suggestion; SKILL.md §4d.0.5)
   - evidence_gated_solo_adversary  (solo adversary finding with verified evidence; §4d.0.5)
 
@@ -42,14 +42,10 @@ import os
 import sys
 from pathlib import Path
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
-
-from finding_contract import annotate_evidence_failure  # noqa: E402
-from finding_matcher import LINE_WINDOW  # noqa: E402
-from finding_matcher import is_match as _is_match  # noqa: E402
-from pr_loop_state import (  # noqa: E402
+from finding_contract import annotate_evidence_failure, is_integral_line, normalized_line
+from finding_matcher import LINE_WINDOW, has_location
+from finding_matcher import is_match as _is_match
+from pr_loop_state import (
     StateValidationError,
     promotion_source_reviewers_error,
     validate_history_field,
@@ -66,8 +62,9 @@ def _merge_adversary(panel: list, adversary: list) -> list:
     merged = [dict(p, source_reviewers=list(p.get("source_reviewers", []))) for p in panel]
     for adv in adversary:
         matched = False
-        for index, p in enumerate(merged):
-            if p.get("scope") != adv.get("scope") or not _is_match(p, adv):
+        candidates = enumerate(merged) if has_location(adv) else ()
+        for index, p in candidates:
+            if not has_location(p) or p.get("scope") != adv.get("scope") or not _is_match(p, adv):
                 continue
             if (
                 p.get("severity") in ("suggestion", "nit")
@@ -106,7 +103,7 @@ def _require(obj: dict, key: str, expected_type) -> None:
 
 def _plain_deferred(f: dict) -> str:
     file_ = f.get("file", "?")
-    line = f.get("line", "?")
+    line = normalized_line(f.get("line", "?"))
     summary = f.get("summary", "")
     return f"`{file_}:{line}`: {summary}"
 
@@ -128,7 +125,7 @@ def _checked_findings(data: dict, key: str) -> list:
 def _provenance(f: dict, promoted_by: str, reason: str) -> dict:
     return {
         "file": f["file"],
-        "line": f["line"],
+        "line": normalized_line(f["line"]),
         "summary": f["summary"],
         "promoted_from": "suggestion",
         "promoted_by": promoted_by,
@@ -138,14 +135,7 @@ def _provenance(f: dict, promoted_by: str, reason: str) -> dict:
 
 
 def _coerce_line(value):
-    # bool is a subclass of int; reject it to match the existing `_require(..., int)`
-    # convention. finding_evidence comes from LLM JSON, so anything else (str, None,
-    # float) yields None and the caller handles it.
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    return None
+    return int(value) if is_integral_line(value) else None
 
 
 def _objected(finding_evidence: dict, demoted: list) -> bool:
@@ -275,6 +265,10 @@ def partition(findings, threshold, endorsement_promotion, solo_promotion, demote
             out["nits"].append(f)
             continue
 
+        if not has_location(f):
+            out["suggestions"].append(f)
+            continue
+
         # path order matters: endorsement runs first so it wins over multi-source
         # and preserves promoted_by="adversary" attribution.
         if _adversary_endorsed_eligible(f, endorsement_promotion):
@@ -330,6 +324,8 @@ def main() -> int:
         _die("provide either 'findings' or 'panel_findings'+'adversary_findings', not both")
 
     _require(data, "suggestion_promotion_threshold", int)
+    if data["suggestion_promotion_threshold"] < 0:
+        _die("'suggestion_promotion_threshold' must be non-negative")
     _require(data, "adversary_promotion", bool)
     _require(data, "adversary_solo_promotion", bool)
     _require(data, "demoted", list)

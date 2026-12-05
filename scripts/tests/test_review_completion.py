@@ -7,52 +7,12 @@ import json
 import pytest
 import validate_reviewer_output
 from check_exit_conditions import _review_completion_reason, decide, main
+from completion_fixtures import completion_request, state_reviewed_by
 from pr_loop_state import APPROVER_LIST
 
 
-def empty_comments():
-    return {
-        "fetch_error": None,
-        "issue_comments": [],
-        "review_comments": [],
-        "reviews": [],
-        "review_threads": [],
-    }
-
-
 def reviewed_state():
-    return {
-        "iteration": 1,
-        "max_iterations": 15,
-        "comment_ledger": [],
-        "approvers_required_list": ["tests", "security"],
-        "history": [
-            {
-                "iteration": 1,
-                "head_sha_before": "reviewed-head",
-                "head_sha_after": "reviewed-head",
-                "reviewers_completed": ["tests", "security"],
-                "reviewer_errors": [],
-                "human_comments": empty_comments(),
-                "adversary": {
-                    "reviewer": "adversary",
-                    "verdict": "approve",
-                    "findings": [],
-                    "evidence": {"files_read": ["scripts/check_exit_conditions.py"]},
-                },
-            }
-        ],
-    }
-
-
-def completion_request():
-    return {
-        "phase": "completion",
-        "iteration": 1,
-        "comments": empty_comments(),
-        "current_head": "reviewed-head",
-        "remote_head": "reviewed-head",
-    }
+    return state_reviewed_by(("tests", "security"))
 
 
 def test_complete_required_subset_can_finish():
@@ -106,6 +66,7 @@ def test_missing_or_duplicate_receipts_cannot_replace_a_required_review(receipt)
         ({"adversary_error": "offline"}, "final adversary review failed"),
         ({"adversary": None}, "missing or invalid final adversary response"),
         ({"adversary_shallow_giveup": True}, "final adversary review did not complete"),
+        ({"adversary_shallow_giveup": None}, "final adversary review did not complete"),
     ],
 )
 def test_stale_or_failed_reviews_cannot_finish(change, reason):
@@ -265,14 +226,55 @@ def test_missing_fresh_head_is_a_cli_setup_error(
     assert f"completion requires {missing}" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("fault", ["unreadable", "regex_overflow"])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "unreadable",
+        "regex_overflow",
+        "unresolved",
+        "unresolved_finding",
+        "non_schema_target",
+        "property_map",
+        "annotation",
+        "boolean_annotation",
+        "recursion",
+        "boolean_items",
+        "positional_findings",
+        "positional_read_evidence",
+    ],
+)
 def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypatch, capsys):
     state_path = tmp_path / "state.json"
     state_path.write_text(json.dumps(reviewed_state()))
     schema_path = tmp_path / "reviewer-schema.json"
-    if fault == "regex_overflow":
+    if fault != "unreadable":
         schema = json.loads(validate_reviewer_output.SCHEMA_PATH.read_text())
-        schema["pattern"] = "a{18446744073709551616}"
+        if fault == "regex_overflow":
+            schema["pattern"] = "a{18446744073709551616}"
+        elif fault == "unresolved":
+            schema["properties"]["evidence"]["$ref"] = "#/$defs/missing"
+        elif fault == "unresolved_finding":
+            schema["properties"]["findings"]["items"]["$ref"] = "#/$defs/missing"
+        elif fault == "non_schema_target":
+            schema["properties"]["findings"]["items"]["$ref"] = "#/title"
+        elif fault == "property_map":
+            schema["properties"]["findings"]["items"]["$ref"] = "#/properties"
+        elif fault == "annotation":
+            schema["examples"] = [{"$ref": "#/$defs/missing"}]
+            schema["properties"]["findings"]["items"]["$ref"] = "#/examples/0"
+        elif fault == "boolean_annotation":
+            schema["examples"] = [False]
+            schema["properties"]["findings"]["items"]["$ref"] = "#/examples/0"
+        elif fault == "recursion":
+            schema["$defs"] = {"deep": json.loads('{"not":' * 260 + "{}" + "}" * 260)}
+        elif fault == "positional_findings":
+            schema["properties"]["findings"]["prefixItems"] = [{}]
+        elif fault == "positional_read_evidence":
+            schema["properties"]["evidence"]["properties"]["files_read"]["prefixItems"] = [
+                {"type": "integer"}
+            ]
+        else:
+            schema["properties"]["findings"]["items"] = True
         schema_path.write_text(json.dumps(schema))
     monkeypatch.setattr(validate_reviewer_output, "SCHEMA_PATH", schema_path)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(completion_request())))
@@ -283,3 +285,41 @@ def test_invalid_reviewer_schema_is_a_cli_setup_error(fault, tmp_path, monkeypat
     assert "invalid or unreadable reviewer schema" in captured.err
     if fault == "regex_overflow":
         assert "repetition number is too large" in captured.err
+    elif fault in {"unresolved", "unresolved_finding"}:
+        assert "cannot resolve response schema" in captured.err
+    elif fault in {"non_schema_target", "property_map", "annotation", "boolean_annotation"}:
+        assert "unresolved schema reference" in captured.err
+    elif fault == "recursion":
+        assert "recursion" in captured.err.lower()
+    elif fault == "boolean_items":
+        assert "must define a finding object" in captured.err
+    elif fault == "positional_findings":
+        assert "every array position" in captured.err
+    elif fault == "positional_read_evidence":
+        assert "evidence.files_read" in captured.err
+
+
+def test_reviewer_cli_rejects_a_schema_that_makes_finding_summary_optional(
+    tmp_path, monkeypatch, capsys
+):
+    schema = json.loads(validate_reviewer_output.SCHEMA_PATH.read_text())
+    schema["properties"]["findings"]["items"]["required"].remove("summary")
+    schema_path = tmp_path / "reviewer-schema.json"
+    schema_path.write_text(json.dumps(schema))
+    monkeypatch.setattr(validate_reviewer_output, "SCHEMA_PATH", schema_path)
+    monkeypatch.setattr("sys.argv", ["validate_reviewer_output.py"])
+    response = {
+        "reviewer": "tests",
+        "verdict": "comment",
+        "findings": [
+            {
+                "severity": "suggestion",
+                "scope": "out_of_scope",
+            }
+        ],
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(response)))
+    assert validate_reviewer_output.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "schema must require 'summary'" in captured.err

@@ -21,8 +21,28 @@ from pathlib import Path
 
 import jsonschema
 from jsonschema import Draft202012Validator
+from validate_reviewer_output import require_response_fields, response_errors, response_validator
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "reviewers" / "gate.schema.json"
+
+
+def load_gate_validator() -> Draft202012Validator:
+    try:
+        schema = json.loads(SCHEMA_PATH.read_text())
+    except (OSError, RecursionError, ValueError) as exc:
+        raise ValueError(f"cannot load schema ({exc})") from exc
+    if not isinstance(schema, dict):
+        raise ValueError("schema root must be an object")
+    try:
+        Draft202012Validator.check_schema(schema)
+    except (jsonschema.SchemaError, OverflowError, RecursionError) as exc:
+        raise ValueError(f"schema is malformed ({exc})") from exc
+    require_response_fields(
+        schema, {"reviewer": "string", "relevant": "boolean", "reason": "string"}
+    )
+    if schema["properties"]["reason"].get("minLength", 0) < 1:
+        raise ValueError("schema must require a nonempty reason")
+    return response_validator(schema, SCHEMA_PATH)
 
 
 def main() -> int:
@@ -30,14 +50,9 @@ def main() -> int:
     parser.add_argument("--reviewer")
     args = parser.parse_args()
     try:
-        schema = json.loads(SCHEMA_PATH.read_text())
-    except (OSError, ValueError) as exc:
-        print(f"validate_gate_output: cannot load schema ({exc})", file=sys.stderr)
-        return 2
-    try:
-        Draft202012Validator.check_schema(schema)
-    except (jsonschema.SchemaError, OverflowError) as exc:
-        print(f"validate_gate_output: schema is malformed ({exc})", file=sys.stderr)
+        validator = load_gate_validator()
+    except ValueError as exc:
+        print(f"validate_gate_output: {exc}", file=sys.stderr)
         return 2
 
     try:
@@ -47,9 +62,12 @@ def main() -> int:
         return 2
 
     try:
-        jsonschema.validate(data, schema)
-    except jsonschema.ValidationError as exc:
-        print(f"validate_gate_output: schema validation failed ({exc.message})", file=sys.stderr)
+        error = next(response_errors(validator, data), None)
+    except ValueError as exc:
+        print(f"validate_gate_output: {exc}", file=sys.stderr)
+        return 2
+    if error is not None:
+        print(f"validate_gate_output: schema validation failed ({error.message})", file=sys.stderr)
         return 2
 
     if args.reviewer is not None and data["reviewer"] != args.reviewer:

@@ -10,20 +10,16 @@ import os
 import re
 import sys
 import tempfile
-from collections.abc import Iterator
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 
-from comment_context import _comment_projection, _disposition_roots, _reviewed_comments
-from finding_contract import classification_error, owners, source_reviewers_error
+from comment_context import comment_projection, disposition_roots, reviewed_comments
+from finding_contract import classification_error, finding_key, owners, source_reviewers_error
 from jsonschema import Draft202012Validator
 from jsonschema import exceptions as schema_errors
-from referencing import Registry
 from referencing.exceptions import Unresolvable
-from referencing.jsonschema import DRAFT202012
+from schema_references import SchemaIndex, index_schema
 from select_panel import full_panel_selection
 
 STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
@@ -75,169 +71,48 @@ class StateValidationError(ValueError):
     """Raised when state.json content is missing or malformed."""
 
 
-_SCHEMA_MAPS = ("$defs", "definitions", "dependentSchemas", "patternProperties", "properties")
-_SCHEMA_ARRAYS = ("allOf", "anyOf", "oneOf", "prefixItems")
-_SCHEMA_VALUES = (
-    "additionalProperties",
-    "contains",
-    "contentSchema",
-    "else",
-    "if",
-    "items",
-    "not",
-    "propertyNames",
-    "then",
-    "unevaluatedItems",
-    "unevaluatedProperties",
-)
-
-
-def _schema_uri(base_uri: str, value: str, pointer: str) -> tuple[str, str]:
-    if value.startswith("#"):
-        return base_uri, value[1:]
-    try:
-        joined = urljoin(base_uri, value)
-        urlsplit(joined)
-    except ValueError as exc:
-        raise StateValidationError(
-            f"{STATE_SCHEMA_PATH}: invalid URI {value!r} at {pointer}: {exc}"
-        ) from exc
-    return urldefrag(joined)
-
-
-@dataclass(frozen=True)
-class _SchemaLocation:
-    pointer: str
-    value: Any
-    resource_uri: str
-    is_resource: bool
-
-
-@dataclass(frozen=True)
-class _LoadedStateSchema:
-    document: Any
-    locations: dict[str, _SchemaLocation]
-    registry: Registry
-
-
-def _schema_locations(schema: Any, retrieval_uri: str) -> Iterator[_SchemaLocation]:
-    """walk schema-bearing keywords, leaving annotation data untouched."""
-    pending = [("", retrieval_uri, schema)]
-    while pending:
-        pointer, parent_uri, node = pending.pop()
-        identifier = node.get("$id") if isinstance(node, dict) else None
-        resource_uri = parent_uri
-        if identifier is not None:
-            resource_uri, _ = _schema_uri(parent_uri, identifier, f"{pointer}/$id")
-        yield _SchemaLocation(pointer, node, resource_uri, not pointer or identifier is not None)
-        if not isinstance(node, dict):
-            continue
-        for keyword in _SCHEMA_VALUES:
-            if keyword in node:
-                pending.append((f"{pointer}/{keyword}", resource_uri, node[keyword]))
-        for keyword in _SCHEMA_ARRAYS:
-            for index, child in enumerate(node.get(keyword, [])):
-                pending.append((f"{pointer}/{keyword}/{index}", resource_uri, child))
-        for keyword in _SCHEMA_MAPS:
-            for name, child in node.get(keyword, {}).items():
-                escaped = name.replace("~", "~0").replace("/", "~1")
-                pending.append((f"{pointer}/{keyword}/{escaped}", resource_uri, child))
-
-
-def _index_state_schema(schema: Any) -> _LoadedStateSchema:
-    retrieval_uri = STATE_SCHEMA_PATH.as_uri()
-    locations = {
-        location.pointer: location for location in _schema_locations(schema, retrieval_uri)
-    }
-    resources = {}
-    anchors = set()
-    for location in locations.values():
-        if location.is_resource:
-            uri = location.resource_uri
-            if uri in resources:
-                first = resources[uri].pointer or "/"
-                raise StateValidationError(
-                    f"{STATE_SCHEMA_PATH}: duplicate schema resource {uri!r} at "
-                    f"{first} and {location.pointer}"
-                )
-            resources[uri] = location
-        if not isinstance(location.value, dict):
-            continue
-        for keyword in ("$anchor", "$dynamicAnchor"):
-            if keyword in location.value:
-                anchors.add((location.resource_uri, location.value[keyword]))
-
-    for location in locations.values():
-        if not isinstance(location.value, dict):
-            continue
-        for keyword in ("$ref", "$dynamicRef"):
-            if keyword not in location.value:
-                continue
-            reference = location.value[keyword]
-            uri, fragment = _schema_uri(
-                location.resource_uri, reference, f"{location.pointer}/{keyword}"
-            )
-            resource = resources.get(uri)
-            if resource is None:
-                raise StateValidationError(
-                    f"{STATE_SCHEMA_PATH}: schema reference {reference!r} "
-                    "points outside the installed schema"
-                )
-            if fragment and not fragment.startswith("/"):
-                declared = (uri, fragment) in anchors
-            else:
-                declared = resource.pointer + unquote(fragment) in locations
-            if not declared:
-                raise StateValidationError(
-                    f"{STATE_SCHEMA_PATH}: unresolved schema reference {reference!r}"
-                )
-
-    try:
-        registry = (
-            Registry().with_resource(retrieval_uri, DRAFT202012.create_resource(schema)).crawl()
-        )
-    except AttributeError as exc:
-        raise StateValidationError(
-            f"{STATE_SCHEMA_PATH}: cannot index schema resources: {exc}"
-        ) from exc
-    return _LoadedStateSchema(schema, locations, registry)
+class StateSchemaError(StateValidationError):
+    """raised when the installed state schema cannot validate a record."""
 
 
 @functools.cache
-def _load_state_schema() -> _LoadedStateSchema:
+def _load_state_schema() -> tuple[SchemaIndex, Draft202012Validator, set[str]]:
     """defer the schema read so _main can report failures as exit 2."""
     try:
         schema = json.loads(STATE_SCHEMA_PATH.read_text(encoding="utf-8"))
     except (OSError, RecursionError, ValueError) as exc:
-        raise StateValidationError(
-            f"failed to read state schema {STATE_SCHEMA_PATH}: {exc}"
-        ) from exc
+        raise StateSchemaError(f"failed to read state schema {STATE_SCHEMA_PATH}: {exc}") from exc
     try:
         Draft202012Validator.check_schema(schema)
     except schema_errors.SchemaError as exc:
         pointer = "/" + "/".join(map(str, exc.absolute_path))
-        raise StateValidationError(f"{STATE_SCHEMA_PATH}: {pointer}: {exc.message}") from exc
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {pointer}: {exc.message}") from exc
     except RecursionError as exc:
-        raise StateValidationError(f"{STATE_SCHEMA_PATH}: exceeds schema recursion limit") from exc
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: exceeds schema recursion limit") from exc
     except OverflowError as exc:
-        raise StateValidationError(f"{STATE_SCHEMA_PATH}: invalid state schema: {exc}") from exc
-    return _index_state_schema(schema)
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: invalid state schema: {exc}") from exc
+    try:
+        indexed = index_schema(schema, STATE_SCHEMA_PATH)
+    except ValueError as exc:
+        raise StateSchemaError(str(exc)) from exc
+    return indexed, Draft202012Validator(schema, registry=indexed.registry), set()
 
 
 def _schema_at(pointer: str) -> Any:
-    node = _load_state_schema().document
+    schema, _, _ = _load_state_schema()
+    node = schema.document
     try:
         for key in pointer.split("/")[1:]:
             node = node[key]
     except (KeyError, TypeError) as exc:
-        raise StateValidationError(f"{STATE_SCHEMA_PATH}: cannot read {pointer} ({exc})") from exc
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: cannot read {pointer} ({exc})") from exc
     return node
 
 
 def _schema_strings_at(pointer: str) -> list[str]:
     values = _schema_at(pointer)
-    if any(not isinstance(value, str) for value in values):
-        raise StateValidationError(f"{STATE_SCHEMA_PATH}: {pointer} must be a list of strings")
+    if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {pointer} must be a list of strings")
     return values
 
 
@@ -377,9 +252,7 @@ def _validate_ci_status(ci_status: Any) -> None:
 
 
 def _validate_ci_failed_checks(entry: dict[str, Any]) -> None:
-    # Only a failure entry is constrained. CI_STUCK compares this visit's names
-    # against the most recent earlier failure entry, so a failure that records
-    # none lets a permanently-red check burn iterations unnoticed.
+    # a recorded failure needs usable names for CI_STUCK to compare.
     if entry.get("ci_status") != "failure":
         return
     checks = entry.get("ci_failed_checks")
@@ -392,14 +265,14 @@ def _validate_ci_failed_checks(entry: dict[str, Any]) -> None:
             raise StateValidationError("every ci_failed_checks entry must be a non-empty string")
 
 
-def _validate_panel_selection(panel_selection: Any) -> None:
+def validate_panel_selection(panel_selection: Any) -> None:
     if not isinstance(panel_selection, dict):
         raise StateValidationError("panel_selection must be an object")
 
     required = _schema_strings_at(f"{_PANEL_SELECTION}/required")
     properties = _schema_at(f"{_PANEL_SELECTION}/properties")
     if set(required) != set(properties) or set(required) != set(full_panel_selection([])):
-        raise StateValidationError(
+        raise StateSchemaError(
             f"{STATE_SCHEMA_PATH}: panel_selection.required and properties must match panel output"
         )
     for field in required:
@@ -422,36 +295,142 @@ def _validate_panel_selection(panel_selection: Any) -> None:
         if field == "mode":
             continue
         value = panel_selection[field]
-        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        if source_reviewers_error(value):
             raise StateValidationError(f"panel_selection.{field} must be a list of strings")
 
 
+def valid_panel_reviewers(names: Any) -> bool:
+    if source_reviewers_error(names):
+        return False
+    unique = set(names)
+    return len(names) == len(unique) and unique.issubset(APPROVER_LIST)
+
+
+def adversary_gave_up(entry: dict) -> bool:
+    """prevent review completion when the legacy flag is set or unreadable."""
+    return entry.get("adversary_shallow_giveup", False) is not False
+
+
+def _invalid_history_items(field: str) -> list[dict]:
+    if field == "findings":
+        finding = {
+            "reviewer": "tests",
+            "severity": "blocker",
+            "scope": "in_scope",
+            "summary": "finding",
+        }
+        return [{}] + [
+            finding | {key: None} for key in ("detail", "suggested_fix", "finding_evidence")
+        ]
+    promotion = {
+        "file": "example.py",
+        "line": 42,
+        "summary": "finding",
+        "promoted_from": "suggestion",
+        "promoted_by": "adversary",
+        "source_reviewers": ["adversary"],
+    }
+    invalid = [{}] + [
+        {key: value for key, value in promotion.items() if key != missing} for missing in promotion
+    ]
+    if field == "addressed":
+        invalid.append({"fixed_from": "suggestion"})
+    return invalid
+
+
+def _check_history_items(indexed: SchemaIndex, validator: Draft202012Validator, field: str) -> None:
+    pointer = f"{_HISTORY_PROPERTIES}/{field}"
+    array_rule = indexed.locations.get(pointer)
+    item_rule = indexed.locations.get(f"{pointer}/items")
+    if item_rule is None:
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}/items")
+    if not isinstance(item_rule.value, dict):
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {pointer}/items must be a schema object")
+    if array_rule.value.get("prefixItems"):
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {field} must use one item rule")
+    resolver = indexed.registry.resolver(item_rule.resource_uri)
+    for invalid in _invalid_history_items(field):
+        if next(validator.descend(invalid, item_rule.value, resolver=resolver), None) is None:
+            raise StateSchemaError(f"{STATE_SCHEMA_PATH}: {field}.items accepts malformed records")
+
+
 def validate_history_field(field: str, value: Any, label: str, *, item: bool = False) -> None:
-    schema = _load_state_schema()
+    schema, validator, checked_items = _load_state_schema()
     pointer = f"{_HISTORY_PROPERTIES}/{field}"
     if item:
         pointer += "/items"
     location = schema.locations.get(pointer)
     if location is None:
-        raise StateValidationError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}")
+        raise StateSchemaError(f"{STATE_SCHEMA_PATH}: cannot read {pointer}")
     try:
-        validator = Draft202012Validator(schema.document, registry=schema.registry)
+        if field in ("findings", "addressed", "deferred") and field not in checked_items:
+            _check_history_items(schema, validator, field)
+            checked_items.add(field)
         errors = validator.descend(
             value, location.value, resolver=schema.registry.resolver(location.resource_uri)
         )
         error = schema_errors.best_match(errors)
     except Unresolvable as exc:
         reference = getattr(exc, "ref", None) or str(exc)
-        raise StateValidationError(
+        raise StateSchemaError(
             f"{STATE_SCHEMA_PATH}: {pointer} has an unresolved schema reference {reference!r}"
         ) from exc
     except RecursionError as exc:
-        raise StateValidationError(
+        raise StateSchemaError(
             f"{STATE_SCHEMA_PATH}: {pointer} exceeds schema recursion limit"
         ) from exc
     if error is not None:
         path = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in error.absolute_path)
         raise StateValidationError(f"{label}{path}: {error.message}")
+
+
+def addressed_record_field(record: Any, label: str) -> str:
+    """validate an addressed record, including legacy deferrals stored there."""
+    field = "addressed"
+    if (
+        isinstance(record, dict)
+        and record.get("promotion_reason") == "evidence_verification_failed"
+    ):
+        field = "deferred"
+    validate_history_field(field, record, label, item=True)
+    return field
+
+
+def validate_persisted_findings(
+    findings: Any, label: str = "findings", *, allow_source_only: bool = False
+) -> None:
+    rows = _list(findings, label)
+    for index, finding in enumerate(rows):
+        if reason := classification_error(finding):
+            raise StateValidationError(f"{label}[{index}]: {reason}")
+    if allow_source_only:
+        rows = [
+            {"reviewer": finding["source_reviewers"][0], **finding}
+            if "reviewer" not in finding
+            else finding
+            for finding in rows
+        ]
+    validate_history_field("findings", rows, label)
+
+
+def promotion_sources(entry: dict) -> dict[tuple, set[str]] | None:
+    """return owners by promotion key, or None when provenance is unreadable."""
+    addressed = entry.get("addressed", [])
+    if not isinstance(addressed, list):
+        return None
+    promotions: dict[tuple, set[str]] = {}
+    for index, record in enumerate(addressed):
+        if isinstance(record, str):
+            continue
+        try:
+            field = addressed_record_field(record, f"addressed[{index}]")
+        except StateSchemaError:
+            raise
+        except StateValidationError:
+            return None
+        if field == "addressed" and record.get("promoted_from") == "suggestion":
+            promotions.setdefault(finding_key(record), set()).update(record["source_reviewers"])
+    return promotions
 
 
 def promotion_source_reviewers_error(sources: Any) -> str | None:
@@ -463,14 +442,44 @@ def promotion_source_reviewers_error(sources: Any) -> str | None:
     return None
 
 
+def _validate_promotion_sources(record: dict, label: str) -> None:
+    if error := promotion_source_reviewers_error(record["source_reviewers"]):
+        raise StateValidationError(f"{label}: {error}")
+
+
+def validate_current_deferrals(records: Any) -> None:
+    validate_history_field("deferred", records, "deferred")
+    for index, record in enumerate(records):
+        if isinstance(record, str):
+            continue
+        label = f"deferred[{index}]"
+        _validate_promotion_sources(record, label)
+        if (
+            record["promoted_by"] != "adversary"
+            or record.get("promotion_reason") != "evidence_verification_failed"
+            or record["source_reviewers"] != ["adversary"]
+        ):
+            raise StateValidationError(f"{label}: expected a failed adversary evidence check")
+
+
 def _validate_new_history_field(field: str, records: Any) -> None:
+    if field == "deferred":
+        validate_current_deferrals(records)
+        return
     validate_history_field(field, records, field)
-    if field not in {"addressed", "deferred"} or not isinstance(records, list):
+    if field == "reviewer_errors":
+        for record in records:
+            if not record["reviewer"].strip():
+                raise StateValidationError("reviewer_errors must identify each reviewer by name")
+            if not record["error"].strip():
+                raise StateValidationError("reviewer_errors must include a nonblank diagnostic")
+    if field == "shallow_review" and source_reviewers_error(records):
+        raise StateValidationError("shallow_review must contain nonblank reviewer names")
+    if field != "addressed" or not isinstance(records, list):
         return
     for index, record in enumerate(records):
         if isinstance(record, dict) and "source_reviewers" in record:
-            if error := promotion_source_reviewers_error(record["source_reviewers"]):
-                raise StateValidationError(f"{field}[{index}]: {error}")
+            _validate_promotion_sources(record, f"{field}[{index}]")
 
 
 def _validate_non_negative_int(value: Any, label: str) -> None:
@@ -631,31 +640,32 @@ def append_history_entry(
             raise StateValidationError(f"history entry missing required field '{field}'")
     _validate_optional_status(status)
     _validate_heads(entry)
-    if not isinstance(entry["findings"], list):
-        raise StateValidationError("findings must be a list")
+    validate_persisted_findings(entry["findings"])
+    for index, finding in enumerate(entry["findings"]):
+        if not finding["reviewer"].strip():
+            raise StateValidationError(f"findings[{index}].reviewer must be a nonblank name")
     _validate_ci_status(entry["ci_status"])
     _validate_ci_failed_checks(entry)
-    _validate_panel_selection(entry["panel_selection"])
-    for field in ("demoted", "addressed", "deferred"):
+    validate_panel_selection(entry["panel_selection"])
+    for field in (
+        "demoted",
+        "addressed",
+        "deferred",
+        "reviewer_errors",
+        "shallow_review",
+    ):
         if field in entry:
             _validate_new_history_field(field, entry[field])
-    if "reviewers_completed" in entry:
-        reviewers_completed = entry["reviewers_completed"]
-        if (
-            not isinstance(reviewers_completed, list)
-            or any(not isinstance(name, str) or not name.strip() for name in reviewers_completed)
-            or len(reviewers_completed) != len(set(reviewers_completed))
-            or not set(reviewers_completed).issubset(APPROVER_LIST)
-        ):
-            raise StateValidationError("reviewers_completed must contain unique panel names")
+    if "reviewers_completed" in entry and not valid_panel_reviewers(entry["reviewers_completed"]):
+        raise StateValidationError("reviewers_completed must contain unique panel names")
 
     if has_reviewed_comments:
-        current_comments = _comment_projection(entry["human_comments"])
+        current_comments = comment_projection(entry["human_comments"])
         if current_comments is None:
             raise StateValidationError("cannot record incomplete reviewed comments")
         handled = {receipt["id"] for receipt in ledger}
-        needed = _disposition_roots(
-            _reviewed_comments(state),
+        needed = disposition_roots(
+            reviewed_comments(state),
             current_comments,
             handled,
             code_changed=entry["head_sha_before"] != entry["head_sha_after"],
@@ -687,6 +697,7 @@ def append_history_entry(
             f"({next_iteration}, got '{explicit_iteration}')"
         )
     entry_copy["iteration"] = next_iteration
+    entry_copy["findings_recorded"] = True
     history.append(entry_copy)
     updated["iteration"] = next_iteration
     if status is not None:
@@ -798,10 +809,8 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
         iteration = entry.get("iteration")
         validate_history_field("iteration", iteration, "history entry iteration")
         label = f"history[{iteration}].findings"
-        findings = _list(entry.get("findings"), label)
-        for index, finding in enumerate(findings):
-            if reason := classification_error(finding):
-                raise StateValidationError(f"{label}[{index}]: {reason}")
+        findings = entry.get("findings")
+        validate_persisted_findings(findings, label, allow_source_only=True)
         if "demoted" in entry:
             validate_history_field("demoted", entry["demoted"], f"history[{iteration}].demoted")
             out["demoted"].extend({"iteration": iteration, **record} for record in entry["demoted"])
@@ -812,15 +821,9 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
             label = f"history[{iteration}].addressed[{index}]"
             if isinstance(value, str):
                 out["notes"].append({"iteration": iteration, "note": value})
-            elif (
-                isinstance(value, dict)
-                and value.get("promotion_reason") == "evidence_verification_failed"
-            ):
-                # the previous schema allowed failed evidence in addressed.
-                validate_history_field("deferred", value, label, item=True)
+            elif addressed_record_field(value, label) == "deferred":
                 out["deferred"].append({"iteration": iteration, "entry": value})
             else:
-                validate_history_field("addressed", value, label, item=True)
                 fixed_records.append(value)
         if "deferred" in entry:
             validate_history_field("deferred", entry["deferred"], f"history[{iteration}].deferred")
@@ -842,7 +845,8 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
                 and f.get("severity") == record.get("promoted_from", record.get("fixed_from"))
                 and all(f.get(k) == record.get(k) for k in ("file", "line", "summary"))
             ]
-            reviewers = owners(record)
+            # replay preserves schema-valid legacy labels, even when writers now reject them.
+            reviewers = set(record.get("source_reviewers", []))
             if len(matches) == 1:
                 record = matches[0]
                 reviewers.update(owners(record))

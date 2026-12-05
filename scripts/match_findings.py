@@ -27,6 +27,7 @@ import json
 import sys
 from pathlib import Path
 
+from finding_contract import is_integral_line
 from finding_matcher import is_match
 
 
@@ -70,7 +71,7 @@ def main() -> int:
         if not isinstance(obj["file"], str):
             print(f"ERROR: {label}: 'file' must be string", file=sys.stderr)
             return 2
-        if not isinstance(obj["line"], int) or isinstance(obj["line"], bool):
+        if not is_integral_line(obj["line"]):
             print(f"ERROR: {label}: 'line' must be integer", file=sys.stderr)
             return 2
         if not isinstance(obj["summary"], str):

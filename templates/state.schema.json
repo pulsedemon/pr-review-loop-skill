@@ -242,6 +242,10 @@
           "ended_at": { "type": "string", "format": "date-time" },
           "head_sha_before": { "type": "string", "minLength": 1 },
           "head_sha_after": { "type": "string", "minLength": 1, "description": "Head SHA after this iteration's commit, equal to head_sha_before on the no-commit paths. Required: §4h passes history[-1].head_sha_after to safe_push.sh as the expected remote head, and resume compares current_head against it (docs/resume.md)." },
+          "findings_recorded": {
+            "const": true,
+            "description": "Written by append-history after validating the findings array. Absent in legacy state, where an empty approval could omit the collected findings."
+          },
           "findings": {
             "type": "array",
             "items": {
@@ -317,6 +321,7 @@
           },
           "deferred": {
             "type": "array",
+            "description": "Saved deferrals retain legacy provenance. New structured deferrals follow validate_current_deferrals in scripts/pr_loop_state.py.",
             "items": {
               "oneOf": [
                 { "type": "string" },
@@ -331,7 +336,7 @@
           },
           "ci_failed_checks": {
             "type": "array",
-            "description": "Failed check names from this iteration's ci_wait.sh visit. Required and non-empty when ci_status is \"failure\": §4d.1's CI_STUCK rule compares this iteration's names against the most recent earlier failure entry, so a failure entry that records none lets a permanently-red check keep looping. Optional on every other status.",
+            "description": "Failed check names from this iteration's ci_wait.sh visit. Required and nonempty when ci_status is \"failure\". See docs/exit-conditions.md for the CI_STUCK lookback.",
             "items": { "type": "string", "pattern": "\\S" }
           },
           "reviewer_errors": {

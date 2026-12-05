@@ -140,6 +140,23 @@ promote() {
   [[ "$output" == *'"blockers"'* ]]
 }
 
+@test "the promotion threshold cannot be negative" {
+  run promote '{"findings":[],"suggestion_promotion_threshold":-1,"adversary_promotion":false,"adversary_solo_promotion":false,"demoted":[]}'
+  [[ "$status" -eq 2 ]]
+  [[ "$output" == *"'suggestion_promotion_threshold' must be non-negative"* ]]
+}
+
+@test "a suggestion without a location stays open above the promotion threshold" {
+  run promote '{"findings":[
+    {"severity":"suggestion","scope":"in_scope","summary":"cover the empty input case","source_reviewers":["tests"]},
+    {"severity":"suggestion","scope":"in_scope","summary":"cover the blank input case","file":"a.py","source_reviewers":["tests"]},
+    {"severity":"suggestion","scope":"in_scope","summary":"cover the absent input case","line":7,"source_reviewers":["tests"]}
+  ],"suggestion_promotion_threshold":1,"adversary_promotion":false,"adversary_solo_promotion":false,"demoted":[]}'
+  [[ "$status" -eq 0 ]]
+  jq -e '.blockers == [] and .addressed == [] and
+    [.suggestions[].summary] == ["cover the empty input case","cover the blank input case","cover the absent input case"]' <<<"$output"
+}
+
 @test "threshold=1 with solo-adversary source routes through solo-adversary gate (not multi_source)" {
   # pin the §4d.0.5 invariant: a solo-adversary suggestion must always go
   # through the evidence-gated path so finding_evidence is verified and
@@ -220,7 +237,7 @@ promote() {
   local input='{
     "findings": [{
       "reviewer":"readability","severity":"suggestion","scope":"out_of_scope",
-      "file":"a.py","line":7,"summary":"optional readability","detail":"preference"
+      "file":"a.py","line":7.0,"summary":"optional readability","detail":"preference"
     }],
     "suggestion_promotion_threshold":0,"adversary_promotion":false,
     "adversary_solo_promotion":false,"demoted":[]
@@ -236,6 +253,27 @@ from collect_pr_corpus import SUMMARY_MARKER, parse_summary_bullets
 anchored, unanchored = parse_summary_bullets(SUMMARY_MARKER + "\n- " + sys.argv[2])
 assert anchored == [{"file": "a.py", "line": 7, "summary": "optional readability"}]
 assert unanchored == []
+PY
+  [[ "$status" -eq 0 ]]
+}
+
+@test "structured evidence deferral retains its integral decimal anchor" {
+  run promote '{"findings":[{"reviewer":"adversary","severity":"suggestion","scope":"in_scope",
+    "file":"a.py","line":73.0,"summary":"cover empty input","source_reviewers":["adversary"],
+    "finding_evidence":{"file":"absent-evidence.py","line":73,"symbol":"parse"}}],
+    "suggestion_promotion_threshold":0,"adversary_promotion":false,
+    "adversary_solo_promotion":true,"demoted":[]}'
+  [[ "$status" -eq 0 ]]
+  run python3 - "$REPO_ROOT" "$output" <<'PY'
+import json
+import sys
+sys.path.insert(0, sys.argv[1] + "/tools/recall-harness")
+from collect_pr_corpus import SUMMARY_MARKER, parse_summary_bullets
+item, = json.loads(sys.argv[2])["deferred"]
+rendered = f"{SUMMARY_MARKER}\n- `{item['file']}:{item['line']}`: {item['summary']}"
+anchored, unanchored = parse_summary_bullets(rendered)
+assert not unanchored
+assert [(row["file"], row["line"]) for row in anchored] == [("a.py", 73)]
 PY
   [[ "$status" -eq 0 ]]
 }
@@ -407,7 +445,7 @@ PY
   [[ "$output" == *'"suggestions"'* ]]
 }
 
-@test "solo-adversary suggestion with full evidence and no objection promotes" {
+@test "solo-adversary suggestion with integral decimal evidence and no objection promotes" {
   make_tmp_repo
   mkdir -p src
   for i in $(seq 1 50); do echo "// line $i foo"; done > src/a.ts
@@ -416,7 +454,7 @@ PY
       "reviewer":"adversary","severity":"suggestion","scope":"in_scope",
       "file":"src/a.ts","line":42,"summary":"adversary caught X","detail":"d",
       "source_reviewers":["adversary"],
-      "finding_evidence":{"file":"src/a.ts","line":42,"symbol":"foo"}
+      "finding_evidence":{"file":"src/a.ts","line":42.0,"symbol":"foo"}
     }],
     "suggestion_promotion_threshold": 2,
     "adversary_promotion": true,

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Shared finding matcher used by match_findings.py and promote_findings.py."""
 
 import re
@@ -117,7 +116,7 @@ def is_match(
     return scorer(a.get("summary", ""), b.get("summary", "")) >= threshold
 
 
-def _located(finding: dict) -> bool:
+def has_location(finding: dict) -> bool:
     # `is not None` rather than truthiness: line 0 and "" are values, not
     # absence, and treating them as absent sends a located finding down the
     # summary-only path where it can match one hundreds of lines away.
@@ -141,7 +140,7 @@ def is_match_or_summary(a: dict, b: dict) -> bool:
     # nearby lines would take the fuzzy-overlap path and match on merely
     # similar summaries, which is the opposite of the exact-equality rule this
     # fallback is supposed to apply.
-    if _located(a) and _located(b):
+    if has_location(a) and has_location(b):
         return is_match(a, b)
     # A file named on both sides still has to agree, or the same summary in two
     # different files would read as one repeated finding. One side omitting it

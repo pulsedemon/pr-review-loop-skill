@@ -8,6 +8,7 @@ import json
 
 import pytest
 from check_exit_conditions import decide, main
+from completion_fixtures import comments, completion_request, state_reviewed_by
 from pr_loop_state import StateValidationError
 
 
@@ -35,16 +36,6 @@ def thread(
     }
 
 
-def comments(*, threads=(), issues=(), reviews=(), error=None) -> dict[str, object]:
-    return {
-        "fetch_error": error,
-        "issue_comments": list(issues),
-        "review_comments": [],
-        "reviews": list(reviews),
-        "review_threads": list(threads),
-    }
-
-
 def review(
     review_id: str = "review-1", body: str = "review body", state: str = "COMMENTED"
 ) -> dict[str, object]:
@@ -65,44 +56,13 @@ def receipt(root: str) -> dict[str, str]:
 
 
 def reviewed_state(iteration=1, *, baseline=None, ledger=()):
-    return {
-        "iteration": iteration,
-        "max_iterations": 15,
-        "approvers_required_list": ["tests"],
-        "comment_ledger": list(ledger),
-        "history": [
-            {
-                "iteration": iteration,
-                "head_sha_before": "reviewed-head",
-                "head_sha_after": "reviewed-head",
-                "reviewers_completed": ["tests"],
-                "reviewer_errors": [],
-                "human_comments": comments() if baseline is None else baseline,
-                "adversary": {
-                    "reviewer": "adversary",
-                    "verdict": "approve",
-                    "findings": [],
-                    "evidence": {"files_read": ["scripts/check_exit_conditions.py"]},
-                },
-            }
-        ],
-    }
+    return state_reviewed_by(("tests",), iteration, baseline=baseline, ledger=ledger)
 
 
 def completion(*, baseline=None, current=None, handled=(), iteration=1):
     return decide(
-        {
-            "phase": "completion",
-            "iteration": iteration,
-            "comments": comments() if current is None else current,
-            "current_head": "reviewed-head",
-            "remote_head": "reviewed-head",
-        },
-        reviewed_state(
-            iteration,
-            baseline=comments() if baseline is None else baseline,
-            ledger=[receipt(root) for root in handled],
-        ),
+        completion_request(iteration, current=current),
+        reviewed_state(iteration, baseline=baseline, ledger=[receipt(root) for root in handled]),
     )
 
 
@@ -245,16 +205,7 @@ def test_legacy_history_without_comment_context_cannot_complete():
     state = reviewed_state()
     del state["history"][0]["human_comments"]
 
-    result = decide(
-        {
-            "phase": "completion",
-            "iteration": 1,
-            "comments": comments(),
-            "current_head": "reviewed-head",
-            "remote_head": "reviewed-head",
-        },
-        state,
-    )
+    result = decide(completion_request(), state)
 
     assert result["terminal_status"] == "REVIEW_INCOMPLETE"
     assert result["reason"] == "missing reviewed comments"
@@ -462,20 +413,8 @@ def test_cli_rejects_missing_budget(phase, tmp_path, monkeypatch, capsys):
 def test_completion_cli_returns_decision(tmp_path, monkeypatch, capsys):
     state = tmp_path / "state.json"
     state.write_text(json.dumps(reviewed_state()))
-    monkeypatch.setattr(
-        "sys.stdin",
-        io.StringIO(
-            json.dumps(
-                {
-                    "phase": "completion",
-                    "iteration": 1,
-                    "comments": comments(error="offline"),
-                    "current_head": "reviewed-head",
-                    "remote_head": "reviewed-head",
-                }
-            )
-        ),
-    )
+    request = completion_request(current=comments(error="offline"))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request)))
     assert main(["--state", str(state)]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["terminal_status"] == "REVIEW_INCOMPLETE"
@@ -518,13 +457,4 @@ def test_malformed_ledger_entry_is_not_proof_of_handling(entry):
     state["comment_ledger"] = [entry]
 
     with pytest.raises(StateValidationError, match="comment_ledger"):
-        decide(
-            {
-                "phase": "completion",
-                "iteration": 1,
-                "comments": copy.deepcopy(snapshot),
-                "current_head": "reviewed-head",
-                "remote_head": "reviewed-head",
-            },
-            state,
-        )
+        decide(completion_request(current=copy.deepcopy(snapshot)), state)
