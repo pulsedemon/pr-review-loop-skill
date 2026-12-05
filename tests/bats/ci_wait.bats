@@ -29,10 +29,18 @@ setup() {
 
 @test "a failed summary directory setup stops before polling" {
   export CI_POLL_LOG="${BATS_TEST_TMPDIR}/ci-poll"
+  export CI_REAL_MKDIR
+  CI_REAL_MKDIR=$(command -v mkdir)
   stub_cmd gh ': >"$CI_POLL_LOG"; exit 99'
-  : >.git/pr-loop
+  stub_cmd mkdir '
+    if [[ "$#" -eq 2 && "$1" == "-p" && "$2" == */pr-loop ]]; then
+      echo "ci summary directory unavailable" >&2
+      exit 23
+    fi
+    exec "$CI_REAL_MKDIR" "$@"
+  '
   run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
-  [[ "$status" -eq 3 && "$output" == *".git/pr-loop"* && ! -e "$CI_POLL_LOG" ]]
+  [[ "$status" -eq 3 && "$output" == "ci summary directory unavailable" && ! -e "$CI_POLL_LOG" ]]
 }
 
 @test "a failed stderr scratch allocation stops before polling" {
@@ -43,16 +51,44 @@ setup() {
   [[ "$status" -eq 3 && "$output" == "ci scratch file unavailable" && ! -e "$CI_POLL_LOG" ]]
 }
 
-@test "a failed checkout probe preserves Git stderr and explicit repo mode" {
+@test "a failed Git directory probe preserves stderr and forwards an explicit repo" {
+  bats_require_minimum_version 1.5.0
   export CI_POLL_LOG="${BATS_TEST_TMPDIR}/ci-poll"
   stub_cmd git 'echo "fatal: checkout ownership refused" >&2; exit 128'
-  stub_cmd gh ': >"$CI_POLL_LOG"; cat <<JSON
+  stub_cmd gh '
+    printf "%s\n" "$@" >"$CI_POLL_LOG"
+    [[ "$1" == pr && "$2" == checks && "$3" == 42 && "$4" == --repo && "$5" == owner/repo ]] || exit 99
+    cat <<JSON
 [{"name":"build","state":"SUCCESS","bucket":"pass","link":""}]
 JSON'
-  run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
-  [[ "$status" -eq 3 && "$output" == *"checkout ownership refused"* && ! -e "$CI_POLL_LOG" ]]
+  run --separate-stderr bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 3 && -z "$output" && "$stderr" == *"checkout ownership refused"* && ! -e "$CI_POLL_LOG" ]]
+  run --separate-stderr bash "${SCRIPTS}/ci_wait.sh" --repo owner/repo 42 5 1
+  [[ "$status" -eq 0 && -z "$stderr" && -e "$CI_POLL_LOG" ]]
+}
+
+@test "CI saves the check snapshot from a Git metadata directory" {
+  stub_cmd gh 'echo "[{\"name\":\"build\",\"state\":\"SUCCESS\",\"bucket\":\"pass\",\"link\":\"\"}]"'
+  cd .git
   run bash "${SCRIPTS}/ci_wait.sh" --repo owner/repo 42 5 1
-  [[ "$status" -eq 0 && "$output" != *"checkout ownership refused"* && -e "$CI_POLL_LOG" ]]
+  [[ "$status" -eq 0 ]]
+  jq -e '.[0].bucket == "pass"' pr-loop/last_ci_status.json
+}
+
+@test "a failed CI diagnostic read returns a setup error" {
+  stub_cmd gh 'echo "remote lookup failed" >&2; exit 1'
+  stub_cmd cat 'echo "ci diagnostic read failed" >&2; exit 1'
+  run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 3 && "$output" == "ci diagnostic read failed" ]]
+  [[ ! -e .git/pr-loop/last_ci_status.json ]]
+}
+
+@test "a failed CI JSON transformation returns a setup error" {
+  stub_cmd gh 'echo "[{\"name\":\"build\",\"state\":\"SUCCESS\",\"bucket\":\"pass\",\"link\":\"\"}]"'
+  stub_cmd jq 'echo "ci JSON processing failed" >&2; exit 23'
+  run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 3 && "$output" == "ci JSON processing failed" ]]
+  [[ ! -e .git/pr-loop/last_ci_status.json ]]
 }
 
 @test "failed check alongside a pending check returns 1 (not a timeout)" {

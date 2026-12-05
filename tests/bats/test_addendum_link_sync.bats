@@ -212,11 +212,7 @@ _resolve_persona_link() {
 # extract an H2 section up to the next H1 or H2.
 _extract_section() {
   local file="$1" heading="$2"
-  awk -v h="$heading" '
-    $0 == h { capturing = 1; print; next }
-    capturing && /^#{1,2} / { capturing = 0 }
-    capturing { print }
-  ' "${BATS_FILE_TMPDIR}/prose/${file##*/}"
+  extract_markdown_section "$heading" true <"${BATS_FILE_TMPDIR}/prose/${file##*/}"
 }
 
 @test "addendums: manifest reports at least 1 panel file (link checks are non-vacuous)" {

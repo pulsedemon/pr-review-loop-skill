@@ -43,13 +43,15 @@ MAX_EMPTY_POLLS=5
 
 START=$(date +%s)
 
+COMMAND_ERR=$(mktemp) || exit 3
+trap 'rm -f "$COMMAND_ERR"' EXIT
+
 SUMMARY_FILE=""
-if CHECKOUT_PROBE=$(git rev-parse --show-toplevel 2>&1); then
-  CHECK_GIT_DIR=$(git rev-parse --git-dir) || exit 3
+if CHECK_GIT_DIR=$(git rev-parse --git-dir 2>"$COMMAND_ERR"); then
   mkdir -p "${CHECK_GIT_DIR}/pr-loop" || exit 3
   SUMMARY_FILE="${CHECK_GIT_DIR}/pr-loop/last_ci_status.json"
 elif [[ ${#REPO_FLAG[@]} -eq 0 ]]; then
-  printf '%s\n' "$CHECKOUT_PROBE" >&2
+  cat "$COMMAND_ERR" >&2 || exit 3
   echo "ERROR: not inside a git repository and no --repo given." >&2
   exit 3
 fi
@@ -61,9 +63,6 @@ write_summary() {
 
 empty_polls=0
 
-GH_ERR=$(mktemp) || exit 3
-trap 'rm -f "$GH_ERR"' EXIT
-
 while true; do
   NOW=$(date +%s)
   ELAPSED=$((NOW - START))
@@ -73,8 +72,8 @@ while true; do
     exit 2
   fi
 
-  if ! RAW=$(gh pr checks "$PR" ${REPO_FLAG[@]+"${REPO_FLAG[@]}"} --json name,state,bucket,link 2>"$GH_ERR"); then
-    ERR_TEXT=$(cat "$GH_ERR")
+  if ! RAW=$(gh pr checks "$PR" ${REPO_FLAG[@]+"${REPO_FLAG[@]}"} --json name,state,bucket,link 2>"$COMMAND_ERR"); then
+    ERR_TEXT=$(cat "$COMMAND_ERR") || exit 3
     # `gh pr checks` exits non-zero when at least one check is failing, but still prints JSON.
     # Distinguish by checking whether RAW parses as JSON.
     if [[ -n "${RAW:-}" ]] && echo "${RAW:-}" | jq -e . >/dev/null 2>&1; then
@@ -89,7 +88,8 @@ while true; do
     else
       echo "ERROR: gh pr checks failed:" >&2
       echo "$ERR_TEXT" >&2
-      write_summary "$(jq -n --arg e "$ERR_TEXT" '{status:"gh_error", error:$e}')"
+      GH_ERROR_SUMMARY=$(jq -n --arg e "$ERR_TEXT" '{status:"gh_error", error:$e}') || exit 3
+      write_summary "$GH_ERROR_SUMMARY"
       exit 5
     fi
   fi
@@ -107,9 +107,9 @@ while true; do
   fi
   empty_polls=0
 
-  PENDING=$(echo "$RAW" | jq '[.[] | select(.bucket=="pending")] | length')
-  FAILED=$(echo "$RAW" | jq '[.[] | select(.bucket=="fail" or .bucket=="cancel")] | length')
-  TOTAL=$(echo "$RAW" | jq 'length')
+  PENDING=$(jq '[.[] | select(.bucket=="pending")] | length' <<<"$RAW") || exit 3
+  FAILED=$(jq '[.[] | select(.bucket=="fail" or .bucket=="cancel")] | length' <<<"$RAW") || exit 3
+  TOTAL=$(jq 'length' <<<"$RAW") || exit 3
 
   echo "CI: total=$TOTAL pending=$PENDING failed=$FAILED (${ELAPSED}s elapsed)"
 
@@ -120,7 +120,7 @@ while true; do
   if ((FAILED > 0)); then
     write_summary "$RAW"
     echo "CI concluded with $FAILED failed checks:"
-    echo "$RAW" | jq -r '.[] | select(.bucket=="fail" or .bucket=="cancel") | "  - \(.name) [\(.bucket)] \(.link)"' >&2
+    jq -r '.[] | select(.bucket=="fail" or .bucket=="cancel") | "  - \(.name) [\(.bucket)] \(.link)"' <<<"$RAW" >&2 || exit 3
     exit 1
   fi
 

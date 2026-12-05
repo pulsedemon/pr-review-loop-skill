@@ -437,6 +437,18 @@ EOF
   [[ ! -s "$MUTATION_LOG" ]]
 }
 
+@test "the documented send captures a reply body read failure before contacting GitHub" {
+  local recipe diagnostic="$TMP/reply.err"
+  export GITHUB_CALLED="$TMP/gh-called"
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "### Send the disposition")
+  stub_cmd gh ': >"$GITHUB_CALLED"; exit 99'
+  stub_cmd cat 'echo "reply body read failed" >&2; exit 1'
+  run env SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 ROOT_ID=10 \
+    BODY_FILE="$BODY" COMMENT_DIAGNOSTIC="$diagnostic" /bin/bash -c "$recipe"
+  [[ "$status" -eq 2 && -z "$output" && ! -e "$GITHUB_CALLED" ]]
+  grep -Fxq 'reply body read failed' "$diagnostic"
+}
+
 @test "scan fetch failure stops without posting" {
   touch "$SCAN_FAIL"
   run bash "$SCRIPT" owner repo 1 10 "$BODY"

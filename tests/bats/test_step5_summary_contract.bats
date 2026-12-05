@@ -216,6 +216,33 @@ EOF
   grep -Fxq 'bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>' <<<"$init_code"
 }
 
+@test "startup and validation helpers retain Git setup diagnostics" {
+  bats_require_minimum_version 1.5.0
+  local expected command
+  local args=()
+  stub_cmd gh '
+    [[ "$1" == --version ]] || exit 99
+    echo "gh version 2.50.0"
+  '
+  stub_cmd git 'echo "fatal: checkout data unavailable" >&2; exit 128'
+  while IFS='|' read -r expected command; do
+    read -r -a args <<<"$command"
+    run --separate-stderr bash "${SCRIPTS}/${args[0]}" "${args[@]:1}"
+    [[ "$status" -eq "$expected" && -z "$output" && "$stderr" == *"checkout data unavailable"* ]]
+  done <<'EOF'
+3|fetch_pr.sh owner repo 1
+4|state_init.sh owner repo 1 15 false
+1|run_local_validation.sh
+EOF
+}
+
+@test "fetch preserves a failed gh version check and its diagnostic" {
+  bats_require_minimum_version 1.5.0
+  stub_cmd gh 'echo "gh launcher unavailable" >&2; exit 23'
+  run --separate-stderr bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 23 && -z "$output" && "$stderr" == "gh launcher unavailable" ]]
+}
+
 @test "the completion recipe captures failing lookups and checker diagnostics" {
   local recipe diagnostic="${BATS_TEST_TMPDIR}/completion.err" failure code reason real_git
   recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## SUCCESS gate (§4d.1)")

@@ -38,7 +38,8 @@ if ! command -v gh >/dev/null 2>&1; then
 fi
 
 GH_MIN="2.50.0"
-GH_VER=$(gh --version 2>/dev/null | head -n1 | awk '{print $3}')
+GH_VERSION_TEXT=$(gh --version)
+GH_VER=$(awk 'NR == 1 { print $3; exit }' <<<"$GH_VERSION_TEXT")
 if [[ -z "$GH_VER" ]]; then
   echo "ERROR: could not determine gh version from 'gh --version'." >&2
   exit 7
@@ -49,7 +50,7 @@ if [[ "$GH_LOWEST" != "$GH_MIN" ]]; then
   exit 7
 fi
 
-if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if ! git rev-parse --is-inside-work-tree >/dev/null; then
   echo "ERROR: not inside a git repository." >&2
   exit 3
 fi

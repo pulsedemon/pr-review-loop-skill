@@ -32,9 +32,9 @@ read_markdown_section() {
 }
 
 extract_markdown_section() {
-  awk -v h="$1" '
+  awk -v h="$1" -v include_heading="${2:-false}" '
     BEGIN { level = index(h, " ") }
-    $0 == h { active = 1; next }
+    $0 == h { active = 1; if (include_heading == "true") print; next }
     active && /^#+ / && index($0, " ") <= level { active = 0 }
     active { print }
   '

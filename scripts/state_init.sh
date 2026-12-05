@@ -49,7 +49,7 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 3
 fi
 
-if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if ! git rev-parse --is-inside-work-tree >/dev/null; then
   echo "ERROR: not inside a git repository." >&2
   exit 4
 fi
