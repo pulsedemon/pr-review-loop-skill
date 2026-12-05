@@ -72,6 +72,90 @@ def test_promoted_suggestion_owners_cannot_be_skipped_by_delta_gates():
     assert output["skipped"] == ["correctness"]
 
 
+def test_unusable_promotion_schema_forces_full_panel(monkeypatch, tmp_path):
+    record = {key: FINDING[key] for key in ("file", "line", "summary")} | {
+        "promoted_from": "suggestion",
+        "promoted_by": "multi-persona",
+        "promotion_reason": "multi_source",
+        "source_reviewers": ["tests", "security"],
+    }
+    panel = ["correctness", "tests", "security"]
+    payload = {
+        "panel": panel,
+        "iteration": 2,
+        "delta_gate": True,
+        "delta_gate_min_candidates": 1,
+        "prev_history": {"findings": [FINDING], "addressed": [record]},
+        "gate_results": [
+            {"reviewer": "correctness", "relevant": False, "reason": "unrelated delta"}
+        ],
+    }
+    assert select(payload)["skipped"] == ["correctness"]
+
+    schema_path = tmp_path / "state.schema.json"
+    schema = json.loads(pr_loop_state.STATE_SCHEMA_PATH.read_text())
+    del schema["properties"]["history"]["items"]["properties"]["addressed"]["items"]
+    schema_path.write_text(json.dumps(schema))
+    monkeypatch.setattr(pr_loop_state, "STATE_SCHEMA_PATH", schema_path)
+    pr_loop_state._load_state_schema.cache_clear()
+    try:
+        assert select(payload) == pr_loop_state.full_panel_selection(panel)
+    finally:
+        pr_loop_state._load_state_schema.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "provenance",
+    [
+        pytest.param(
+            {
+                "promoted_by": "multi-persona",
+                "promotion_reason": "multi_source",
+                "source_reviewers": ["tests", "security"],
+            },
+            id="multi-source",
+        ),
+        pytest.param(
+            {"promoted_by": "adversary", "source_reviewers": ["adversary"]}, id="no-reason"
+        ),
+    ],
+)
+def test_legacy_deferral_replays_but_cannot_be_submitted_as_current(tmp_path, provenance):
+    record = {key: FINDING[key] for key in ("file", "line", "summary")} | {
+        "promoted_from": "suggestion",
+        **provenance,
+    }
+    state_file = tmp_path / "state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "history": [
+                    {
+                        "iteration": 1,
+                        "head_sha_before": "old",
+                        "head_sha_after": "new",
+                        "findings": [FINDING],
+                        "deferred": [record],
+                    }
+                ]
+            }
+        )
+    )
+    history = run_script("pr_loop_state.py", {}, "panel-history", "--state", state_file)
+    assert history.returncode == 0, history.stderr
+    assert json.loads(history.stdout)["deferred"] == [{"iteration": 1, "entry": record}]
+
+    replayed = run_script("collect_open_findings.py", {"iteration": 2}, "--state", state_file)
+    assert replayed.returncode == 0, replayed.stderr
+    assert json.loads(replayed.stdout)["suggestions"] == []
+
+    live = run_script(
+        "collect_open_findings.py", {"iteration": 2, "deferred": [record]}, "--state", state_file
+    )
+    assert live.returncode == 2
+    assert "expected a failed adversary evidence check" in live.stderr
+
+
 @pytest.mark.parametrize(
     "schema_case", ["missing", "boolean", "empty", "optional", "empty_reason", "unresolved"]
 )

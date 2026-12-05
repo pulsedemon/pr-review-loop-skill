@@ -88,9 +88,10 @@ def test_skipped_owner_carries_the_earlier_finding():
     assert result["carried"] == 1
 
 
-def test_owner_that_ran_again_without_re_raising_resolves_it():
+@pytest.mark.parametrize("evidence", [{}, {"reviewer_errors": None}, {"shallow_review": None}])
+def test_owner_that_ran_again_without_re_raising_resolves_it(evidence):
     history = [entry(1, findings=[finding()], ran=["tests"])]
-    result = collect(current(2, ran=["tests"]), history)
+    result = collect(current(2, ran=["tests"], **evidence), history)
     assert result["suggestions"] == []
     assert result["carried"] == 0
 

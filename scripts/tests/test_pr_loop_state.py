@@ -1163,7 +1163,9 @@ def test_append_history_entry_rejects_invalid_receipts_without_mutating_state(co
     ("field", "value", "diagnostic"),
     [
         ("reviewer_errors", [{"error": "timed out"}], "'reviewer' is a required property"),
+        ("reviewer_errors", [{"reviewer": " ", "error": "timed out"}], "each reviewer by name"),
         ("shallow_review", [None], "shallow_review"),
+        ("shallow_review", [" "], "nonblank reviewer names"),
     ],
 )
 def test_append_history_entry_rejects_unattributed_review_evidence(field, value, diagnostic):
@@ -1438,6 +1440,15 @@ def test_append_keeps_deferred_notes_and_failed_evidence() -> None:
     )
 
     assert updated["history"][-1]["deferred"] == deferred
+
+
+def test_append_requires_an_explicit_failure_reason_for_new_deferrals() -> None:
+    record = {key: value for key, value in _FAILED_EVIDENCE.items() if key != "promotion_reason"}
+    with pytest.raises(StateValidationError, match="expected a failed adversary evidence check"):
+        append_history_entry(
+            state={"status": "running", "iteration": 0, "history": []},
+            entry=make_history_entry(deferred=[record]),
+        )
 
 
 def test_precommit_check_accepts_notes_and_rejects_failed_promotions(monkeypatch, capsys) -> None:

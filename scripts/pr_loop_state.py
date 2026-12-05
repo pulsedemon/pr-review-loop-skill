@@ -545,10 +545,9 @@ def validate_current_deferrals(records: Any) -> None:
             continue
         label = f"deferred[{index}]"
         _validate_promotion_sources(record, label)
-        reason = record.get("promotion_reason", "evidence_verification_failed")
         if (
             record["promoted_by"] != "adversary"
-            or reason != "evidence_verification_failed"
+            or record.get("promotion_reason") != "evidence_verification_failed"
             or record["source_reviewers"] != ["adversary"]
         ):
             raise StateValidationError(f"{label}: expected a failed adversary evidence check")
@@ -559,6 +558,10 @@ def _validate_new_history_field(field: str, records: Any) -> None:
         validate_current_deferrals(records)
         return
     validate_history_field(field, records, field)
+    if field == "reviewer_errors" and any(not record["reviewer"].strip() for record in records):
+        raise StateValidationError("reviewer_errors must identify each reviewer by name")
+    if field == "shallow_review" and source_reviewers_error(records):
+        raise StateValidationError("shallow_review must contain nonblank reviewer names")
     if field != "addressed" or not isinstance(records, list):
         return
     for index, record in enumerate(records):
