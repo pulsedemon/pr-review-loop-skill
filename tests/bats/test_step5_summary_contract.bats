@@ -238,9 +238,13 @@ EOF
 
 @test "fetch preserves a failed gh version check and its diagnostic" {
   bats_require_minimum_version 1.5.0
-  stub_cmd gh 'echo "gh launcher unavailable" >&2; exit 23'
-  run --separate-stderr bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
-  [[ "$status" -eq 23 && -z "$output" && "$stderr" == "gh launcher unavailable" ]]
+  stub_cmd gh 'echo "gh launcher unavailable" >&2; exit "$VERSION_CODE"'
+  local code
+  for code in 12 13 14 23; do
+    VERSION_CODE="$code" run --separate-stderr bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+    [[ "$status" -eq 7 && -z "$output" ]]
+    [[ "$stderr" == *"gh launcher unavailable"* && "$stderr" == *"exit $code"* ]]
+  done
 }
 
 @test "the completion recipe captures failing lookups and checker diagnostics" {

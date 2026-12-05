@@ -72,13 +72,10 @@ while true; do
     exit 2
   fi
 
-  if ! RAW=$(gh pr checks "$PR" ${REPO_FLAG[@]+"${REPO_FLAG[@]}"} --json name,state,bucket,link 2>"$COMMAND_ERR"); then
+  # process check output even when gh reports a nonzero status.
+  if ! RAW=$(gh pr checks "$PR" ${REPO_FLAG[@]+"${REPO_FLAG[@]}"} --json name,state,bucket,link 2>"$COMMAND_ERR") && [[ -z "$RAW" ]]; then
     ERR_TEXT=$(cat "$COMMAND_ERR") || exit 3
-    # `gh pr checks` exits non-zero when at least one check is failing, but still prints JSON.
-    # Distinguish by checking whether RAW parses as JSON.
-    if [[ -n "${RAW:-}" ]] && echo "${RAW:-}" | jq -e . >/dev/null 2>&1; then
-      : # continue — treat as normal output below
-    elif printf '%s' "$ERR_TEXT" | grep -qi 'no checks reported'; then
+    if printf '%s' "$ERR_TEXT" | grep -qi 'no checks reported'; then
       # `gh pr checks` exits non-zero with an empty stdout and a "no checks
       # reported on the '<branch>' branch" stderr when the PR has zero checks.
       # That is not a gh error — feed it into the empty-poll path so the
@@ -87,7 +84,7 @@ while true; do
       RAW="[]"
     else
       echo "ERROR: gh pr checks failed:" >&2
-      echo "$ERR_TEXT" >&2
+      printf '%s\n' "$ERR_TEXT" >&2
       GH_ERROR_SUMMARY=$(jq -n --arg e "$ERR_TEXT" '{status:"gh_error", error:$e}') || exit 3
       write_summary "$GH_ERROR_SUMMARY"
       exit 5

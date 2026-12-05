@@ -38,6 +38,19 @@ setup() {
   [[ "$output" == *"boom"* ]]
 }
 
+@test "a failed check lookup preserves the local jq diagnostic as a setup error" {
+  stub_cmd gh 'case "$1" in
+    pr)
+      echo "[{\"name\":\"build\",\"bucket\":\"fail\",\"link\":\"https://github.com/o/r/actions/runs/5/job/9\"}]"
+      exit 1 ;;
+    *) touch "$BATS_TEST_TMPDIR/log-requested"; exit 99 ;;
+  esac'
+  stub_cmd jq 'echo "ci log link lookup failed" >&2; exit 23'
+  run bash "${SCRIPTS}/fetch_ci_log.sh" 42 build
+  [[ "$status" -eq 1 && "$output" == "ci log link lookup failed" ]]
+  [[ ! -e "$BATS_TEST_TMPDIR/log-requested" ]]
+}
+
 @test "selects the failing job when a passing check has the same name" {
   stub_cmd gh 'case "$1 $2" in
     "pr checks")

@@ -86,6 +86,14 @@ prepare_resume() {
   [[ "$output" == *"does not match"* ]]
 }
 
+@test "origin lookup reports the invalid refspec on an existing remote" {
+  stub_cmd gh '[[ "$1" == --version ]] || exit 99; echo "gh version 2.50.0"'
+  git remote add origin https://github.com/owner/repo.git
+  git config remote.origin.fetch invalid:ref:spec
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 4 && "$output" == *"invalid refspec 'invalid:ref:spec'"* ]]
+}
+
 @test "exits 5 when origin is a prefixed sibling repo (no substring false-accept)" {
   stub_cmd gh 'echo "gh version 2.50.0 (2024-01-01)"; exit 0'
   git remote add origin https://github.com/owner/repo-internal.git

@@ -278,6 +278,14 @@ _extract_section() {
   done
 }
 
+@test "addendum link checks accept a symlinked checkout" {
+  local linked_checkout="${BATS_TEST_TMPDIR}/checkout alias"
+  ln -s "$REPO_ROOT_PHYSICAL" "$linked_checkout"
+  run "$BATS_ROOT/bin/bats" -f '^addendums: every panel persona links the working-tree addendum, resolved on disk$' \
+    "$linked_checkout/tests/bats/test_addendum_link_sync.bats"
+  [[ "$status" -eq 0 && "$output" == *"ok 1 addendums: every panel persona links the working-tree addendum"* ]]
+}
+
 @test "addendums: the adversary links the working-tree addendum too" {
   # adversary.md is not in personas.yaml `panel:`, so the panel-driven test
   # above does not cover it. It runs in §4d.0, later in the iteration than the

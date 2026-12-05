@@ -18,6 +18,17 @@ setup() {
   [[ "$status" -eq 1 ]]
 }
 
+@test "nonzero gh output preserves backslashes in failed check names" {
+  stub_cmd gh '
+    cat <<JSON
+[{"name":"build \\\\ smoke","state":"FAILURE","bucket":"fail","link":"https://x"}]
+JSON
+    exit 1
+  '
+  run bash -O xpg_echo "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 1 && "$output" == *'build \ smoke [fail]'* ]]
+}
+
 @test "a failed snapshot write returns a local setup error" {
   bats_require_minimum_version 1.5.0
   stub_cmd gh 'echo "[{\"name\":\"build\",\"state\":\"SUCCESS\",\"bucket\":\"pass\",\"link\":\"\"}]"'
@@ -91,6 +102,14 @@ JSON'
   [[ ! -e .git/pr-loop/last_ci_status.json ]]
 }
 
+@test "a failed CI JSON transformation reports its diagnostic even after nonzero gh" {
+  stub_cmd gh 'echo "[{\"name\":\"build\",\"bucket\":\"fail\",\"link\":\"https://x\"}]"; exit 1'
+  stub_cmd jq 'echo "ci check parsing failed" >&2; exit 23'
+  run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 3 && "$output" == "ci check parsing failed" ]]
+  [[ ! -e .git/pr-loop/last_ci_status.json ]]
+}
+
 @test "failed check alongside a pending check returns 1 (not a timeout)" {
   stub_cmd gh 'echo "[{\"name\":\"build\",\"state\":\"FAILURE\",\"bucket\":\"fail\",\"link\":\"https://x\"},{\"name\":\"lint\",\"state\":\"IN_PROGRESS\",\"bucket\":\"pending\",\"link\":\"\"}]"'
   run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
@@ -106,6 +125,14 @@ JSON'
   [[ "$status" -eq 0 ]]
   run jq -e '.error | contains("HTTP 401")' .git/pr-loop/last_ci_status.json
   [[ "$status" -eq 0 ]]
+}
+
+@test "a failed gh-error summary build returns a setup error without writing a snapshot" {
+  stub_cmd gh 'echo "remote lookup failed" >&2; exit 1'
+  stub_cmd jq '[[ "$1" == -n ]] || exit 99; echo "ci error summary build failed" >&2; exit 23'
+  run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
+  [[ "$status" -eq 3 && "$output" == *"ci error summary build failed"* ]]
+  [[ ! -e .git/pr-loop/last_ci_status.json ]]
 }
 
 @test "no checks reported routes to exit 4 with no_checks summary" {

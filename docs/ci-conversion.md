@@ -50,7 +50,7 @@ For each failed check from `ci_wait.sh`:
 
 The CI-conversion fetch helpers (`scripts/fetch_ci_log.sh`,
 `scripts/fetch_sonar.sh`, `scripts/fetch_sonar_gate.sh`) reserve **exit 1** for
-a usage error or missing `jq`. Map it to terminal `SETUP_ERROR` → Step 5. Never
+a usage or local setup error. Map it to terminal `SETUP_ERROR` → Step 5. Never
 retry it and never degrade it to a coarse blocker. Each helper's header lists
 its other exits; the matched integration owns their recovery, and the next
 section owns it for `fetch_ci_log.sh`.
