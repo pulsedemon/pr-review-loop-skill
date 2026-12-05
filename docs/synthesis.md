@@ -43,8 +43,8 @@ What does NOT get promoted:
 promotes a nit, even when suggestion promotion is enabled. Explicit blockers
 survive the adversary merge; see [merge behavior](adversary.md).
 
-Both summary templates render nits and in-scope suggestions that remain
-unpromoted. Step 5 [carries open findings across iterations](step5-summary.md#carrying-open-suggestions-and-nits)
+Both summary templates render open suggestions and nits.
+Step 5 [carries open findings across iterations](step5-summary.md#carrying-open-suggestions-and-nits)
 because a delta-gated panel can leave earlier findings unreviewed.
 
 Multi-source counting is **per-iteration**: `promote_findings.py` counts `source_reviewers` within a single call and never reads `history[]`. A delta-gated partial panel (see [`docs/delta-gate.md`](delta-gate.md)) therefore just feeds fewer findings into one `partition()` call: it does not change the promotion math.

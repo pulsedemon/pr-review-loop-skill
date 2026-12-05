@@ -73,6 +73,7 @@ _resolve_link() {
   # test_move_c_drift_guard.bats.
   base_re=$(printf '%s' "$base" | sed 's/[.[\*^$()+?{|]/\\&/g')
   link_path=$(echo "$section" \
+    | strip_markdown_comments \
     | grep -oE "[[][^]]+[]]\([^)]*${base_re}[^)]*\)" \
     | head -1 \
     | sed -E 's/^[^]]*\]\(//; s/\)$//; s/#.*$//')

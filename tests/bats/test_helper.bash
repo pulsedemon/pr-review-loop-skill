@@ -20,6 +20,17 @@ inode_of() {
 # shellcheck disable=SC2034  # used by *.bats files that `load` this helper
 SCRIPTS="${REPO_ROOT}/scripts"
 
+# preserve inline code such as the literal summary marker.
+strip_markdown_comments() {
+  python3 -c '
+import re
+import sys
+
+tokens = re.compile(r"(`+)[^\n]*?\1|<!--.*?(?:-->|$)", re.S)
+sys.stdout.write(tokens.sub(lambda match: match[0] if match[1] else "", sys.stdin.read()))
+'
+}
+
 # Create a fresh temp git repo under BATS_TEST_TMPDIR/repo and cd into it.
 # Initializes an empty commit on branch "main" so HEAD is valid.
 make_tmp_repo() {

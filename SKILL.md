@@ -123,7 +123,7 @@ Creates `<git-dir>/pr-loop/state.json`, never tracked, following `templates/stat
 
 ### Step 3.5: PR-scope check (optional)
 
-Skip if `pr_scope=false`. Otherwise: count new LOC, compare to `max_new_loc`, optionally prompt the user, optionally spawn a single subagent (prompt: [`gates/pr-scope.md`](gates/pr-scope.md)); apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). The four substeps, the three agent verdicts, the resume-skip rules, and both non-interactive defaults are canonical in [`docs/pr-scope.md`](docs/pr-scope.md). When the agent recommends a split, the user can **abort** and route `SCOPE_SPLIT_RECOMMENDED` to Step 5 or **continue** anyway. State and sidecar persistence are owned by [`scripts/pr_scope_step.py`](scripts/pr_scope_step.py).
+Skip if `pr_scope=false`. Otherwise: count new LOC, compare to `max_new_loc`, optionally prompt the user, optionally spawn a single subagent (prompt: [`gates/pr-scope.md`](gates/pr-scope.md)); apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). The four substeps, the scope decisions, the resume-skip rules, and both non-interactive defaults are canonical in [`docs/pr-scope.md`](docs/pr-scope.md). When the agent recommends a split, the user can **abort** and route `SCOPE_SPLIT_RECOMMENDED` to Step 5 or **continue** anyway. State and sidecar persistence are owned by [`scripts/pr_scope_step.py`](scripts/pr_scope_step.py).
 
 ### Step 3.6: Mid-iteration resume
 
@@ -230,7 +230,7 @@ Convert each failed check per [`docs/ci-conversion.md`](docs/ci-conversion.md). 
 
 Before editing, send `{"phase":"edit","iteration":N}` to `scripts/check_exit_conditions.py --state "$(git rev-parse --git-dir)/pr-loop/state.json"`. A terminal decision goes to Step 5. This check also covers blockers introduced by the adversary or CI. The last permitted iteration may approve, but cannot apply edits requiring another review.
 
-- Record the pre-edit SHA: `PRE_EDIT_SHA=$(git rev-parse HEAD)`. This is the rollback target if local validation regresses in 4f.
+- Record the pre-edit SHA: `PRE_EDIT_SHA=$(git rev-parse HEAD)`. Track the paths and hunks this iteration changes, including files it creates, so Step 4f can undo its edits safely.
 
 Implement each blocker in the plan. When higher-priority instructions require fixing small flaws a review reveals, also implement the required fixes: the suggestions and nits those instructions require you to fix, within their own scope and exceptions, from this iteration's partitions, in or out of scope, whose flaw you confirm in the current tree and that a small, verifiable change in any repository file fixes without a product decision. Record each as a `fixed_from` record in `addressed[]` (`templates/state.schema.json`). Rules:
 
@@ -246,12 +246,12 @@ bash "$SKILL_ROOT/scripts/run_local_validation.sh"
 
 The script detects the repo stack (Node, Python, Go, Rust, Ruby) and runs the standard test/lint/typecheck commands for it. Stderr carries a per-check pass/fail marker plus the tail of any failing output.
 
-Exit-code handling:
-
 - **0**: all detected validators passed (or nothing to run). Continue to 4g.
-- **1**: harness/setup error: not in a git repo, or a stack was detected but the required toolchain is missing. Treat as `SETUP_ERROR` → Step 5. The stderr `# setup-error:` line identifies which case fired (see `scripts/run_local_validation.sh` for the full enumeration).
+- **1**: harness or setup error. Report the stderr diagnostic and exit `SETUP_ERROR` → Step 5.
 - **2**: no recognized stack. Soft pass: log a note in state's history entry under `addressed` (e.g., `"local validation skipped: no recognized stack"`) and continue to 4g.
-- **3**: a validator failed. Revert this iteration's edits (`git reset --hard "$PRE_EDIT_SHA"`), record `tests_regressed: true` in state, exit with `TESTS_REGRESSED` → Step 5.
+- **3**: a validator failed. Read each failed command and its diagnostic tail. Inspect this iteration’s diff and the failing behavior. If the evidence supports an in-scope correction, correct or replace the edit once in this iteration, preserving the original fix and validator coverage. Rerun the full helper. Continue to 4g only on exit 0 after confirming every previously failing check actually ran and passed (npm/pnpm `--if-present` can silently skip a removed script).
+
+If no correction is supported or recovery fails, retain the outstanding check names and concise diagnostics, including checks skipped on rerun. Undo only the recorded edits and remove only files created by this iteration. Preserve pre-existing or concurrent changes and report any overlap that prevents safe restoration. On retry exit 1, report the setup diagnostic via `SETUP_ERROR`. Otherwise record `tests_regressed: true` and exit `TESTS_REGRESSED` directly to Step 5.
 
 #### 4g. Commit
 
@@ -296,7 +296,7 @@ The append-history helper has already written the new `history[]` entry and adva
 
 ### Step 5: Post final summary comment
 
-Run Step 5 on every terminal status. With the effective `dry_run=true`, make no PR writes, including when Step 3.5 ends the loop. Report the result locally. Otherwise, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one. `SETUP_ERROR` and `REVIEW_INCOMPLETE` print the failed operation locally. `DRY_RUN_COMPLETE` reports the synthesized partitions in the session.
+Run Step 5 on every terminal status. With the effective `dry_run=true`, make no PR writes, including when Step 3.5 ends the loop. Report the outcome and any collected findings locally, including partial partitions for an incomplete review. Otherwise, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one. `SETUP_ERROR` and `REVIEW_INCOMPLETE` print the failed operation locally. `DRY_RUN_COMPLETE` reports the synthesized partitions in the session.
 
 **Contract:**
 

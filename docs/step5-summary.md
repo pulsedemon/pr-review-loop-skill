@@ -4,6 +4,8 @@ This document owns final-summary routing and rendering. [Step 5 in `SKILL.md`](.
 
 ## Terminal-status routing
 
+Apply [Step 5's dry-run rule](../SKILL.md#step-5-post-final-summary-comment) before choosing a comment template.
+
 | Status | PR comment template |
 | --- | --- |
 | `SUCCESS` | Ready-to-merge template |
@@ -115,6 +117,8 @@ One more case renders the same neutral sentence: `ci_wait.sh` also exits 0 when 
 ## Template: not merge-ready (every other status that posts a comment)
 
 Body lives in `templates/summary_needs_attention.md`. Render verbatim, substituting the lead sentence, blocker bullets, CI status, iteration count, deferred bullets, and the suggestion and nit bullets from the open sets above.
+
+For `TESTS_REGRESSED`, use the lead sentence to identify the discarded edit. Under outstanding blockers, keep the original unresolved finding and list each local check that still failed or did not run, with its last diagnostic. Keep remote CI in the CI status field. Exclude reverted fixes from addressed items.
 
 ## Additional section: `SCOPE_SPLIT_RECOMMENDED` only
 

@@ -299,6 +299,7 @@ _move_c_files() {
     }
     # require a link label so a bare parenthesized path fails the guard.
     link_path=$(echo "$section" \
+      | strip_markdown_comments \
       | grep -oE '[[][^]]+[]]\([^)]*procedure-moves\.md[^)]*\)' \
       | head -1 \
       | sed -E 's/^[^]]*\]\(//; s/\)$//; s/#.*$//')
@@ -412,7 +413,7 @@ _move_c_files() {
     echo "reviewers/adversary.md missing — adversary inheritance contract cannot be checked"
     return 1
   }
-  grep -qE '\[.*\]\([^)]*procedure-moves\.md[^)]*\)' "$adv" || {
+  strip_markdown_comments < "$adv" | grep -qE '[[][^]]+[]]\([^)]*procedure-moves\.md[^)]*\)' || {
     echo "reviewers/adversary.md does not contain a markdown link to procedure-moves.md"
     echo "(the adversary inherits Move C and needs the canonical-body pointer in its"
     echo " prompt — see the inheritance note in docs/procedure-moves.md.)"
