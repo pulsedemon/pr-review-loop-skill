@@ -30,8 +30,8 @@ envelopes on its exit-zero path.
 
 the fetcher applies these rules:
 
-- `issue_comments` and `reviews` contain normalized external comments after
-  marker filtering
+- `issue_comments` contains normalized issue comments after filtering owned
+  loop artifacts
 - `review_comments` also omits resolved-thread content
 - `review_threads[].root_comment` and `replies` retain normalized external text
   for resolved and unresolved threads
@@ -41,11 +41,11 @@ the fetcher applies these rules:
   inline group is linked by REST `pull_request_review_id` before resolved or
   marker filtering, and contains only that user's reserved-marker replies with
   no roots
-- the summary marker is filtered from every collection. the reply marker is
-  filtered from issue and inline comment content, while review bodies apply
-  only the summary marker
+- marker filtering applies to issue comments and inline replies from the
+  authenticated account. review roots and submitted review bodies stay in
+  the envelope regardless of marker text
 - `has_reply` counts raw GraphQL replies before marker filtering
-- an unavailable or failed optional identity lookup leaves the review ordinary.
+- an unavailable or failed optional identity lookup preserves the content.
   a discussion-fetch failure still makes the envelope incomplete
 - bot logins, bot account types, and human-authored model-review comments stay
   in the envelope. `human_comments` is the historical field name, not a

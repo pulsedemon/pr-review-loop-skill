@@ -63,7 +63,7 @@ if args[0] == "graphql":
         }
     print(json.dumps({"data": {"repository": {"pullRequest": pr}}}))
 elif args[0] == "user":
-    print('{"login": "fixture"}')
+    print("fixture" if "--jq" in args else '{"login": "fixture"}')
 elif "--method" in args:
     if data.get("inspect_lock"):
         with Path(".git/pr-loop/state.lock").open("a") as lock:
@@ -104,7 +104,9 @@ elif args[0].endswith("/issues/1/comments"):
                 remote.write_text(json.dumps(data))
         else:
             print(json.dumps(pages))
-elif args[0].endswith(("/pulls/1/comments", "/pulls/1/reviews")):
+elif args[0].endswith("/pulls/1/reviews"):
+    print(json.dumps([data.get("reviews", [])]))
+elif args[0].endswith("/pulls/1/comments"):
     print("[[]]")
 else:
     raise AssertionError(args)
@@ -420,22 +422,22 @@ def test_first_approval_publication_rechecks_the_reviewed_base(checkout):
     assert recovery["state"]["pending_summary"]["replacement"]["status"] == "EXTERNAL_PUSH"
 
 
-@pytest.mark.parametrize("change", ["ci", "feedback"])
+@pytest.mark.parametrize("change", ["ci", "feedback", "marked_feedback", "submitted_review"])
 def test_first_approval_publication_rechecks_ci_and_feedback(checkout, change):
     snapshot = approval_snapshot(checkout)
     if change == "ci":
         checkout.set_remote(rollup=rollup("FAILURE"))
     else:
-        checkout.set_remote(
-            feedback=[
-                {
-                    "id": 27,
-                    "body": "New feedback",
-                    "user": {"login": "fixture"},
-                    "created_at": "2026-12-05T19:00:00Z",
-                }
-            ]
-        )
+        comment = {
+            "id": 27,
+            "body": "New feedback" if change == "feedback" else summary("New feedback"),
+            "user": {"login": "reviewer"},
+            "created_at": "2026-12-05T19:00:00Z",
+        }
+        if change == "submitted_review":
+            checkout.set_remote(reviews=[{**comment, "state": "CHANGES_REQUESTED"}])
+        else:
+            checkout.set_remote(feedback=[comment])
     result = checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1)
     expect(result, 16)
     assert checkout.remote_data()["writes"] == 0
@@ -556,6 +558,11 @@ def test_unconfirmed_patch_waits_for_the_original_write(checkout, mode):
     assert "attempt" in checkout.saved()["pending_summary"]
     attempt_id = checkout.saved()["pending_summary"]["attempt"]["id"]
     assert f"<!-- pr-review-loop-attempt:{attempt_id} -->" in sent["body"]
+    wrong_attempt = "f" * 32 if attempt_id != "f" * 32 else "e" * 32
+    checkout.set_remote(comment={**sent, "body": sent["body"].replace(attempt_id, wrong_attempt)})
+    expect(checkout.recover(), 16)
+    assert checkout.saved()["pending_summary"]["attempt"]["id"] == attempt_id
+    assert checkout.remote_data()["writes"] == 1
     checkout.set_remote(comment=sent)
     expect(checkout.recover(), 0)
     assert checkout.remote_data()["writes"] == 1
@@ -947,7 +954,7 @@ def test_pass_before_final_feedback_fetch_resets_no_check_streak(checkout):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
     expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
-    checkout.set_remote(mode="ok", rollups=[None] * 5 + [rollup(), None, rollup()])
+    checkout.set_remote(mode="ok", rollups=[None] * 5 + [rollup()] + [None] * 4 + [rollup()])
     expect(checkout.recover("--interval", "0", "--timeout", "10", iteration=1), 0)
     assert checkout.published_body() == summary("CI is green.")
 
