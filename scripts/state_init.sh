@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # state_init.sh: bootstrap loop state on the selected pr's head branch.
 # Usage: LOOP_IDENTITY=<selection> state_init.sh <owner> <repo> <pr_number> [max_iterations] [dry_run]
+# Bound resumes also require the retained LOOP_ITERATION.
 # state lives under the git directory for this checkout.
 #
 # Exit codes (per-script ladder; the orchestrator may bucket by script):
@@ -9,7 +10,7 @@
 #      a state validation error from pr_loop_state.py
 #   3  missing dependency (jq not on PATH)
 #   4  not inside a git repo
-#   5  invalid or stale state, or checkout branch or head differs from the pr
+#   5  invalid or stale state, invalid bound count, or mismatched fresh checkout
 #   6  helper scripts/_adversary_caps.sh missing/unreadable or failed to
 #      source (e.g., its preset-value guard tripped because ADVERSARY_CAP
 #      was preset to a conflicting value), OR ADVERSARY_CAP
@@ -17,7 +18,7 @@
 #      schema cap could not be read (jq invocation failed — file missing or
 #      malformed JSON — or the path is missing/null/non-numeric)
 #   7  gh pr view failed for the given owner/repo/PR
-#   15 selected loop advanced before initialization
+#   15 bound iteration or checkout changed before initialization
 
 set -euo pipefail
 

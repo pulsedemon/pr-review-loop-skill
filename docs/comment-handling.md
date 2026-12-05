@@ -66,10 +66,12 @@ set -eu
 {
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
   COMMENT_CHECK_INPUT=$(jq -e '{phase:"comments",comments:.}' <<<"$HUMAN_COMMENTS")
-  python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
-    --state "$LOOP_GIT_DIR/pr-loop/state.json" <<<"$COMMENT_CHECK_INPUT"
+  LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
+    --state "$LOOP_GIT_DIR/pr-loop/state.json" --selected-iteration "$LOOP_ITERATION" <<<"$COMMENT_CHECK_INPUT"
 } 2> "$COMMENT_DIAGNOSTIC"
 ```
+
+Exit 15 ends locally if the selected loop or iteration changed.
 
 consume `continue_full_panel` before panel dispatch. when true, skip delta
 selection and run the full panel for the current iteration.

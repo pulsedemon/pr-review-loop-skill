@@ -2,7 +2,7 @@
 # write_terminal_metric.sh: complete the selected loop and append its rollup.
 #
 # Env: LOOP_IDENTITY, LOOP_ITERATION for the terminal decision, and TERMINAL_STATUS.
-# Exit 0 completes the selected iteration or skips a stale or completed selection.
+# Exit 0 completes the selected loop or skips a stale or completed selection.
 # Exit 2 reports invalid input or state. An append failure leaves completion recorded.
 set -euo pipefail
 

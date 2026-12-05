@@ -111,7 +111,7 @@ Route a failed authentication or metadata command to `SETUP_ERROR` with its exit
 
 ### Step 2: Verify repo + clean working tree; switch to PR branch
 
-Operates in-place in the user's current checkout. Run `LOOP_IDENTITY="$LOOP_IDENTITY" bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>`. The script refuses if cwd isn't a git repo, if `origin` doesn't match `<owner>/<repo>`, or if the working tree has uncommitted/staged changes; on an unfinished run it first checks recorded state against the local and fetched remote heads, refusing any mismatch. Resume requires the recorded branch and never checks out or fast-forwards. Exits 12, 13, and 14 route to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`; exit 15 reports a stale selection locally and stops. Other nonzero exits route to `SETUP_ERROR` with their captured diagnostics. Report the captured exit-12 reason in the session and keep the Step 5 comment limited to the verified outcome. On a fresh run it fetches `origin`, switches to the PR's head branch (via `gh pr checkout`), and fast-forwards if already there. Retain the `Loop identity:` and `Loop iteration:` values even on an early exit. If neither was emitted, retain the Step 1 selection. The skill operates in the repo root for all subsequent steps. It does NOT create a worktree and does NOT clone elsewhere.
+Operates in-place in the user's current checkout. Run `LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="${LOOP_ITERATION:-}" bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>`. The script refuses if cwd isn't a git repo, if `origin` doesn't match `<owner>/<repo>`, or if the working tree has uncommitted/staged changes; on an unfinished run it first checks recorded state against the local and fetched remote heads, refusing any mismatch. Resume requires the recorded branch and never checks out or fast-forwards. Exits 12, 13, and 14 route to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`; exit 15 reports a stale selection locally and stops. Other nonzero exits route to `SETUP_ERROR` with their captured diagnostics. Report the captured exit-12 reason in the session and keep the Step 5 comment limited to the verified outcome. On a fresh run it fetches `origin`, switches to the PR's head branch (via `gh pr checkout`), and fast-forwards if already there. Retain the `Loop identity:` and `Loop iteration:` values even on an early exit. If neither was emitted, retain the Step 1 selection. The skill operates in the repo root for all subsequent steps. It does NOT create a worktree and does NOT clone elsewhere.
 
 ### Step 3: Initialize loop state
 
@@ -135,7 +135,14 @@ If `<git-dir>/pr-loop/state.json` already exists when the orchestrator starts (a
 
 ### Step 4: Iteration loop
 
-Before every iteration, use the [snapshot selector](docs/step5-summary.md#terminal-metric-write-mandatory) with the retained identity and completed count. Exit 15 ends locally. Send `{"phase":"entry"}` to `scripts/check_exit_conditions.py --state <snapshot>` using the selected `state`. Other lookup or checker failures route to `SETUP_ERROR`. A terminal decision goes to Step 5 before dispatch. The active iteration is the retained count plus one.
+Before every iteration, check the retained identity and completed count on the same state read as the entry decision. Exit 15 ends locally. Other lookup or checker failures route to `SETUP_ERROR`. A terminal decision goes to Step 5 before dispatch. The active iteration is the retained count plus one.
+
+```bash
+set -euo pipefail
+LOOP_GIT_DIR=$(git rev-parse --git-dir)
+LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
+  --state "$LOOP_GIT_DIR/pr-loop/state.json" --selected-iteration "$LOOP_ITERATION" <<<'{"phase":"entry"}'
+```
 
 #### 4a. Gather context for this iteration
 
@@ -144,7 +151,7 @@ Before every iteration, use the [snapshot selector](docs/step5-summary.md#termin
 - Changed files: `git diff --name-only origin/<base>...HEAD`
 - Full PR body + linked tickets (parse URLs/keys from body: JIRA like `ABC-123`, GitHub issues like `#45`)
 - PR comments for the panel: fetch the complete envelope and run its comments-phase entry decision before selection. Use the [fetch exit rules](docs/comment-handling.md#fetch-envelope) for failures. `continue_full_panel` overrides delta selection. Persist the original reviewed envelope only through §4i. Canonical fetch, comparison, disposition, reply, append, and completion mechanics: [`docs/comment-handling.md`](docs/comment-handling.md). The §4d.0 adversary does not receive `human_comments`.
-- After the entry decisions, compute `loop_history` once with `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>`. On failure, capture stderr for Step 5 and exit `SETUP_ERROR` before dispatching any gate or panel reviewer.
+- After the entry decisions, compute `loop_history` once with `LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json> --selected-iteration "$LOOP_ITERATION"`. Exit 15 ends locally. For other failures, capture stderr for Step 5 and exit `SETUP_ERROR` before dispatching any gate or panel reviewer.
 
 #### 4a.1. Delta-gate pre-pass (iterations ≥ 2)
 
@@ -218,7 +225,7 @@ Set `CI_SNAPSHOT` to a private file for this CI wait. Retain it through Step 5.
 CI_SNAPSHOT="$CI_SNAPSHOT" bash "$SKILL_ROOT/scripts/ci_wait.sh" <pr_number> 2> <diagnostic_file>
 ```
 
-- **Exit code 0 (CI green) or 4 (no checks):** when §4e has required fixes pending, continue through its budget check. Otherwise invoke §4i on its no-commit path with `ci_status: "success"` or `"skipped"`, respectively. Then run the [completion gate](docs/comment-handling.md#success-gate-4d1) with fresh comments and head observations. Only its complete result permits `SUCCESS`; changed feedback starts a full-panel iteration within budget.
+- **Exit code 0 (checks passed or skipped) or 4 (no checks):** when §4e has required fixes pending, continue through its budget check. Otherwise invoke §4i on its no-commit path with `ci_status: "success"` or `"skipped"`, respectively. Then run the [completion gate](docs/comment-handling.md#success-gate-4d1) with fresh comments and head observations. Only its complete result permits `SUCCESS`; changed feedback starts a full-panel iteration within budget.
 - **Exit code 1 (CI failed):** convert failed checks into synthetic blockers, then continue through §4e's budget check.
 - **Exit codes 2 or 5:** report the captured failure in the session and exit `CI_STUCK`. **Exit code 3:** exit `SETUP_ERROR`. Mapping: [`docs/ci-conversion.md`](docs/ci-conversion.md).
 

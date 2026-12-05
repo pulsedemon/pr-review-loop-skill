@@ -209,7 +209,7 @@ EOF
 
 @test "setup commands in steps 1 through 3 capture and route diagnostics" {
   local startup fetch init startup_code init_code
-  local fetch_command='LOOP_IDENTITY="$LOOP_IDENTITY" bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>'
+  local fetch_command='LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="${LOOP_ITERATION:-}" bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>'
   startup=$(_cached_section SKILL.md "### Step 1: Parse & validate inputs")
   startup_code=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "### Step 1: Parse & validate inputs")
   fetch=$(read_markdown_section "${REPO_ROOT}/SKILL.md" \
@@ -504,7 +504,7 @@ EOF
   recipe=$(read_markdown_bash "${REPO_ROOT}/docs/adversary.md" "## Forced-path counter")
 
   run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
-  [[ "$status" -eq 0 ]]
+  [[ "$status" -eq 0 && -z "$output" ]]
   jq -e '.shallow_adversary_runs == 1' .git/pr-loop/state.json
 
   local cap
@@ -518,6 +518,21 @@ EOF
   run env -u LOOP_GIT_DIR LOOP_IDENTITY='["o","r",9,"selected"]' SKILL_ROOT="$REPO_ROOT" bash -c "$recipe"
   [[ "$status" -eq 2 && "$output" == *"cannot increment shallow_adversary_runs"* ]]
   cmp state-at-cap.json .git/pr-loop/state.json
+}
+
+@test "entry and panel history refuse a superseded iteration" {
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  printf '%s\n' '{"owner":"o","repo":"r","pr_number":9,"loop_id":"selected","iteration":1,"max_iterations":1,"history":[{"iteration":1,"findings":[]}]}' \
+    > .git/pr-loop/state.json
+  local recipe
+  recipe=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "### Step 4: Iteration loop")
+  LOOP_IDENTITY='["o","r",9,"selected"]' LOOP_ITERATION=0 SKILL_ROOT="$REPO_ROOT" run bash -c "$recipe"
+  [[ "$status" -eq 15 && "$output" == *"selected loop advanced"* ]]
+
+  LOOP_IDENTITY='["o","r",9,"selected"]' run python3 "${SCRIPTS}/pr_loop_state.py" panel-history \
+    --state .git/pr-loop/state.json --selected-iteration 0
+  [[ "$status" -eq 15 && "$output" == *"selected loop advanced"* ]]
 }
 
 @test "the summary finding recipe consumes the retained snapshot" {

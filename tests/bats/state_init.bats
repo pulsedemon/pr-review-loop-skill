@@ -456,4 +456,20 @@ PY
   [[ "$status" -eq 15 && "$output" == *"selected loop advanced before initialization"* ]]
   cmp expected.json "$state"
   [[ ! -e .git/pr-loop/metrics.jsonl ]]
+
+  LOOP_IDENTITY="$identity" LOOP_ITERATION=1 run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 0 && "$output" == *"Loop iteration: 1"* ]]
+  cmp expected.json "$state"
+}
+
+@test "bound initialization refuses a checkout that moved after resume validation" {
+  run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 0 ]]
+  local state=.git/pr-loop/state.json identity
+  identity=$(sed -n 's/^Loop identity: //p' <<<"$output")
+  cp "$state" .git/selected
+  git commit -q --allow-empty -m "intervening commit"
+  LOOP_IDENTITY="$identity" LOOP_ITERATION=0 run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 15 && "$output" == *"checkout head differs"* ]]
+  cmp .git/selected "$state"
 }

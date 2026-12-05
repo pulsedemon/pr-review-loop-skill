@@ -82,7 +82,7 @@ class StateSchemaError(StateValidationError):
 
 
 class LoopConflict(StateValidationError):
-    """raised when a saved loop no longer matches the selected generation."""
+    """raised when the selected loop or iteration is superseded."""
 
 
 @functools.cache
@@ -294,6 +294,15 @@ def _matches_loop(state: dict[str, Any], expected: list[Any] | None) -> bool:
 def require_current_loop(state: dict[str, Any], expected: list[Any] | None) -> None:
     if not _matches_loop(state, expected):
         raise LoopConflict("selected loop is no longer the matching unfinished loop")
+
+
+def load_selected_state(path: str | Path, iteration: int | None) -> dict[str, Any]:
+    state = load_state(path)
+    if iteration is not None:
+        require_current_loop(state, selected_identity())
+        if _validated_iteration(state, require_present=False) != iteration:
+            raise LoopConflict("selected loop advanced since it was read")
+    return state
 
 
 def json_deep_copy(value: Any) -> Any:
@@ -785,18 +794,10 @@ def _validated_iteration(state: dict[str, Any], *, require_present: bool) -> int
     return raw
 
 
-def resume_decision(
-    *, state: dict[str, Any], current_head: str, remote_head: str
-) -> dict[str, Any]:
-    """return the next iteration or a terminal decision without changing state."""
-
-    completed = _validated_iteration(state, require_present=True)
+def _resume_head(state: dict[str, Any], completed: int) -> str:
     history = state.get("history")
     if not isinstance(history, list) or len(history) != completed:
         raise StateValidationError("history length must match completed iteration count")
-    maximum = state.get("max_iterations")
-    if not isinstance(maximum, int) or isinstance(maximum, bool) or maximum < 1:
-        raise StateValidationError("max_iterations must be an integer >= 1")
     if history:
         latest = history[-1]
         if (
@@ -813,6 +814,19 @@ def resume_decision(
         expected_head = state.get("initial_head_sha")
     if not isinstance(expected_head, str) or not expected_head.strip():
         raise StateValidationError("recorded resume head must be a non-empty string")
+    return expected_head
+
+
+def resume_decision(
+    *, state: dict[str, Any], current_head: str, remote_head: str
+) -> dict[str, Any]:
+    """return the next iteration or a terminal decision without changing state."""
+
+    completed = _validated_iteration(state, require_present=True)
+    expected_head = _resume_head(state, completed)
+    maximum = state.get("max_iterations")
+    if not isinstance(maximum, int) or isinstance(maximum, bool) or maximum < 1:
+        raise StateValidationError("max_iterations must be an integer >= 1")
     if current_head != expected_head or remote_head != expected_head:
         return {
             "terminal_status": "EXTERNAL_PUSH",
@@ -1289,6 +1303,8 @@ def _load_append_json_arg(raw: str, label: str) -> Any:
 
 def _select_loop(args: argparse.Namespace) -> int:
     expected = None if args.observe else selected_identity(allow_unbound=True)
+    if expected is not None and args.iteration is None:
+        raise StateValidationError("the retained iteration is required with a bound identity")
     state = _read_state(args.state, missing_ok=True)
     identity = None
     if state is not None and not has_completion_marker(state):
@@ -1356,10 +1372,18 @@ def _start_loop(args: argparse.Namespace) -> int:
                 selected_iteration = os.environ.get("LOOP_ITERATION", "")
                 if not re.fullmatch(r"0|[1-9][0-9]*", selected_iteration):
                     raise StateValidationError("LOOP_ITERATION is required for a bound resume")
-                if selected_iteration != str(_validated_iteration(state, require_present=False)):
+                completed = _validated_iteration(state, require_present=False)
+                if selected_iteration != str(completed):
                     print(
                         "state_init: selected loop advanced before initialization", file=sys.stderr
                     )
+                    return 15
+                try:
+                    _require_checkout(
+                        _required_field(state, "head_branch"), _resume_head(state, completed)
+                    )
+                except LoopConflict as exc:
+                    print(f"state_init: {exc}", file=sys.stderr)
                     return 15
                 print(f"State already exists for PR #{args.pr_number} at {path}")
                 print("Resume: apply Step 3.5's resume rules, then dispatch per Step 3.6.")
@@ -1413,11 +1437,7 @@ def _start_loop(args: argparse.Namespace) -> int:
             meta=meta,
             dry_run=args.dry_run,
         )
-        if _current_branch() != initialized["head_branch"]:
-            raise LoopConflict("the checkout changed before state initialization")
-        head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-        if head != initialized["initial_head_sha"]:
-            raise LoopConflict("the checkout head differs from the pr head")
+        _require_checkout(initialized["head_branch"], initialized["initial_head_sha"])
         _apply_initial_settings(initialized, os.environ.get("LOOP_SETTINGS", "{}"))
         if state is not None:
             print(
@@ -1438,6 +1458,14 @@ def _print_loop_identity(state: dict[str, Any]) -> int:
 
 def _current_branch() -> str:
     return subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], text=True).strip()
+
+
+def _require_checkout(branch: str, expected_head: str) -> None:
+    if _current_branch() != branch:
+        raise LoopConflict("the checkout changed before state initialization")
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if head != expected_head:
+        raise LoopConflict("the checkout head differs from the pr head")
 
 
 def _checkout_fresh_loop(args: argparse.Namespace) -> int:
@@ -1560,6 +1588,7 @@ def _main(argv: list[str] | None = None) -> int:
 
     panel_history_parser = subparsers.add_parser("panel-history")
     panel_history_parser.add_argument("--state", required=True)
+    panel_history_parser.add_argument("--selected-iteration", type=int)
 
     subparsers.add_parser("validate-addressed")
 
@@ -1600,12 +1629,18 @@ def _main(argv: list[str] | None = None) -> int:
                 )
             )
         if args.command == "panel-history":
-            return print_json(panel_history(load_state(args.state)))
+            state = load_selected_state(args.state, args.selected_iteration)
+            return print_json(panel_history(state))
     except (OSError, StateValidationError) as exc:
         script_name = getattr(args, "script_name", "pr_loop_state")
         print(f"{script_name}: {exc}", file=sys.stderr)
         if isinstance(exc, LoopConflict):
-            if args.command in {"select-loop", "checkout-fresh-loop", "resume-decision"}:
+            if args.command in {
+                "select-loop",
+                "checkout-fresh-loop",
+                "resume-decision",
+                "panel-history",
+            }:
                 return 15
             if args.command == "start-loop":
                 return 5

@@ -65,6 +65,8 @@ if ! git rev-parse --is-inside-work-tree >/dev/null; then
 fi
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/_git_remote_ref.sh
+source "${HERE}/_git_remote_ref.sh"
 cd "$(git rev-parse --show-toplevel)"
 
 ORIGIN_URL=$(git remote get-url origin) || exit 4
@@ -89,8 +91,13 @@ if [[ "${ORIGIN_PATH%.git}" != "$EXPECTED_SLUG" ]]; then
 fi
 
 GIT_DIR=$(git rev-parse --git-dir)
+ITERATION_FLAG=()
+if [[ "$LOOP_IDENTITY" != null && -n "${LOOP_ITERATION:-}" ]]; then
+  ITERATION_FLAG=(--iteration "$LOOP_ITERATION")
+fi
 SELECTION=$(python3 "${HERE}/pr_loop_state.py" select-loop \
-  --state "${GIT_DIR}/pr-loop/state.json" --owner "$OWNER" --repo "$REPO" --pr-number "$PR") || {
+  --state "${GIT_DIR}/pr-loop/state.json" --owner "$OWNER" --repo "$REPO" --pr-number "$PR" \
+  ${ITERATION_FLAG[@]+"${ITERATION_FLAG[@]}"}) || {
   result=$?
   if [[ "$result" == 15 ]]; then
     exit 15
@@ -128,10 +135,7 @@ if [[ "$RESUMING" == true ]]; then
     echo "EXTERNAL_PUSH: current branch differs from the recorded head branch" >&2
     exit 12
   fi
-  REMOTE_HEAD=""
-  if REMOTE_REF=$(git ls-remote --exit-code origin "refs/pull/${PR}/head"); then
-    REMOTE_HEAD=${REMOTE_REF%%$'\t'*}
-  fi
+  REMOTE_HEAD=$(remote_ref_sha origin "refs/pull/${PR}/head") || REMOTE_HEAD=""
   DECISION=$(python3 "${HERE}/pr_loop_state.py" resume-decision \
     --live-state "${GIT_DIR}/pr-loop/state.json" \
     --current-head "$(git rev-parse HEAD)" --remote-head "$REMOTE_HEAD" <<<"$SELECTION") || {
