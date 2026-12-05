@@ -27,31 +27,65 @@ read_markdown_prose() {
 import re
 import sys
 
+source = sys.stdin.read()
 tokens = re.compile(
     r"(?P<fence>^ {0,3}(?P<marker>`{3,}|~{3,})[^\n]*\n.*?"
     r"(?:^ {0,3}(?P=marker)[`~]*[ \t]*(?:\n|\Z)|\Z))"
-    r"|(?P<inline>(?<!`)(?P<ticks>`+)(?!`)"
-    r"(?:(?!\n[ \t]*\n).)*?(?<!`)(?P=ticks)(?!`))"
-    r"|<(?P<html>pre|code)\b[^<>\n]*>.*?(?:</(?P=html)\s*>|\Z)"
+    r"|(?P<ticks>`+)"
+    r"|<(?P<html>pre|code)\b[^<>]*>.*?(?:</(?P=html)\s*>|\Z)"
     r"|<!--.*?(?:-->|\Z)"
     r"|(?P<indent>^(?: {4}|[ \t]*\t)[^\n]*)"
     r"|(?P<non_link>(?<!\\)(?:\\\\)*(?:\\[\[\]]|!\[))",
     re.M | re.S | re.I,
 )
 
-def visible(match):
-    if match["non_link"]:
-        return match[0][:-2] + f"&#{ord(match[0][-1])};"
-    if match["inline"]:
-        literal = match[0].strip("`")
-        if re.fullmatch(r"[^\s\[\]]+|verdict: \w+|<!-- pr-review-loop-summary -->", literal):
-            return match[0]
-        if "\n" not in literal:
-            return "code"
-    return "\n" * match[0].count("\n")
+next_delimiter = {}
+previous = {}
+for delimiter in re.finditer(r"`+|\n[ \t]*\n", source):
+    if delimiter[0].startswith("\n"):
+        previous.clear()
+        continue
+    size = len(delimiter[0])
+    if size in previous:
+        next_delimiter[previous[size]] = delimiter.start()
+    previous[size] = delimiter.start()
 
-sys.stdout.write(tokens.sub(visible, sys.stdin.read()))
+cursor = 0
+while match := tokens.search(source, cursor):
+    sys.stdout.write(source[cursor:match.start()])
+    cursor = match.end()
+    if match["non_link"]:
+        sys.stdout.write(match[0][:-2] + f"&#{ord(match[0][-1])};")
+    elif match["ticks"]:
+        closing = next_delimiter.get(match.start())
+        if closing is None:
+            sys.stdout.write(match[0])
+            continue
+        literal = source[cursor:closing]
+        cursor = closing + len(match[0])
+        if re.fullmatch(r"[^\s\[\]]+|verdict: \w+|<!-- pr-review-loop-summary -->", literal):
+            sys.stdout.write(source[match.start():cursor])
+        else:
+            sys.stdout.write("code" + "\n" * literal.count("\n"))
+    else:
+        sys.stdout.write("\n" * match[0].count("\n"))
+sys.stdout.write(source[cursor:])
 ' <"$file"
+}
+
+# resolve the first active link whose destination has the requested basename.
+resolve_markdown_link() {
+  local source="$1" prose="$2" basename="$3"
+  local escaped target
+  escaped=$(printf '%s' "$basename" | sed 's/[.[\*^$()+?{|]/\\&/g')
+  target=$(grep -oE "[[][^]]+[]]\([^()[:space:]]*${escaped}(#[^()[:space:]]*)?([[:space:]][^)]*)?\)" <<<"$prose" |
+    sed -nE '1{s/^[^]]*\]\(//; s/[[:space:]#)].*$//; p;}')
+  [[ -n "$target" ]] || return 0
+  if [[ "$target" != /* ]]; then
+    target="$(dirname "$source")/$target"
+  fi
+  [[ -f "$target" ]] || return 0
+  printf '%s/%s\n' "$(cd "$(dirname "$target")" && pwd -P)" "${target##*/}"
 }
 
 # Create a fresh temp git repo under BATS_TEST_TMPDIR/repo and cd into it.

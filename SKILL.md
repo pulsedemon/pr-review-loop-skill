@@ -296,7 +296,7 @@ The append-history helper has already written the new `history[]` entry and adva
 
 ### Step 5: Post final summary comment
 
-Run Step 5 on every terminal status. Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field. With the effective `dry_run=true`, make no PR writes. Report the outcome and any collected findings locally, including partial partitions for an incomplete review. On `SCOPE_SPLIT_RECOMMENDED`, report the saved split recommendation and remaining work from `pr_scope` in the session. Otherwise, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one. `SETUP_ERROR` and `REVIEW_INCOMPLETE` print the failed operation locally. `DRY_RUN_COMPLETE` reports the synthesized partitions in the session.
+Run Step 5 on every terminal status. Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field. With the effective `dry_run=true`, make no PR writes. Report the outcome and any collected findings locally, including partial partitions for an incomplete review. On a dry-run `SCOPE_SPLIT_RECOMMENDED` exit, report the saved split recommendation and remaining work from `pr_scope` in the session. With the effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one. `SETUP_ERROR` and `REVIEW_INCOMPLETE` print the failed operation locally. `DRY_RUN_COMPLETE` reports the synthesized partitions in the session.
 
 **Contract:**
 

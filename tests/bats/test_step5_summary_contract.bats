@@ -16,15 +16,17 @@ _step5_section() {
 }
 
 @test "docs/step5-summary.md routes scope_split_recommended to split addendum" {
-  grep -q 'SCOPE_SPLIT_RECOMMENDED' "${REPO_ROOT}/docs/step5-summary.md"
-  grep -q 'summary_split_addendum.md' "${REPO_ROOT}/docs/step5-summary.md"
+  local summary
+  summary=$(read_markdown_prose "${REPO_ROOT}/docs/step5-summary.md")
+  grep -qE '^\| `SCOPE_SPLIT_RECOMMENDED` \| Needs-attention template .* populated from the `pr_scope` block in state' <<<"$summary"
+  grep -Fq 'summary_split_addendum.md' <<<"$summary"
 }
 
 @test "Step 5 uses the routing table for terminal statuses from any step" {
   local section
   section=$(_step5_section)
   grep -Fq 'Run Step 5 on every terminal status.' <<<"$section"
-  grep -Fq 'Otherwise, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one.' <<<"$section"
+  grep -Fq 'With the effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one.' <<<"$section"
 }
 
 @test "the split comment reports size without claiming it crossed the threshold" {
@@ -74,9 +76,9 @@ _step5_section() {
   section=$(_step5_section)
   summary=$(read_markdown_prose "${REPO_ROOT}/docs/step5-summary.md")
   grep -Fq 'Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field.' <<<"$section"
-  grep -Eq '^Run Step 5 on every terminal status\..* With the effective `dry_run=true`, make no PR writes\..* Otherwise, post one PR summary comment when the \[routing table\]' <<<"$section"
+  grep -Eq '^Run Step 5 on every terminal status\..* With the effective `dry_run=true`, make no PR writes\..* With the effective `dry_run=false`, post one PR summary comment when the \[routing table\]' <<<"$section"
   grep -Fq 'Report the outcome and any collected findings locally, including partial partitions for an incomplete review.' <<<"$section"
-  grep -Fq 'On `SCOPE_SPLIT_RECOMMENDED`, report the saved split recommendation and remaining work from `pr_scope` in the session.' <<<"$section"
+  grep -Fq 'On a dry-run `SCOPE_SPLIT_RECOMMENDED` exit, report the saved split recommendation and remaining work from `pr_scope` in the session.' <<<"$section"
   grep -qE '^\| `DRY_RUN_COMPLETE` \| No PR comment\. Report all partitions from \[§4c\]' <<<"$summary"
   grep -qF 'not** run on that one' "${REPO_ROOT}/docs/comment-handling.md"
 }

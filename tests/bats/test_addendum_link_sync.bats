@@ -36,7 +36,8 @@ Read [the rules](_context_addendum.md).
 [escaped closer\](_context_addendum.md)
 <!-- [comment](_context_addendum.md) -->
 `[inline example](_context_addendum.md)`
-<pre>[HTML example](_context_addendum.md)</pre>
+<pre
+ data-kind="example">[HTML example](_context_addendum.md)</pre>
     [indented example](_context_addendum.md)
 EOF
   local prose
@@ -65,41 +66,24 @@ _panel_files() {
   done < <(python3 "${SCRIPTS}/personas_manifest.py" --list panel-files)
 }
 
+setup_file() {
+  local file
+  mkdir -p "${BATS_FILE_TMPDIR}/prose"
+  while IFS= read -r file; do
+    read_markdown_prose "$file" >"${BATS_FILE_TMPDIR}/prose/${file##*/}" || return 1
+  done < <(_panel_files)
+  file="${REPO_ROOT}/reviewers/adversary.md"
+  read_markdown_prose "$file" >"${BATS_FILE_TMPDIR}/prose/${file##*/}"
+}
+
 # Extract an H2 section by exact heading, ending at the next "## " heading.
 _extract_section() {
   local file="$1" heading="$2"
-  read_markdown_prose "$file" | awk -v h="$heading" '
+  awk -v h="$heading" '
     $0 == h { capturing = 1; print; next }
     capturing && /^## / { capturing = 0 }
     capturing { print }
-  '
-}
-
-# Resolve the first markdown link target in $section whose path ends in
-# $basename, relative to $file's directory, and echo the absolute path.
-# Echoes nothing when the section carries no such link.
-_resolve_link() {
-  local file="$1" section="$2" base="$3"
-  local link_path persona_dir resolved base_re
-  # Escape ERE metacharacters in the basename before interpolating it. An
-  # unescaped `.` matches any character, so `_working_tree_addendum.md` would
-  # also match a link to `_working_tree_addendumXmd`. The disk-resolution
-  # check below rejects that, but the pattern should not depend on a later
-  # assertion to be correct. Matches the escaped-literal form used in
-  # test_move_c_drift_guard.bats.
-  base_re=$(printf '%s' "$base" | sed 's/[.[\*^$()+?{|]/\\&/g')
-  link_path=$(echo "$section" \
-    | grep -oE "[[][^]]+[]]\([^)]*${base_re}[^)]*\)" \
-    | head -1 \
-    | sed -E 's/^[^]]*\]\(//; s/\)$//; s/#.*$//')
-  [[ -n "$link_path" ]] || return 0
-  persona_dir=$(dirname "$file")
-  if [[ "$link_path" = /* ]]; then
-    resolved="$link_path"
-  else
-    resolved=$(cd "$persona_dir" && cd "$(dirname "$link_path")" 2>/dev/null && pwd)/$(basename "$link_path")
-  fi
-  printf '%s\n' "$resolved"
+  ' "${BATS_FILE_TMPDIR}/prose/${file##*/}"
 }
 
 @test "addendums: manifest reports at least 1 panel file (link checks are non-vacuous)" {
@@ -151,7 +135,7 @@ _resolve_link() {
       echo " orchestrator's in-progress edit.)"
       return 1
     }
-    resolved=$(_resolve_link "$f" "$section" "$WORKING_TREE_ADDENDUM")
+    resolved=$(resolve_markdown_link "$f" "$section" "$WORKING_TREE_ADDENDUM")
     [[ -n "$resolved" ]] || {
       echo "'## Working tree' section in $f does not link ${WORKING_TREE_ADDENDUM}"
       echo "section body:"
@@ -186,7 +170,7 @@ _resolve_link() {
     echo " the same rules.)"
     return 1
   }
-  resolved=$(_resolve_link "$f" "$section" "$WORKING_TREE_ADDENDUM")
+  resolved=$(resolve_markdown_link "$f" "$section" "$WORKING_TREE_ADDENDUM")
   [[ "$resolved" = "$expected" ]] || {
     echo "adversary working-tree link resolves to '$resolved', not '$expected'"
     return 1
@@ -210,7 +194,7 @@ _resolve_link() {
         echo "'$heading' section missing in $f"
         return 1
       }
-      resolved=$(_resolve_link "$f" "$section" "$addendum")
+      resolved=$(resolve_markdown_link "$f" "$section" "$addendum")
       [[ "$resolved" = "$expected" ]] || {
         echo "$addendum link in $f resolves to '$resolved', not '$expected'"
         return 1
@@ -368,7 +352,7 @@ _resolve_link() {
       echo "'## Output' section missing in $f"
       return 1
     }
-    resolved=$(_resolve_link "$f" "$section" "$OUTPUT_ADDENDUM")
+    resolved=$(resolve_markdown_link "$f" "$section" "$OUTPUT_ADDENDUM")
     [[ "$resolved" = "$expected" ]] || {
       echo "output link in $f resolves to '$resolved', not '$expected'"
       echo "(without it the reviewer is never told which keys the schema"
@@ -388,7 +372,7 @@ _resolve_link() {
     echo "'## Output' section missing in reviewers/adversary.md"
     return 1
   }
-  resolved=$(_resolve_link "$f" "$section" "$OUTPUT_ADDENDUM")
+  resolved=$(resolve_markdown_link "$f" "$section" "$OUTPUT_ADDENDUM")
   [[ "$resolved" = "$expected" ]] || {
     echo "adversary output link resolves to '$resolved', not '$expected'"
     return 1
@@ -454,7 +438,7 @@ _resolve_link() {
   for p in comments correctness performance readability requirements security tests; do
     f="${REPO_ROOT}/reviewers/${p}.md"
     section=$(_extract_section "$f" "## Context gathering")
-    resolved=$(_resolve_link "$f" "$section" "$CONTEXT_ADDENDUM")
+    resolved=$(resolve_markdown_link "$f" "$section" "$CONTEXT_ADDENDUM")
     [[ "$resolved" = "$expected" ]] || {
       echo "context link in $f resolves to '$resolved', expected '$expected'"
       return 1

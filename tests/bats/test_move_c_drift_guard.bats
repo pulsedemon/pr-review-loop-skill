@@ -288,7 +288,8 @@ _move_c_files() {
     files+=("$line")
   done < <(_move_c_files)
 
-  local f section link_path persona_dir resolved
+  local f section resolved expected_real
+  expected_real=$(cd "$(dirname "$CANONICAL")" && pwd -P)/${CANONICAL##*/}
   for f in "${files[@]}"; do
     section=$(_extract_persona_move_c "$f")
     [[ -n "$section" ]] || {
@@ -297,41 +298,9 @@ _move_c_files() {
       echo " has no '## Procedure move C' heading)"
       return 1
     }
-    # require a link label so a bare parenthesized path fails the guard.
-    link_path=$(echo "$section" \
-      | grep -oE '[[][^]]+[]]\([^)]*procedure-moves\.md[^)]*\)' \
-      | head -1 \
-      | sed -E 's/^[^]]*\]\(//; s/\)$//; s/#.*$//')
-    [[ -n "$link_path" ]] || {
-      echo "Move C section in $f does not link to procedure-moves.md"
-      echo "(after the SKILL.md split, each move_c persona's Procedure move C"
-      echo " section must contain a markdown link [text](path#frag) whose path"
-      echo " ends in procedure-moves.md.)"
-      echo "section body:"
-      echo "$section" | sed 's/^/    /'
-      return 1
-    }
-    # Resolve the link target relative to the persona's directory and
-    # confirm the file exists on disk. Catches typos, directory
-    # moves, and stale paths that string-only checks miss.
-    persona_dir=$(dirname "$f")
-    if [[ "$link_path" = /* ]]; then
-      resolved="$link_path"
-    else
-      resolved=$(cd "$persona_dir" && cd "$(dirname "$link_path")" 2>/dev/null && pwd)/$(basename "$link_path")
-    fi
-    [[ -f "$resolved" ]] || {
-      echo "Move C link in $f points at '$link_path' which does not resolve to a file on disk"
-      echo "  resolved (from persona dir $persona_dir) to: $resolved"
-      return 1
-    }
-    # Cross-check that the resolved path is the canonical doc, not
-    # some other procedure-moves.md elsewhere in the tree.
-    local resolved_real expected_real
-    resolved_real=$(cd "$(dirname "$resolved")" && pwd)/$(basename "$resolved")
-    expected_real=$(cd "$(dirname "$CANONICAL")" && pwd)/$(basename "$CANONICAL")
-    [[ "$resolved_real" = "$expected_real" ]] || {
-      echo "Move C link in $f resolves to '$resolved_real', not the canonical $expected_real"
+    resolved=$(resolve_markdown_link "$f" "$section" "${CANONICAL##*/}")
+    [[ "$resolved" == "$expected_real" ]] || {
+      echo "Move C link in $f resolves to '$resolved', expected '$expected_real'"
       return 1
     }
   done
@@ -412,10 +381,11 @@ _move_c_files() {
     echo "reviewers/adversary.md missing — adversary inheritance contract cannot be checked"
     return 1
   }
-  read_markdown_prose "$adv" | grep -qE '[[][^]]+[]]\([^)]*procedure-moves\.md[^)]*\)' || {
-    echo "reviewers/adversary.md does not contain a markdown link to procedure-moves.md"
-    echo "(the adversary inherits Move C and needs the canonical-body pointer in its"
-    echo " prompt — see the inheritance note in docs/procedure-moves.md.)"
+  local resolved expected_real
+  resolved=$(resolve_markdown_link "$adv" "$(read_markdown_prose "$adv")" "${CANONICAL##*/}")
+  expected_real=$(cd "$(dirname "$CANONICAL")" && pwd -P)/${CANONICAL##*/}
+  [[ "$resolved" == "$expected_real" ]] || {
+    echo "adversary Move C link resolves to '$resolved', expected '$expected_real'"
     return 1
   }
 }
