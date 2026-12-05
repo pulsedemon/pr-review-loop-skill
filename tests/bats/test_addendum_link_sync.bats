@@ -73,9 +73,9 @@ _resolve_link() {
   # test_move_c_drift_guard.bats.
   base_re=$(printf '%s' "$base" | sed 's/[.[\*^$()+?{|]/\\&/g')
   link_path=$(echo "$section" \
-    | grep -oE "\([^)]*${base_re}[^)]*\)" \
+    | grep -oE "[[][^]]+[]]\([^)]*${base_re}[^)]*\)" \
     | head -1 \
-    | sed -E 's/^\(//; s/\)$//; s/#.*$//')
+    | sed -E 's/^[^]]*\]\(//; s/\)$//; s/#.*$//')
   [[ -n "$link_path" ]] || return 0
   persona_dir=$(dirname "$file")
   if [[ "$link_path" = /* ]]; then

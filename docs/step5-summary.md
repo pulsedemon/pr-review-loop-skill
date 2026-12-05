@@ -11,11 +11,11 @@ This document owns final-summary routing and rendering. [Step 5 in `SKILL.md`](.
 | `SCOPE_SPLIT_RECOMMENDED` | Needs-attention template with the **Recommended split** section populated from the `pr_scope` block in state |
 | `REVIEW_INCOMPLETE` | A required review or comment operation did not complete. Report the failed operation locally; do not post a final PR comment. |
 | `SETUP_ERROR` | No PR comment. After the terminal metric write, print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return. |
-| `DRY_RUN_COMPLETE` | No PR comment. Report the synthesized `{blockers, suggestions, nits}` partitions in the session and return. §4c already recorded the findings through §4i's no-commit path and skipped comment disposition and replies. |
+| `DRY_RUN_COMPLETE` | No PR comment. Report all partitions from [§4c](../SKILL.md#4c-synthesize) in the session and return. §4c already recorded the findings through §4i's no-commit path and skipped comment disposition and replies. |
 
 ## Terminal metric write (mandatory)
 
-On comment-posting statuses, run this after the summary comment is posted or updated, never before: the script marks the loop completed, and a marker written ahead of a failed post would make the next run reinitialize instead of delivering the summary. On `SETUP_ERROR`, `REVIEW_INCOMPLETE`, and `DRY_RUN_COMPLETE`, run it before returning:
+Run this after posting or updating the summary comment. On local-only exits, including a dry run that ends with a scope split recommendation, run it before returning. The script marks the loop completed, so writing the metric before a required comment risks losing that comment on resume.
 
 ```bash
 TERMINAL_STATUS=<status> bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"

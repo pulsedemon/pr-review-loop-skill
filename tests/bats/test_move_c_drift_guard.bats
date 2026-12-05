@@ -297,13 +297,11 @@ _move_c_files() {
       echo " has no '## Procedure move C' heading)"
       return 1
     }
-    # Extract the first markdown link target whose path ends in
-    # procedure-moves.md. The link form is [text](relative/path#frag).
-    # `grep -oE` returns the parenthesized URL including the trailing ')'.
+    # require a link label so a bare parenthesized path fails the guard.
     link_path=$(echo "$section" \
-      | grep -oE '\([^)]*procedure-moves\.md[^)]*\)' \
+      | grep -oE '[[][^]]+[]]\([^)]*procedure-moves\.md[^)]*\)' \
       | head -1 \
-      | sed -E 's/^\(//; s/\)$//; s/#.*$//')
+      | sed -E 's/^[^]]*\]\(//; s/\)$//; s/#.*$//')
     [[ -n "$link_path" ]] || {
       echo "Move C section in $f does not link to procedure-moves.md"
       echo "(after the SKILL.md split, each move_c persona's Procedure move C"

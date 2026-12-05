@@ -2,9 +2,16 @@
 
 load test_helper
 
+_step5_section() {
+  awk '/^### Step 5:/ { found=1; next } found && /^## / { exit } found' "${REPO_ROOT}/SKILL.md"
+}
+
 @test "SKILL.md Step 5 pins the single marker-tagged summary comment rule" {
-  grep -q '<!-- pr-review-loop-summary -->' "${REPO_ROOT}/SKILL.md"
-  grep -q 'never post multiple summary comments' "${REPO_ROOT}/SKILL.md"
+  local step5
+  step5=$(_step5_section)
+  grep -Fq '`<!-- pr-review-loop-summary -->` on its first line' <<<"$step5"
+  grep -Fq 'Update the existing one across iterations' <<<"$step5"
+  grep -Fq 'never post multiple summary comments' <<<"$step5"
 }
 
 @test "docs/step5-summary.md routes scope_split_recommended to split addendum" {
@@ -14,9 +21,14 @@ load test_helper
 
 @test "Step 5 uses the routing table for terminal statuses from any step" {
   local section
-  section=$(awk '/^### Step 5:/ { found=1; next } found && /^## / { exit } found' "${REPO_ROOT}/SKILL.md")
-  [[ "$section" == *'Run Step 5 on every terminal status.'* ]]
-  [[ "$section" == *'(docs/step5-summary.md#terminal-status-routing)'* ]]
+  section=$(_step5_section)
+  grep -Fq 'Run Step 5 on every terminal status.' <<<"$section"
+  grep -Fq 'post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one.' <<<"$section"
+}
+
+@test "the split comment reports size without claiming it crossed the threshold" {
+  grep -Fq 'This PR was paused to split its changes into smaller PRs (\<new_loc_total\> new LOC, configured threshold \<threshold\>).' \
+    "${REPO_ROOT}/docs/step5-summary.md"
 }
 
 @test "summary_split_addendum.md keeps the required split headings and move-not-recreate text" {
@@ -54,7 +66,8 @@ load test_helper
   # The load-bearing dry_run guarantee. These are prose instructions a host
   # follows, so nothing else fails if the wording drifts back to posting.
   grep -qF 'never** on the §4c `DRY_RUN_COMPLETE` path' "${REPO_ROOT}/SKILL.md"
-  grep -q 'DRY_RUN_COMPLETE' "${REPO_ROOT}/docs/step5-summary.md"
+  _step5_section | grep -Fq 'With the effective `dry_run=true`, make no PR writes, including when Step 3.5 ends the loop.'
+  grep -Fq '| `DRY_RUN_COMPLETE` | No PR comment. Report all partitions from [§4c]' "${REPO_ROOT}/docs/step5-summary.md"
   grep -qF 'not** run on that one' "${REPO_ROOT}/docs/comment-handling.md"
 }
 

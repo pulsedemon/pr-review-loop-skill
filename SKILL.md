@@ -123,7 +123,7 @@ Creates `<git-dir>/pr-loop/state.json`, never tracked, following `templates/stat
 
 ### Step 3.5: PR-scope check (optional)
 
-Skip if `pr_scope=false`. Otherwise: count new LOC, compare to `max_new_loc`, optionally prompt the user, optionally spawn a single subagent (prompt: [`gates/pr-scope.md`](gates/pr-scope.md)); apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). The four substeps, the three agent verdicts, the resume-skip rules, and both non-interactive defaults are canonical in [`docs/pr-scope.md`](docs/pr-scope.md). The single user-visible contract: when prompts are allowed and the agent recommends a split, the user can **abort** (status `SCOPE_SPLIT_RECOMMENDED`, Step 5 posts a needs-attention comment) or **continue** anyway. State and sidecar persistence are owned by [`scripts/pr_scope_step.py`](scripts/pr_scope_step.py).
+Skip if `pr_scope=false`. Otherwise: count new LOC, compare to `max_new_loc`, optionally prompt the user, optionally spawn a single subagent (prompt: [`gates/pr-scope.md`](gates/pr-scope.md)); apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). The four substeps, the three agent verdicts, the resume-skip rules, and both non-interactive defaults are canonical in [`docs/pr-scope.md`](docs/pr-scope.md). When the agent recommends a split, the user can **abort** and route `SCOPE_SPLIT_RECOMMENDED` to Step 5 or **continue** anyway. State and sidecar persistence are owned by [`scripts/pr_scope_step.py`](scripts/pr_scope_step.py).
 
 ### Step 3.6: Mid-iteration resume
 
@@ -296,7 +296,7 @@ The append-history helper has already written the new `history[]` entry and adva
 
 ### Step 5: Post final summary comment
 
-Run Step 5 on every terminal status. Post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one. `SETUP_ERROR`, `REVIEW_INCOMPLETE`, and `DRY_RUN_COMPLETE` write the terminal metric and report the result locally. `SETUP_ERROR` and `REVIEW_INCOMPLETE` print the failed operation, while `DRY_RUN_COMPLETE` reports the synthesized partitions in the session.
+Run Step 5 on every terminal status. With the effective `dry_run=true`, make no PR writes, including when Step 3.5 ends the loop. Report the result locally. Otherwise, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one. `SETUP_ERROR` and `REVIEW_INCOMPLETE` print the failed operation locally. `DRY_RUN_COMPLETE` reports the synthesized partitions in the session.
 
 **Contract:**
 
@@ -305,7 +305,7 @@ Run Step 5 on every terminal status. Post one PR summary comment when the [routi
 - The summary lists the latest inline-comment ledger dispositions and acknowledges issue/review-level comments; reply and baseline mechanics live in [`docs/comment-handling.md`](docs/comment-handling.md).
 - Use the [routing table](docs/step5-summary.md#terminal-status-routing) to select the template.
 - Suggestion and nit bullets come from `scripts/collect_open_findings.py` (this iteration's partitions plus `history[]`), not from the last iteration alone: a delta-gated skip would otherwise drop an earlier one. Rule: [`docs/step5-summary.md`](docs/step5-summary.md#carrying-open-suggestions-and-nits).
-- Write the terminal metric once per loop: after the summary comment is posted on comment-posting statuses, and before the return on `SETUP_ERROR`, `REVIEW_INCOMPLETE`, and `DRY_RUN_COMPLETE`. It marks the loop completed, so it must not run ahead of the comment. Failures log to stderr but do not block the exit. The invocation lives in [`docs/step5-summary.md`](docs/step5-summary.md#terminal-metric-write-mandatory).
+- Write the terminal metric once per loop, after posting the summary or before returning on a local-only exit. It marks the loop completed. Log failures to stderr and continue. The invocation lives in [`docs/step5-summary.md`](docs/step5-summary.md#terminal-metric-write-mandatory).
 - **Never auto-merge.** Merge is always a human action.
 
 See [`docs/step5-summary.md`](docs/step5-summary.md) for the routing table, the per-template prose, the promoted-item provenance suffix rules, and the full rules list.
@@ -335,7 +335,7 @@ for p in list(P.panel()) + [P.adversary()]:
 
 All persona files share the scope-discipline rule above.
 
-The **PR-scope gate** lives in `gates/pr-scope.md`, not `reviewers/`. It runs at most once per loop in Step 3.5, not in the per-iteration fan-out, after the user accepts the prompt. Step 3.5 offers the prompt when new LOC exceeds the threshold or `pr_scope=true`, with `pr_scope=false` disabling the gate.
+The **PR-scope gate** lives in `gates/pr-scope.md` and runs at most once per loop in Step 3.5. See the [prompt and resume rules](docs/pr-scope.md#when-this-step-runs).
 
 ## Safety rails (non-negotiable)
 
