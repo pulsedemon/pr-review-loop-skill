@@ -11,7 +11,8 @@
 #   2   — usage error (missing env, state file absent),
 #         OR state validation error from scripts/pr_loop_state.py
 #         (malformed JSON, invalid nested types, bad timestamps/iteration, etc.).
-#   Other non-zero is forwarded from append_metric.py. The caller logs the failure and continues.
+#   Other non-zero can come from recording completion or appending the metric.
+#   An append failure leaves the completion marker in place.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

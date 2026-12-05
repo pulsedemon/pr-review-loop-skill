@@ -52,11 +52,11 @@ PERSONA_MOVE_C_MAX_LINES=10
 # extract the Move C section up to the next H1 or H2.
 _extract_persona_move_c() {
   local file="$1"
-  read_markdown_prose "$file" | awk '
+  awk '
     /^## Procedure move C/ { capturing = 1 }
     capturing && /^#{1,2} / && !/^## Procedure move C/ { capturing = 0 }
     capturing { print }
-  '
+  ' "${BATS_FILE_TMPDIR}/${file##*/}.prose"
 }
 
 # Resolve the Move C personas from the manifest, expressed as
@@ -73,7 +73,12 @@ _move_c_files() {
 setup_file() {
   local files file
   files=$(_move_c_files)
+  [[ -n "$files" ]] || return 0
   while IFS= read -r file; do
+    [[ -f "$file" ]] || {
+      echo "missing Move C persona file $file"
+      return 1
+    }
     read_markdown_prose "$file" >"${BATS_FILE_TMPDIR}/${file##*/}.prose" || return 1
   done <<<"$files"
 }
@@ -159,7 +164,7 @@ setup_file() {
     return 1
   }
   echo "$term_block" | grep -q '`blocker`\|severity: blocker' || {
-    echo "canonical Move C terminology-drift item does not carry a $(blocker) severity tag"
+    echo 'canonical Move C terminology-drift item is missing its `blocker` severity tag'
     echo "  SKILL.md pins 'terminology drift (blocker)'; the canonical body must say the same."
     echo "  terminology-drift block from $CANONICAL:"
     echo "$term_block" | sed 's/^/    /'

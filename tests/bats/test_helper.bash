@@ -22,7 +22,7 @@ SCRIPTS="${REPO_ROOT}/scripts"
 
 # project active Markdown text and keep the markers used by contract checks.
 read_markdown_prose() {
-  python3 -c '
+  PYTHONIOENCODING=utf-8 python3 -c '
 import re
 import sys
 from pathlib import Path
@@ -45,6 +45,12 @@ for block in blocks:
     if block.type == "list_item_open":
         item = block.info + block.markup + " "
     if block.type != "inline":
+        continue
+    if heading:
+        if not code_depth:
+            title = "".join(t.content for t in block.children if t.type in ("text", "code_inline"))
+            print(heading + title)
+        heading = item = ""
         continue
     parts = []
     for token in block.children or []:
@@ -74,7 +80,7 @@ for block in blocks:
             parts.append("\n")
     prose = "".join(parts)
     if prose:
-        print(heading + item + re.sub(r"(?m)^(#{1,6} )", r"\\\1", prose))
+        print(item + re.sub(r"(?m)^(#{1,6} )", r"\\\1", prose))
     heading = item = ""
 ' "$@"
 }
@@ -110,6 +116,7 @@ def tables(node):
             yield from tables(child)
 
 active = False
+rows = []
 for node in root.children:
     if node.type == "heading" and node.tag in ("h1", "h2"):
         active = node.tag == "h2" and node.children[0].content == heading
@@ -119,14 +126,12 @@ for node in root.children:
             header, = head.children
             if header.children[0].children[0].content != first_column:
                 continue
-            rows = [
+            rows.extend(
                 [cell.children[0].content for cell in row.children]
                 for body in bodies
                 for row in body.children
-            ]
-            print(json.dumps(rows))
-            sys.exit(0)
-print("[]")
+            )
+print(json.dumps(rows))
 ' "$@"
 }
 

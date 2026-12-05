@@ -5,12 +5,17 @@ load test_helper
 SUMMARY_DOC="${REPO_ROOT}/docs/step5-summary.md"
 ROUTING_INDEX="${BATS_FILE_TMPDIR}/terminal-statuses.json"
 
-setup_file() {
+_summary_routing_index() {
   local rows
-  rows=$(read_markdown_table "$SUMMARY_DOC" "Terminal-status routing" Status)
+  rows=$(read_markdown_table "$1" "Terminal-status routing" Status) || return
   jq 'reduce (.[] | .[0] as $statuses | .[1] as $instruction |
-    $statuses | split(", ")[] | {key: gsub("`"; ""), value: $instruction}) as $entry
-    ({}; . + {($entry.key): $entry.value})' <<<"$rows" >"$ROUTING_INDEX"
+    $statuses | split(",")[] | {key: gsub("[`[:space:]]"; ""), value: $instruction}) as $entry
+    ({}; if has($entry.key) then error("duplicate terminal status " + $entry.key)
+     else . + {($entry.key): $entry.value} end)' <<<"$rows"
+}
+
+setup_file() {
+  _summary_routing_index "$SUMMARY_DOC" >"$ROUTING_INDEX"
 }
 
 _step5_section() {
@@ -25,6 +30,20 @@ _summary_routing_instruction() {
   jq -er --arg status "$1" '.[$status]' "$ROUTING_INDEX"
 }
 
+@test "terminal routing rejects a status repeated in a grouped row" {
+  local fixture="${BATS_TEST_TMPDIR}/routing.md"
+  cat >"$fixture" <<'EOF'
+## Terminal-status routing
+
+| Status | PR comment template |
+| --- | --- |
+| `MAX_ITERATIONS`, `SETUP_ERROR` | Needs-attention template |
+| `SETUP_ERROR` | No PR comment |
+EOF
+  run _summary_routing_index "$fixture"
+  [[ "$status" -ne 0 && "$output" == *"duplicate terminal status SETUP_ERROR"* ]]
+}
+
 @test "SKILL.md Step 5 pins the single marker-tagged summary comment rule" {
   local step5
   step5=$(_step5_section)
@@ -36,7 +55,7 @@ _summary_routing_instruction() {
 @test "docs/step5-summary.md routes scope_split_recommended to split addendum" {
   local routing split
   routing=$(_summary_routing_instruction "SCOPE_SPLIT_RECOMMENDED")
-  split=$(_summary_section 'Additional section: `SCOPE_SPLIT_RECOMMENDED` only')
+  split=$(_summary_section "Additional section: SCOPE_SPLIT_RECOMMENDED only")
   [[ "$routing" == 'Needs-attention template with the **Recommended split** section populated from the `pr_scope` block in state' ]]
   grep -qE '^Replace the findings sections with the body in `templates/summary_split_addendum\.md`\.' <<<"$split"
 }
@@ -55,7 +74,7 @@ _summary_routing_instruction() {
 
 @test "the split comment reports size without claiming it crossed the threshold" {
   local section
-  section=$(_summary_section 'Additional section: `SCOPE_SPLIT_RECOMMENDED` only')
+  section=$(_summary_section "Additional section: SCOPE_SPLIT_RECOMMENDED only")
   grep -Fq 'This PR was paused to split its changes into smaller PRs (<new_loc_total> new LOC, configured threshold <threshold>).' \
     <<<"$section"
 }

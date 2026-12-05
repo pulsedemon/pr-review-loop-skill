@@ -62,7 +62,8 @@ CANONICAL="${REPO_ROOT}/${CANONICAL_PATH_FROM_REPO}"
     any(.[]; .[0] == "`verdict: under_threshold`") and
     any(.[]; .[0] == "`verdict: atomic`") and
     any(.[]; .[0] == "`verdict: request_split` (continue anyway)") and
-    any(.[]; .[0] == "`verdict: request_split` (abort to split)" and
+    ([.[] | select(.[2] == "`abort`")] | length == 1) and
+    any(.[]; .[0] == "`verdict: request_split` (abort to split)" and .[2] == "`abort`" and
       .[3] == "Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment).")
   ' <<<"$rows"
 }

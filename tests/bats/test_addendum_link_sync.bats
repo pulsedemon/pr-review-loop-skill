@@ -65,7 +65,7 @@ Example output: <pre>value
 
 </pre>
 
-## Active heading
+## **Active** heading
 Read [the output rules](_output_addendum.md).
 EOF
   local addendum="_context_addendum.md" expected prose resolved
@@ -128,6 +128,10 @@ EOF
   sed '/^\[rules\]/d' "$source" >"${source}.quoted"
   resolved=$(resolve_markdown_link "${source}.quoted" "$addendum" "## Context gathering")
   [[ -z "$resolved" ]]
+  sed '/^\[rules under Output\]/d' "$source" >"${source}.example"
+  resolved=$(resolve_markdown_link "${source}.example" "$addendum" "## Output")
+  [[ -z "$resolved" ]]
+
   for input in \
     '[rules](_context_addendum.md/)' \
     '[rules](_context_addendum.md unquoted title)' \
