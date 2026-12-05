@@ -17,6 +17,7 @@ Findings from different reviewers are deduped using this rule:
 After dedupe, the synthesizer hands the findings to `scripts/promote_findings.py`. The script owns all three opt-in promotion paths and returns the partitioned `{blockers, suggestions, nits, addressed, deferred}` set. Fresh runs leave suggestions unpromoted by default; explicit blockers remain blockers.
 
 ```bash
+set -o pipefail
 jq --argjson f "$findings" --argjson dem "$demoted" \
   '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem}' \
   "$(git rev-parse --git-dir)/pr-loop/state.json" \
@@ -24,7 +25,7 @@ jq --argjson f "$findings" --argjson dem "$demoted" \
 ```
 
 - Exit 0: use the partitioned set as this iteration's action plan.
-- Exit 2: synthesizer error. Capture stderr from the pipeline for Step 5 and exit `SETUP_ERROR`.
+- Any nonzero status: capture stderr from the pipeline for Step 5 and exit `SETUP_ERROR`.
 
 The three promotion paths, applied in order per `suggestion`:
 

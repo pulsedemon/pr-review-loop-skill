@@ -260,7 +260,7 @@ Validate the final `addressed` array before committing as described in [the comm
 #### 4h. Push
 
 ```bash
-bash "$SKILL_ROOT/scripts/safe_push.sh" <head_branch> <expected_remote_sha>
+bash "$SKILL_ROOT/scripts/safe_push.sh" <head_branch> <expected_remote_sha> 2> <diagnostic_file>
 ```
 
 `<expected_remote_sha>` is the remote head this iteration started from (`initial_head_sha`, or `history[-1].head_sha_after` on later iterations). It is required: without it a force-push that rewound the remote to an ancestor of local HEAD reads as fast-forwardable and the loop silently re-pushes over it.

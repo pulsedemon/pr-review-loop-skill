@@ -8,10 +8,14 @@ ROUTING_INDEX="${BATS_FILE_TMPDIR}/terminal-statuses.json"
 _summary_routing_index() {
   local rows
   rows=$(read_markdown_table "$1" "Terminal-status routing" Status 0) || return
-  jq 'reduce (.[] | .[0] as $statuses | .[1] as $instruction |
+  jq --slurpfile schema "${REPO_ROOT}/templates/state.schema.json" '
+    ($schema[0].properties.status.enum | map(select(. != "running") | ascii_upcase) | sort) as $expected |
+    reduce (.[] | .[0] as $statuses | .[1] as $instruction |
     $statuses | split(",")[] | {key: gsub("^\\s+|\\s+$"; ""), value: $instruction}) as $entry
     ({}; if has($entry.key) then error("duplicate terminal status " + $entry.key)
-     else . + {($entry.key): $entry.value} end)' <<<"$rows"
+     else . + {($entry.key): $entry.value} end) |
+    if keys == $expected then . else error("terminal routing statuses differ from the state schema") end
+  ' <<<"$rows"
 }
 
 setup_file() {
@@ -42,6 +46,16 @@ _summary_routing_instruction() {
 EOF
   run _summary_routing_index "$fixture"
   [[ "$status" -ne 0 && "$output" == *"duplicate terminal status SETUP_ERROR"* ]]
+}
+
+@test "terminal routing rejects labels outside the state schema" {
+  local fixture="${BATS_TEST_TMPDIR}/routing.md" label
+  for label in 'SETUP_ERROR&#8203;' '`SETUP_ERROR`<br>`CI_STUCK`'; do
+    awk -v label="$label" '/^\| `SETUP_ERROR` / { print "| " label " | Needs-attention template |" } { print }' \
+      "$SUMMARY_DOC" >"$fixture"
+    run _summary_routing_index "$fixture"
+    [[ "$status" -ne 0 && "$output" == *"terminal routing statuses differ from the state schema"* ]]
+  done
 }
 
 @test "SKILL.md Step 5 pins the single marker-tagged summary comment rule" {
@@ -139,7 +153,24 @@ EOF
   [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic.'* ]]
   grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
   grep -Fq 'If validation or the promotion pipeline fails, capture stderr for Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"
-  grep -Fxq -- '- Exit 2: synthesizer error. Capture stderr from the pipeline for Step 5 and exit `SETUP_ERROR`.' <<<"$synthesis"
+  grep -Fxq -- '- Any nonzero status: capture stderr from the pipeline for Step 5 and exit `SETUP_ERROR`.' <<<"$synthesis"
+  grep -Fxq 'bash "$SKILL_ROOT/scripts/safe_push.sh" <head_branch> <expected_remote_sha> 2> <diagnostic_file>' "${REPO_ROOT}/SKILL.md"
+}
+
+@test "the panel synthesis recipe fails when jq emits partial input before an error" {
+  local recipe
+  recipe=$(awk '
+    /^## Promotion paths$/ { entry = 1 }
+    entry && /^```bash$/ { code = 1; next }
+    code && /^```$/ { exit }
+    code { print }
+  ' "${REPO_ROOT}/docs/synthesis.md")
+  [[ -n "$recipe" ]]
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  printf '%s\n' '{"suggestion_promotion_threshold":0,"adversary_promotion":false,"adversary_solo_promotion":false}' '{broken' >.git/pr-loop/state.json
+  run env SKILL_ROOT="$REPO_ROOT" findings='[]' demoted='[]' bash -c "$recipe"
+  [[ "$status" -ne 0 && "$output" == *"parse error"* ]]
 }
 
 @test "a dry-run scope split records completion for matching state before returning" {

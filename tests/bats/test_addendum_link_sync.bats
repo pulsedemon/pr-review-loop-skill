@@ -65,6 +65,18 @@ Example output: <pre>value
 
 </pre>
 
+## Before example
+
+<code>
+
+## Hidden heading
+
+Read [standalone example](_context_addendum.md) and hidden procedure text.
+
+</code>
+
+Read [active rules](_output_addendum.md).
+
 ## **Active** heading
 Read [the output rules](_output_addendum.md).
 EOF
@@ -74,6 +86,8 @@ EOF
   [[ "$(resolve_markdown_link "$fixture" "$addendum")" == "$expected" ]]
   resolved=$(resolve_markdown_link "$fixture" _output_addendum.md '## Active heading')
   [[ "$resolved" == "${expected%/*}/_output_addendum.md" ]]
+  resolved=$(resolve_markdown_link "$fixture" _output_addendum.md '## Before example')
+  [[ "$resolved" == "${expected%/*}/_output_addendum.md" ]]
   sed '/^Read \[the rules\]/d' "$fixture" >"${fixture}.inactive"
   resolved=$(resolve_markdown_link "${fixture}.inactive" "$addendum")
   [[ -z "$resolved" ]]
@@ -81,6 +95,7 @@ EOF
   [[ "$prose" == *'[the rules]'* ]]
   [[ "$prose" == *'## Active heading'* ]]
   [[ "$prose" != *'[fenced example]'* && "$prose" != *'[raw HTML example]'* ]]
+  [[ "$prose" != *'hidden procedure text'* && "$prose" != *'## Hidden heading'* ]]
   [[ "$prose" != *'the retired procedure'* && "$prose" != *'retired instructions'* ]]
 }
 
@@ -91,13 +106,15 @@ EOF
 
 [Read more](help.md "retired link instructions")
 
+An example <code>[inside</code>](help.md) ends here.
+
 A literal unmatched `
 ## Active heading
 Follow the `active` rule.
 EOF
   prose=$(read_markdown_prose "$fixture")
   [[ "$prose" != *'retired reference instructions'* && "$prose" != *'retired link instructions'* ]]
-  [[ "$prose" == *'## Active heading'*'Follow the `active` rule.'* ]]
+  [[ "$prose" == *'ends here.'*'## Active heading'*'Follow the `active` rule.'* ]]
 }
 
 @test "the resolver fails when its Markdown source is missing" {

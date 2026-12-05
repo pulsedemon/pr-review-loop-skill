@@ -314,6 +314,17 @@ prepare_resume() {
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 
+@test "a scope abort leaves the persisted dry-run mode available for Step 5" {
+  prepare_resume
+  jq '.dry_run = true | .pr_scope = {user_decision: "abort"}' \
+    .git/pr-loop/state.json >"${BATS_TEST_TMPDIR}/updated.json"
+  cp "${BATS_TEST_TMPDIR}/updated.json" .git/pr-loop/state.json
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 14 && "$output" == *SCOPE_SPLIT_RECOMMENDED* ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+  cmp "${BATS_TEST_TMPDIR}/updated.json" .git/pr-loop/state.json
+}
+
 @test "invalid completion markers cannot bypass resume checks" {
   prepare_resume
   for marker in '0' '{}' 'true' 'null' '"invalid"' '"2026-09-10T00:00:00"' '"2026-09-10X00:00+00:00"'; do

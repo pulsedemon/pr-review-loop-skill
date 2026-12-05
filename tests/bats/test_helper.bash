@@ -20,69 +20,8 @@ inode_of() {
 # shellcheck disable=SC2034  # used by *.bats files that `load` this helper
 SCRIPTS="${REPO_ROOT}/scripts"
 
-# project active Markdown text and keep the markers used by contract checks.
 read_markdown_prose() {
-  PYTHONIOENCODING=utf-8 python3 -c '
-import re
-import sys
-from pathlib import Path
-
-from markdown_it import MarkdownIt
-
-file, *literal = sys.argv[1:]
-blocks = MarkdownIt().parse(Path(file).read_text(encoding="utf-8"))
-quote_depth = code_depth = 0
-heading = item = ""
-for block in blocks:
-    if block.type in ("blockquote_open", "blockquote_close"):
-        quote_depth += block.nesting
-    if quote_depth:
-        continue
-    if block.type == "html_block" and re.match(r"\s*</(?:pre|code)\b", block.content, re.I):
-        code_depth = max(0, code_depth - 1)
-    if block.type == "heading_open":
-        heading = "#" * int(block.tag[1:]) + " " if block.level == 0 else ""
-    if block.type == "list_item_open":
-        item = block.info + block.markup + " "
-    if block.type != "inline":
-        continue
-    if heading:
-        if not code_depth:
-            title = "".join(t.content for t in block.children if t.type in ("text", "code_inline"))
-            print(heading + title)
-        heading = item = ""
-        continue
-    parts = []
-    for token in block.children or []:
-        if token.type == "html_inline":
-            tag = re.match(r"<(/?)(?:pre|code)\b", token.content, re.I)
-            if tag and not token.content.endswith("/>"):
-                code_depth = max(0, code_depth + (-1 if tag[1] else 1))
-        if code_depth:
-            continue
-        if token.type == "text":
-            parts.append(token.content.replace("[", "&#91;").replace("]", "&#93;"))
-        elif token.type in ("strong_open", "strong_close", "em_open", "em_close"):
-            parts.append(token.markup)
-        elif token.type == "code_inline" and (
-            token.content in literal
-            or re.fullmatch(r"[^\s\[\]]+|<!-- pr-review-loop-summary -->", token.content)
-        ):
-            parts.append(f"`{token.content}`")
-        elif token.type == "code_inline":
-            parts.append("code")
-        elif token.type == "link_open":
-            href = token.attrGet("href")
-            parts.append("[")
-        elif token.type == "link_close":
-            parts.append(f"]({href})")
-        elif token.type in ("softbreak", "hardbreak"):
-            parts.append("\n")
-    prose = "".join(parts)
-    if prose:
-        print(item + re.sub(r"(?m)^(#{1,6} )", r"\\\1", prose))
-    heading = item = ""
-' "$@"
+  PYTHONIOENCODING=utf-8 python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" prose "$@"
 }
 
 read_markdown_section() {
@@ -96,101 +35,12 @@ read_markdown_section() {
   '
 }
 
-# read rows from the named table in a document section, including tables under lists.
 read_markdown_table() {
-  python3 -c '
-import json
-import sys
-from pathlib import Path
-
-from markdown_it import MarkdownIt
-from markdown_it.tree import SyntaxTreeNode
-
-file, heading, first_column, *plain_columns = sys.argv[1:]
-plain_columns = {int(column) for column in plain_columns}
-
-def inline_text(inline):
-    return "".join(token.content for token in inline.walk() if token.type in ("text", "code_inline"))
-
-def read_row(row):
-    cells = (cell.children[0] for cell in row.children)
-    return [inline_text(cell) if index in plain_columns else cell.content for index, cell in enumerate(cells)]
-
-root = SyntaxTreeNode(MarkdownIt().enable("table").parse(Path(file).read_text(encoding="utf-8")))
-def tables(node):
-    if node.type == "table":
-        yield node
-    elif node.type != "blockquote":
-        for child in node.children:
-            yield from tables(child)
-
-active = False
-rows = []
-for node in root.children:
-    if node.type == "heading" and node.tag in ("h1", "h2"):
-        active = node.tag == "h2" and inline_text(node.children[0]) == heading
-    if active:
-        for table in tables(node):
-            head, *bodies = table.children
-            header, = head.children
-            if inline_text(header.children[0].children[0]) != first_column:
-                continue
-            rows.extend(read_row(row) for body in bodies for row in body.children)
-print(json.dumps(rows))
-' "$@"
+  python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" table "$@"
 }
 
-# index active links by their file and document-level section.
 read_markdown_links() {
-  python3 -c '
-import json
-import os
-import re
-import sys
-from pathlib import Path
-from urllib.parse import unquote, urlsplit
-
-from markdown_it import MarkdownIt
-
-parser = MarkdownIt()
-index = {}
-for source in sys.argv[1:]:
-    blocks = parser.parse(Path(source).read_text(encoding="utf-8"))
-    links = []
-    index[source] = links
-    section = ""
-    code_depth = 0
-    quote_depth = 0
-    for i, block in enumerate(blocks):
-        if block.type in ("blockquote_open", "blockquote_close"):
-            quote_depth += block.nesting
-        if quote_depth:
-            continue
-        if block.type == "heading_open" and block.level == 0 and block.tag in ("h1", "h2"):
-            text = "".join(t.content for t in blocks[i + 1].children if t.type in ("text", "code_inline"))
-            section = "#" * int(block.tag[1:]) + " " + text
-            continue
-        if block.type == "html_block" and re.match(r"\s*</(?:pre|code)\b", block.content, re.I):
-            code_depth = max(0, code_depth - 1)
-        for token in block.children or []:
-            if token.type == "html_inline":
-                tag = re.match(r"<(/?)(?:pre|code)\b", token.content, re.I)
-                if tag and not token.content.endswith("/>"):
-                    code_depth = max(0, code_depth + (-1 if tag[1] else 1))
-            if token.type != "link_open" or code_depth:
-                continue
-            url = urlsplit(token.attrGet("href"))
-            if url.scheme or url.netloc:
-                continue
-            path = unquote(url.path)
-            target = os.path.join(os.path.dirname(source), path)
-            links.append({
-                "section": section,
-                "basename": os.path.basename(path),
-                "destination": os.path.realpath(target) if os.path.isfile(target) else None,
-            })
-print(json.dumps(index))
-' "$@"
+  python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" links "$@"
 }
 
 # resolve the first active link in the requested section, or in the whole file.

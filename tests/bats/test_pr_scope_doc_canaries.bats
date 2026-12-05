@@ -55,38 +55,40 @@ CANONICAL="${REPO_ROOT}/${CANONICAL_PATH_FROM_REPO}"
   grep -Fq 'The agent returns `atomic` or `request_split`. Substep 2 can record `under_threshold` before the agent runs.' <<<"$prose"
 }
 
-_check_scope_abort_route() {
+_check_scope_routes() {
   jq -e '
-    map(select(.[2] == "abort")) |
-    length == 1 and .[0][0] == "verdict: request_split (abort to split)" and
-    .[0][3] == "Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment)."
+    [
+      ["verdict: under_threshold", "not_prompted", "Step 4 silently"],
+      ["verdict: atomic", "continue", "Step 4"],
+      ["verdict: request_split (continue anyway)", "continue", "Step 4"],
+      ["verdict: request_split (abort to split)", "abort",
+        "Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment)."],
+      ["No verdict (substep 3 No path)", "declined_agent", "Step 4"],
+      ["No valid agent output", "agent_failed", "Step 4"]
+    ] as $expected |
+    (map([.[0], .[2], .[3]]) | sort) == ($expected | sort) and
+    any(.[]; .[0] == "No valid agent output" and
+      (.[1] | contains("report the error") and contains("no `verdict` is recorded")))
   '
 }
 
-@test "the scope branch table includes all verdicts and hands aborts to Step 5" {
+@test "the scope branch table gives each branch one decision and destination" {
   local rows
   rows=$(read_markdown_table "$CANONICAL" Substeps Branch 0 2)
-  jq -e '
-    any(.[]; .[0] == "verdict: under_threshold") and
-    any(.[]; .[0] == "verdict: atomic") and
-    any(.[]; .[0] == "verdict: request_split (continue anyway)")
-  ' <<<"$rows"
-  _check_scope_abort_route <<<"$rows"
+  _check_scope_routes <<<"$rows"
 }
 
-@test "the scope branch table rejects a formatted duplicate abort decision" {
-  local fixture="${BATS_TEST_TMPDIR}/scope.md" rows
-  cat >"$fixture" <<'EOF'
-## Substeps
-
-| Branch | Action | user_decision | Next step |
-| --- | --- | --- | --- |
-| `verdict: request_split` (abort to split) | Save the decision. | `abort` | Exit `SCOPE_SPLIT_RECOMMENDED` through [Step 5](../SKILL.md#step-5-post-final-summary-comment). |
-| `verdict: request_split` (abort to split) | Stop. | **``abort``** | Post immediately. |
-EOF
-  rows=$(read_markdown_table "$fixture" Substeps Branch 0 2)
-  run _check_scope_abort_route <<<"$rows"
-  [[ "$status" -eq 1 && "$output" == "false" ]]
+@test "the scope branch table rejects conflicting routes regardless of label formatting" {
+  local fixture="${BATS_TEST_TMPDIR}/scope.md" rows branch
+  for branch in \
+    '| **``verdict: atomic``** | Stop. | `continue` | Step 5 |' \
+    '| `verdict: request_split` (abort to split) | Stop. | **&#32;abort&#32;** | Post immediately. |' \
+    '| `verdict: request_split` (abort to split) | Stop. | `continue` | Post immediately. |'; do
+    awk -v extra="$branch" '/^ *\| No verdict / { print "   " extra } { print }' "$CANONICAL" >"$fixture"
+    rows=$(read_markdown_table "$fixture" Substeps Branch 0 2)
+    run _check_scope_routes <<<"$rows"
+    [[ "$status" -eq 1 && "$output" == "false" ]]
+  done
 }
 
 @test "the scope gate prompt accepts below-threshold reviews" {
@@ -110,20 +112,4 @@ EOF
     echo "docs/pr-scope.md missing the 'Non-interactive' definition section"
     return 1
   }
-}
-
-@test "docs/pr-scope.md routes a failed scope agent to Step 4 as agent_failed" {
-  local row
-  row=$(grep -E '^[[:space:]]*\| No valid agent output \|' "$CANONICAL") || {
-    echo "docs/pr-scope.md has no '| No valid agent output |' row in the verdict table"
-    return 1
-  }
-  local cell
-  for cell in 'report the error' 'no `verdict` is recorded' '| `agent_failed` |' '| Step 4 |'; do
-    grep -qF -- "$cell" <<<"$row" || {
-      echo "failed-agent row missing: $cell"
-      echo "  without it a host whose scope agent fails improvises the outcome or the record"
-      return 1
-    }
-  done
 }
