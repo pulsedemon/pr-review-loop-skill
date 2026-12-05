@@ -265,7 +265,8 @@ def observe_recovery(
 
     if not _origin_matches(target):
         return Recovery("hold", reason="checkout origin no longer matches the PR repository")
-    status = state["pending_summary"]["status"]
+    pending = state["pending_summary"]
+    status = pending["status"]
     if status == "SUCCESS":
         pr, ci_error = _approval_pr(target)
     else:
@@ -281,9 +282,9 @@ def observe_recovery(
     history = state["history"]
     reviewed_base = history[-1].get("review_base") if history else None
     if status == "EXTERNAL_PUSH":
-        if reviewed_base is not None and _review_base(pr) != reviewed_base:
+        if pending.get("base_changed") and _review_base(pr) != reviewed_base:
             return Recovery("resume", status)
-        reason = "checkout and PR refs match the recorded review again"
+        reason = "the recorded external change has cleared"
         if state["iteration"] >= state["max_iterations"]:
             return Recovery("replace", "MAX_ITERATIONS", reason)
         return Recovery("continue", reason=reason)

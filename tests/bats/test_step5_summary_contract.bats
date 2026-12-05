@@ -301,7 +301,8 @@ PY
     PR_NUMBER=1 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
     COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
   [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
-  jq -e '.terminal_status == "EXTERNAL_PUSH" and .reason == "PR base changed after review"' <<<"$output"
+  jq -e '.terminal_status == "EXTERNAL_PUSH" and .base_changed == true and
+    .reason == "PR base changed after review"' <<<"$output"
 
   jq 'del(.history[-1].review_base)' .git/pr-loop/state.json > "$BATS_TEST_TMPDIR/legacy-state.json"
   cp "$BATS_TEST_TMPDIR/legacy-state.json" .git/pr-loop/state.json

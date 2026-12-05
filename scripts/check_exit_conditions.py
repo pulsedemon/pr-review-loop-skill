@@ -220,7 +220,11 @@ def _completion(data: dict, state: dict) -> dict:
         ):
             raise StateValidationError("completion requires remote_base branch and SHA")
         if remote_base != entry["review_base"]:
-            return {"terminal_status": "EXTERNAL_PUSH", "reason": "PR base changed after review"}
+            return {
+                "terminal_status": "EXTERNAL_PUSH",
+                "reason": "PR base changed after review",
+                "base_changed": True,
+            }
     current = comment_projection(data.get("comments"))
     if current is None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "incomplete comment content"}

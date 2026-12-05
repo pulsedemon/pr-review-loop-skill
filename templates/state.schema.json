@@ -92,6 +92,7 @@
           "enum": ["SUCCESS", "MAX_ITERATIONS", "NO_PROGRESS", "TESTS_REGRESSED", "CI_STUCK", "EXTERNAL_PUSH", "SCOPE_SPLIT_RECOMMENDED"]
         },
         "body": { "type": "string", "minLength": 1 },
+        "base_changed": { "const": true },
         "replacement": {
           "type": "object",
           "additionalProperties": false,
@@ -117,6 +118,9 @@
       "dependentSchemas": {
         "attempt": {
           "properties": { "replacement": { "required": ["body"] } }
+        },
+        "base_changed": {
+          "properties": { "status": { "const": "EXTERNAL_PUSH" } }
         }
       }
     },

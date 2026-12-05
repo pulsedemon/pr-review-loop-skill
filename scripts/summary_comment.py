@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from typing import Any
 
 MARKER = "<!-- pr-review-loop-summary -->"
+ATTEMPT_PREFIX = "<!-- pr-review-loop-attempt:"
+ATTEMPT_LINE = re.compile(rf"{re.escape(ATTEMPT_PREFIX)}[0-9a-f]{{32}} -->")
 HTTP_STATUS = re.compile(r"^HTTP/\S+ (\d{3})[^\r\n]*(?:\r?\n)")
 REJECTED = {400, 401, 403, 404, 405, 409, 410, 415, 422, 429}
 
@@ -74,11 +76,25 @@ def authenticated_user() -> str:
     return login
 
 
+def with_attempt_marker(body: str, attempt_id: str) -> str:
+    first, separator, rest = body.partition("\n")
+    return f"{first}\n{ATTEMPT_PREFIX}{attempt_id} -->{separator}{rest}"
+
+
+def without_attempt_marker(body: str) -> str:
+    first, _, rest = body.partition("\n")
+    marker, separator, content = rest.partition("\n")
+    if ATTEMPT_LINE.fullmatch(marker):
+        return f"{first}{separator}{content}"
+    return body
+
+
 def find_summary(target: Target, actor: str) -> dict[str, Any] | None:
     marker_prefix = json.dumps(f"{MARKER}\n")
     selector = f"""
-        def marker: .body == {json.dumps(MARKER)} or (.body | startswith({marker_prefix}));
-        if type != "array" or any(.[]; type != "object" or (.body | type) != "string")
+        def marker: (.body // "") | . == {json.dumps(MARKER)} or startswith({marker_prefix});
+        if type != "array" or any(.[]; type != "object" or
+            (has("body") | not) or (.body != null and (.body | type) != "string"))
         then error("invalid issue comment page")
         elif any(.[]; marker and ((.user.login | type) != "string" or .user.login == ""))
         then error("summary marker ownership is missing")

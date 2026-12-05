@@ -35,6 +35,8 @@ from summary_comment import (
     Target,
     authenticated_user,
     find_summary,
+    with_attempt_marker,
+    without_attempt_marker,
     write_summary,
 )
 from summary_recovery import (
@@ -300,7 +302,7 @@ def _read_state(path: str | Path, *, missing_ok: bool) -> dict[str, Any] | None:
             field = ".".join(["pending_summary", *map(str, error.absolute_path)])
             raise StateValidationError(f"invalid {field}: {error.message}")
         _validate_summary_body(pending["body"], pending["status"])
-        if pending["status"] == "SUCCESS":
+        if pending["status"] == "SUCCESS" or pending.get("base_changed"):
             _validate_reviewed_base(data)
         replacement = pending.get("replacement", {})
         if "body" in replacement:
@@ -1611,6 +1613,8 @@ def _record_loop_metric(args: argparse.Namespace) -> int:
 
 def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
     status = args.terminal_status.upper()
+    if args.base_changed and (status != "EXTERNAL_PUSH" or args.summary_body is None):
+        raise StateValidationError("--base-changed requires an EXTERNAL_PUSH summary")
     validate_timestamp(args.timestamp, "completed_at")
     metric = build_terminal_metric(
         state=state, terminal_status=args.terminal_status, timestamp=args.timestamp
@@ -1632,7 +1636,7 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
         return _finish_selected(args.state, state, status, args.timestamp, metric)
     if state.get("dry_run", False) or status not in SUMMARY_STATUSES:
         raise StateValidationError("this terminal route cannot publish a PR summary")
-    if status == "SUCCESS":
+    if status == "SUCCESS" or args.base_changed:
         _validate_reviewed_base(state)
     snapshot = load_state(args.summary_state)
     require_current_loop(snapshot, loop_identity(state), args.iteration)
@@ -1662,6 +1666,8 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
         replacement["body"] = body
     else:
         state["pending_summary"] = {"status": status, "body": body}
+        if args.base_changed:
+            state["pending_summary"]["base_changed"] = True
     state.pop("iteration_reservation", None)
     write_state_file(args.state, state)
     _publish_pending(args.state, state, args.allow_draft)
@@ -1684,9 +1690,10 @@ def _reconcile_pending(path: str, state: dict[str, Any]) -> None:
         raise SummaryError(f"reconcile the pending summary as {attempt['actor']}")
     comment = find_summary(target, actor)
     identifier = attempt["comment_id"]
+    submitted_body = with_attempt_marker(pending.get("replacement", pending)["body"], attempt["id"])
     if (
         comment is None
-        or comment["body"] != pending.get("replacement", pending)["body"]
+        or comment["body"] != submitted_body
         or (identifier is not None and comment["id"] != identifier)
     ):
         raise SummaryError(
@@ -1706,13 +1713,14 @@ def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> Non
     comment = find_summary(target, actor)
     if publication["status"] == "SUCCESS":
         verify_approval_target(target, state, allow_draft)
-    if comment is not None and comment["body"] == body:
+    if comment is not None and without_attempt_marker(comment["body"]) == body:
         return
     identifier = comment["id"] if comment is not None else None
-    pending["attempt"] = {"id": uuid4().hex, "actor": actor, "comment_id": identifier}
+    attempt_id = uuid4().hex
+    pending["attempt"] = {"id": attempt_id, "actor": actor, "comment_id": identifier}
     write_state_file(path, state)
     try:
-        write_summary(target, actor, identifier, body)
+        write_summary(target, actor, identifier, with_attempt_marker(body, attempt_id))
     except MutationRejected as rejection:
         attempt = pending.pop("attempt")
         try:
@@ -1976,6 +1984,7 @@ def _main(argv: list[str] | None = None) -> int:
     terminal_parser.add_argument("--summary-body")
     terminal_parser.add_argument("--summary-state")
     terminal_parser.add_argument("--allow-draft", action="store_true")
+    terminal_parser.add_argument("--base-changed", action="store_true")
     terminal_parser.add_argument("--from-iteration", action="store_true")
     terminal_parser.set_defaults(script_name="write_terminal_metric")
 

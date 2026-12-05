@@ -34,6 +34,8 @@ invocation’s reservation when it still owns the iteration.
 For a terminal decision from Step 4, pass `--from-iteration` so the locked
 admission still honors a scope abort that appeared during review.
 Pass `--allow-draft` on the initial publication when the invocation permits drafts.
+If the completion decision reports `base_changed: true`, pass `--base-changed`
+so recovery can distinguish a base mismatch from another `EXTERNAL_PUSH` cause.
 
 ```bash
 LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
@@ -44,8 +46,9 @@ LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
 
 The helper holds the state lock through selection validation, marker lookup,
 publication, completion and the metric append. For approval it checks the
-reviewed PR refs again before any write. An existing owned comment with
-the exact body confirms publication without a write. Exit 15 ends locally for a
+reviewed PR refs again before any write. With no outstanding attempt, an owned
+comment with the same rendered body confirms publication without a write.
+Exit 15 ends locally for a
 superseded selection or competing writer. Exit 16 reports a publication failure
 and leaves the loop unfinished. Stop there so a later invocation can recover
 the saved intent. Exit 17 supplies current state in `.state` when the saved
@@ -95,8 +98,10 @@ observation that admits completion. When CI now fails, recovery starts a new
 review if budget remains or reports the budget exit with failed CI. New
 review work uses the normal CI failure handling.
 
-If a mutation is unconfirmed, an unchanged old body or missing comment does
-not prove rejection. Keep the intent until the write is observed or there is
+Each mutation includes a hidden marker with its saved attempt ID. Reconciliation
+requires that marker on the matching comment. A missing comment or matching
+visible wording without the marker does not prove that the attempt resolved.
+Keep the intent until the write is observed or there is
 definitive rejection evidence. After obtaining that evidence, run recovery
 with `--rejected-attempt <attempt-id>` to mark that specific attempt retryable.
 This prepares a retry without publishing.

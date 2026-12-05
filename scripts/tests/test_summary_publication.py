@@ -3,6 +3,7 @@
 import errno
 import json
 import os
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -71,6 +72,7 @@ elif "--method" in args:
                 data["locked_writes"] = data.get("locked_writes", 0) + 1
     data["writes"] += 1
     result = {"id": 11, "body": json.load(sys.stdin)["body"], "user": {"login": "fixture"}}
+    data["last_submission"] = result
     mode = data.get("mode")
     if mode not in {"rejected", "unconfirmed"}:
         data["comment"] = result
@@ -176,6 +178,13 @@ class Checkout:
     def remote_data(self):
         return json.loads(self.remote.read_text())
 
+    def published_body(self):
+        body = self.remote_data()["comment"]["body"]
+        first, receipt, visible = body.split("\n", 2)
+        assert first == MARKER
+        assert re.fullmatch(r"<!-- pr-review-loop-attempt:[0-9a-f]{32} -->", receipt)
+        return f"{first}\n{visible}"
+
     def requests(self):
         path = self.remote.with_suffix(".requests")
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
@@ -231,7 +240,7 @@ class Checkout:
         )
         return result
 
-    def publish(self, snapshot, text, *, allow_draft=False, **options):
+    def publish(self, snapshot, text, *, allow_draft=False, base_changed=False, **options):
         body = self.root / "body.md"
         body.write_text(summary(text))
         return self.run(
@@ -242,6 +251,7 @@ class Checkout:
             "--summary-state",
             str(snapshot),
             *(["--allow-draft"] if allow_draft else []),
+            *(["--base-changed"] if base_changed else []),
             **options,
         )
 
@@ -332,7 +342,7 @@ def test_delayed_summary_cannot_overwrite_a_replacement(checkout, monkeypatch):
         try:
             assert unlocked.wait(timeout=30)
             assert checkout.saved()["status"] == "no_progress"
-            assert checkout.remote_data()["comment"]["body"] == summary("first")
+            assert checkout.published_body() == summary("first")
             checkout.generation = "replacement"
             current = checkout.save_state()
             expect(checkout.publish(current, "new result"), 0)
@@ -340,7 +350,7 @@ def test_delayed_summary_cannot_overwrite_a_replacement(checkout, monkeypatch):
             resume.set()
         assert first.result(timeout=30) == 0
     expect(checkout.publish(delayed, "stale result", generation="selected"), 15)
-    assert checkout.remote_data()["comment"]["body"] == summary("new result")
+    assert checkout.published_body() == summary("new result")
     assert checkout.remote_data()["writes"] == 2
     assert checkout.remote_data()["locked_writes"] == 2
     assert checkout.metrics() == ["NO_PROGRESS", "NO_PROGRESS"]
@@ -410,7 +420,7 @@ def test_initial_approval_can_publish_with_the_draft_opt_in(checkout):
         checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1, allow_draft=True),
         0,
     )
-    assert checkout.remote_data()["comment"]["body"] == summary("CI is green.")
+    assert checkout.published_body() == summary("CI is green.")
     assert checkout.metrics() == ["SUCCESS"]
 
 
@@ -432,10 +442,16 @@ def test_unconfirmed_patch_waits_for_the_original_write(checkout):
     expect(checkout.recover(), 16)
     expect(checkout.run("bash", "write_terminal_metric.sh", status="SETUP_ERROR"), 15)
     assert checkout.remote_data()["writes"] == 1
-    checkout.set_remote(comment={"id": 12, "body": summary("late"), "user": {"login": "fixture"}})
+    sent = checkout.remote_data()["last_submission"]
+    checkout.set_remote(comment={**sent, "id": 12})
     expect(checkout.recover(), 16)
     assert "attempt" in checkout.saved()["pending_summary"]
-    checkout.set_remote(comment={"id": 11, "body": summary("late"), "user": {"login": "fixture"}})
+    checkout.set_remote(comment={**sent, "body": summary("late")})
+    expect(checkout.recover(), 16)
+    assert "attempt" in checkout.saved()["pending_summary"]
+    attempt_id = checkout.saved()["pending_summary"]["attempt"]["id"]
+    assert f"<!-- pr-review-loop-attempt:{attempt_id} -->" in sent["body"]
+    checkout.set_remote(comment=sent)
     expect(checkout.recover(), 0)
     assert checkout.remote_data()["writes"] == 1
     writes = [args for args in checkout.requests() if "--method" in args]
@@ -469,7 +485,7 @@ def test_confirmed_rejection_clears_only_the_named_attempt(checkout):
     assert checkout.remote_data()["writes"] == 1
     checkout.set_remote(mode="ok")
     expect(checkout.recover(), 0)
-    assert checkout.remote_data()["comment"]["body"] == summary("new")
+    assert checkout.published_body() == summary("new")
 
 
 def test_failed_gh_launch_leaves_summary_retryable(checkout, monkeypatch):
@@ -514,8 +530,9 @@ def test_failed_attempt_clear_preserves_the_rejection_diagnostic(checkout, monke
 def test_only_owned_markers_are_candidates(checkout, owned):
     snapshot = checkout.save_state()
     foreign = {"id": 44, "body": summary("foreign"), "user": {"login": "other"}}
+    empty = {"id": 45, "body": None, "user": None}
     original = {"id": 11, "body": summary("old"), "user": {"login": "fixture"}}
-    checkout.set_remote(comment=original if owned else None, feedback=[foreign])
+    checkout.set_remote(comment=original if owned else None, feedback=[foreign, empty])
     expect(checkout.publish(snapshot, "new"), 0)
     mutation = [args for args in checkout.requests() if "--method" in args]
     expected = (
@@ -524,8 +541,8 @@ def test_only_owned_markers_are_candidates(checkout, owned):
         else ["repos/o/r/issues/1/comments", "--method", "POST"]
     )
     assert [args[:3] for args in mutation] == [expected]
-    assert checkout.remote_data()["feedback"] == [foreign]
-    assert checkout.remote_data()["comment"]["body"] == summary("new")
+    assert checkout.remote_data()["feedback"] == [foreign, empty]
+    assert checkout.published_body() == summary("new")
 
 
 def test_missing_summary_ownership_does_not_allow_a_mutation(checkout):
@@ -560,7 +577,7 @@ def test_ineligible_pr_can_reconcile_before_gate_without_a_write(checkout):
     assert json.loads(expect(checkout.run(*observe), 0))["pending_summary"] is True
     checkout.set_remote(
         draft=True,
-        comment={"id": 11, "body": summary("created late"), "user": {"login": "fixture"}},
+        comment=checkout.remote_data()["last_submission"],
     )
     expect(checkout.recover("--reconcile-only"), 0)
     assert "attempt" not in checkout.saved()["pending_summary"]
@@ -614,7 +631,7 @@ def test_existing_external_push_summary_can_retry_from_a_dirty_checkout(checkout
     checkout.set_remote(mode="ok")
     expect(checkout.run("bash", "fetch_pr.sh", "o", "r", "1"), 16)
     expect(checkout.recover(), 0)
-    assert checkout.remote_data()["comment"]["body"] == summary("working tree is dirty")
+    assert checkout.published_body() == summary("working tree is dirty")
     assert checkout.metrics() == ["EXTERNAL_PUSH"]
     assert (checkout.repo / "untracked").read_text() == "existing work"
 
@@ -622,23 +639,30 @@ def test_existing_external_push_summary_can_retry_from_a_dirty_checkout(checkout
 def test_existing_external_push_summary_retries_while_the_base_still_differs(checkout):
     snapshot = approval_snapshot(checkout, max_iterations=2)
     checkout.set_remote(mode="rejected", base_sha="2" * 40)
-    expect(checkout.publish(snapshot, "PR base changed", status="EXTERNAL_PUSH", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "PR base changed", status="EXTERNAL_PUSH", iteration=1, base_changed=True
+        ),
+        16,
+    )
     checkout.set_remote(mode="ok")
     result = json.loads(expect(checkout.recover(iteration=1), 0))
     assert result["action"] == "complete" and result["terminal_status"] == "EXTERNAL_PUSH"
-    assert checkout.remote_data()["comment"]["body"] == summary("PR base changed")
+    assert checkout.published_body() == summary("PR base changed")
     assert checkout.metrics() == ["EXTERNAL_PUSH"]
 
 
 def test_cleared_checkout_failure_does_not_replay_external_push(checkout):
-    snapshot = checkout.save_state()
+    snapshot = approval_snapshot(checkout, max_iterations=2)
     untracked = checkout.repo / "temporary"
     untracked.write_text("fixture work")
     checkout.set_remote(mode="rejected")
-    expect(checkout.publish(snapshot, "working tree is dirty", status="EXTERNAL_PUSH"), 16)
+    expect(
+        checkout.publish(snapshot, "working tree is dirty", status="EXTERNAL_PUSH", iteration=1), 16
+    )
     untracked.unlink()
-    checkout.set_remote(mode="ok")
-    result = json.loads(expect(checkout.recover(), 0))
+    checkout.set_remote(mode="ok", base_sha="2" * 40)
+    result = json.loads(expect(checkout.recover(iteration=1), 0))
     assert result["action"] == "continue"
     assert "pending_summary" not in checkout.saved()
     assert "completed_at" not in checkout.saved()
@@ -659,7 +683,7 @@ def test_split_summary_uses_live_scope_and_wins_over_budget_exit(checkout):
     assert budget["state"]["pr_scope"]["user_decision"] == "abort"
     assert checkout.remote_data()["writes"] == 0
     expect(checkout.publish(new, "1600 lines", status="SCOPE_SPLIT_RECOMMENDED"), 0)
-    assert checkout.remote_data()["comment"]["body"] == summary("1600 lines")
+    assert checkout.published_body() == summary("1600 lines")
 
 
 def approval_snapshot(checkout, *, max_iterations=1, branch="main"):
@@ -699,7 +723,7 @@ def test_last_iteration_retries_success_and_refreshes_ci_wording(checkout):
     expect(checkout.run("bash", "fetch_pr.sh", "o", "r", "1", iteration=1), 16)
     completed = json.loads(expect(checkout.recover("--interval", "0", iteration=1), 0))
     assert completed == {"action": "complete", "terminal_status": "SUCCESS", "reason": ""}
-    assert checkout.remote_data()["comment"]["body"] == summary("CI is green.")
+    assert checkout.published_body() == summary("CI is green.")
     assert checkout.metrics() == ["SUCCESS"]
 
 
@@ -735,7 +759,7 @@ def test_pending_check_resets_no_check_streak(checkout):
         mode="ok", rollups=[None] * 5 + [rollup("PENDING"), None, None, None, rollup()]
     )
     expect(checkout.recover("--interval", "0", "--timeout", "10", iteration=1), 0)
-    assert checkout.remote_data()["comment"]["body"] == summary("CI is green.")
+    assert checkout.published_body() == summary("CI is green.")
     assert checkout.metrics() == ["SUCCESS"]
 
 
@@ -745,7 +769,7 @@ def test_pass_before_final_feedback_fetch_resets_no_check_streak(checkout):
     expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
     checkout.set_remote(mode="ok", rollups=[None] * 5 + [rollup(), None, rollup()])
     expect(checkout.recover("--interval", "0", "--timeout", "10", iteration=1), 0)
-    assert checkout.remote_data()["comment"]["body"] == summary("CI is green.")
+    assert checkout.published_body() == summary("CI is green.")
 
 
 def test_final_status_context_failure_blocks_replay_after_green_ci(checkout):
@@ -799,6 +823,18 @@ def test_recovery_waits_for_the_matching_origin(checkout):
     assert checkout.metrics() == ["SUCCESS"]
 
 
+def test_recovery_distinguishes_an_unavailable_origin(checkout):
+    snapshot = approval_snapshot(checkout)
+    checkout.set_remote(mode="rejected", rollup=rollup())
+    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    checkout.git("remote", "remove", "origin")
+    result = checkout.recover(iteration=1)
+    expect(result, 16)
+    assert "cannot verify checkout origin" in result.stderr
+    assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
+    assert checkout.remote_data()["writes"] == 1
+
+
 @pytest.mark.parametrize(
     "reviewed_branch,remote_sha", [("release-base", "1" * 40), ("main", "2" * 40)]
 )
@@ -812,7 +848,7 @@ def test_recovery_cannot_replay_an_approval_after_the_base_changes(
     rendered = json.loads(expect(checkout.recover(iteration=1), 0))
     assert rendered["state"]["pending_summary"]["replacement"]["status"] == "EXTERNAL_PUSH"
     expect(checkout.publish_replacement(rendered, "review context changed"), 0)
-    assert checkout.remote_data()["comment"]["body"] == summary("review context changed")
+    assert checkout.published_body() == summary("review context changed")
     assert checkout.metrics() == ["EXTERNAL_PUSH"]
 
 
@@ -842,7 +878,7 @@ def test_replacement_cannot_publish_after_its_ci_evidence_changes(checkout):
     assert checkout.remote_data()["writes"] == 1
     assert "completed_at" not in checkout.saved()
     expect(checkout.recover(iteration=1, generation=result["identity"][-1]), 0)
-    assert checkout.remote_data()["comment"]["body"] == summary("CI is green.")
+    assert checkout.published_body() == summary("CI is green.")
     assert checkout.metrics() == ["SUCCESS"]
 
 
@@ -872,8 +908,23 @@ def test_timed_out_recovery_can_publish_after_ci_becomes_empty(checkout):
     assert result["state"]["pending_summary"]["replacement"]["status"] == "CI_STUCK"
     checkout.set_remote(rollup=None)
     expect(checkout.publish_replacement(result, "CI indeterminate"), 0)
-    assert checkout.remote_data()["comment"]["body"] == summary("CI indeterminate")
+    assert checkout.published_body() == summary("CI indeterminate")
     assert checkout.metrics() == ["CI_STUCK"]
+
+
+def test_ci_failure_restarts_review_with_budget_remaining(checkout):
+    snapshot = approval_snapshot(checkout, max_iterations=2)
+    checkout.set_remote(mode="rejected", rollup=rollup())
+    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    checkout.set_remote(mode="ok", rollup=rollup("FAILURE"))
+    resumed = json.loads(expect(checkout.recover(iteration=1), 0))
+    assert resumed["action"] == "continue" and resumed["reason"] == "current CI is failing"
+    assert resumed["identity"][-1] != checkout.generation
+    assert resumed["iteration"] == 1
+    saved = checkout.saved()
+    assert saved["force_full_panel"] and "completed_at" not in saved
+    assert "pending_summary" not in saved
+    assert checkout.remote_data()["writes"] == 1
 
 
 @pytest.mark.parametrize("max_iterations, action", [(1, "render"), (2, "continue")])
@@ -900,7 +951,7 @@ def test_fresh_feedback_supersedes_pending_approval(checkout, max_iterations, ac
     if action == "render":
         assert result["state"]["pending_summary"]["replacement"]["status"] == "MAX_ITERATIONS"
         expect(checkout.publish_replacement(result, "new feedback exceeds budget"), 0)
-        assert checkout.remote_data()["comment"]["body"] == summary("new feedback exceeds budget")
+        assert checkout.published_body() == summary("new feedback exceeds budget")
         assert checkout.metrics() == ["MAX_ITERATIONS"]
     else:
         assert checkout.saved()["force_full_panel"]
