@@ -11,7 +11,7 @@
 # or a short string on partial failure (see empty_payload + emit_failure).
 #
 # filters applied:
-#   - drop any comment whose body's FIRST LINE begins with the
+#   - drop issue and inline comments whose body's FIRST LINE begins with the
 #     "<!-- pr-review-loop-summary -->" marker
 #   - drop any issue_comment or review_comment whose body's FIRST LINE begins
 #     with the "<!-- pr-review-loop-reply -->" marker (loop-posted replies).
@@ -222,6 +222,7 @@ RESOLVED_MAP=$(printf '%s' "$THREADS_RAW" | jq '[
 SUMMARY_MARKER='<!-- pr-review-loop-summary -->'
 REPLY_MARKER='<!-- pr-review-loop-reply -->'
 # callers bind $sm and $rm to the two markers.
+# shellcheck disable=SC2016
 LOOP_MARKER_DEF='def loop_marker: (.body // "") | startswith($sm) or startswith($rm);'
 
 # input shape is `[[page1...], [page2...]]` from gh api --paginate --slurp;
@@ -250,9 +251,8 @@ normalize_review_comments() {
 }
 
 normalize_reviews() {
-  jq --arg author "$AUTHOR" --arg marker "$SUMMARY_MARKER" '
+  jq --arg author "$AUTHOR" '
     [ .[][]
-      | select(((.body // "") | startswith($marker)) | not)
       | { id: (.id|tostring), author: .user.login, is_pr_author: (.user.login == $author),
           body: (.body // ""), state: .state,
           submitted_at: (.submitted_at // .created_at // ""), source: "review" }

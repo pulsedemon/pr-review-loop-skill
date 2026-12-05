@@ -164,7 +164,7 @@ def _local_git(*args: str) -> str:
     try:
         return subprocess.check_output(
             ["git", *args], text=True, stderr=subprocess.PIPE, timeout=15
-        ).strip()
+        ).removesuffix("\n")
     except subprocess.CalledProcessError as exc:
         raise SummaryError(f"cannot verify checkout ({exc.stderr.strip() or exc})") from exc
     except (OSError, subprocess.TimeoutExpired) as exc:

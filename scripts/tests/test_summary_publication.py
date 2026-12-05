@@ -489,11 +489,11 @@ def test_recovery_reports_malformed_discussion_state_without_a_traceback(checkou
     assert checkout.remote_data()["writes"] == 0
 
 
-@pytest.mark.parametrize("field", ["branch", "sha"])
-def test_history_append_rejects_a_trailing_newline_in_the_base_ref(checkout, field):
+@pytest.mark.parametrize("field,suffix", [("branch", "\n"), ("branch", "..next"), ("sha", "\n")])
+def test_history_append_rejects_a_malformed_base_ref(checkout, field, suffix):
     checkout.save_state()
     review_base = {"branch": "main", "sha": "1" * 40}
-    review_base[field] += "\n"
+    review_base[field] += suffix
     entry = make_history_entry(
         head_sha_before=checkout.head,
         head_sha_after=checkout.head,
@@ -893,17 +893,31 @@ def test_last_iteration_retries_success_and_refreshes_ci_wording(checkout):
     assert checkout.metrics() == ["SUCCESS"]
 
 
-def test_same_sha_branch_change_takes_precedence_over_pending_success(checkout):
+@pytest.mark.parametrize("other_branch", ["different", "topic\u00a0"])
+def test_same_sha_branch_change_takes_precedence_over_pending_success(checkout, other_branch):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
     expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
     checkout.set_remote(mode="ok")
-    checkout.git("switch", "-q", "-c", "different")
+    checkout.git("switch", "-q", "-c", other_branch)
     result = json.loads(expect(checkout.recover(iteration=1), 0))
     assert result["action"] == "render"
     assert result["state"]["pending_summary"]["replacement"]["status"] == "EXTERNAL_PUSH"
     assert "completed_at" not in checkout.saved()
     assert checkout.remote_data()["writes"] == 1
+
+
+def test_checkout_guard_preserves_a_matching_branch_name(checkout, monkeypatch):
+    branch = "topic\u00a0"
+    checkout.git("switch", "-q", "-c", branch)
+    monkeypatch.chdir(checkout.repo)
+    pr_loop_state._require_checkout(branch, checkout.head)
+
+
+def test_approval_accepts_a_valid_nonbreaking_space_base(checkout):
+    snapshot = approval_snapshot(checkout, branch="\u00a0")
+    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 0)
+    assert checkout.published_body() == summary("CI is green.")
 
 
 def test_checkout_with_hidden_untracked_files_is_unsafe(checkout):

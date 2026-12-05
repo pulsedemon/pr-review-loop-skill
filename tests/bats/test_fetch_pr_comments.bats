@@ -123,6 +123,15 @@ JSON
   echo "$output" | jq -e '.issue_comments==[] and .review_comments==[] and .reviews==[] and .review_threads==[]'
 }
 
+@test "keeps submitted review states regardless of the body prefix" {
+  cat > "$GH_FIXTURES_DIR/reviews.json" <<'JSON'
+[{"id":17,"user":{"login":"reviewer"},"state":"CHANGES_REQUESTED","body":"<!-- pr-review-loop-summary -->\nPlease address the review."}]
+JSON
+  run bash "$SCRIPT" owner repo 1 author
+  [[ "$status" -eq 0 ]]
+  jq -e '.reviews | length == 1 and .[0].id == "17" and .[0].state == "CHANGES_REQUESTED"' <<<"$output"
+}
+
 @test "drops issue comment whose first line is the loop-summary marker" {
   cat > "$GH_FIXTURES_DIR/issue_comments.json" <<'JSON'
 [

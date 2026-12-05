@@ -69,7 +69,7 @@ The skill fails fast if any of these is missing:
 - `git` and `jq` installed
 - Python 3.14+ available as `python3`, with the `jsonschema` version declared in [pyproject.toml](pyproject.toml). Use the [locked Python environment](README.md#python-environment-if-needed) if the host environment does not meet these requirements. An older `python3` runs untested.
 - Current working directory is inside a git repo whose `origin` matches the PR's `owner/repo`
-- Working tree is clean (no uncommitted, staged, or untracked changes; gitignored files are allowed)
+- Fresh setup and ordinary iteration resume require a clean working tree. A pending summary takes the recovery route before this check.
 - Write access to the PR's head branch in the same repository as `origin`. Automated pushes to contributor forks are not supported.
 
 Soft requirement (only needed if CI uses SonarCloud/SonarQube):

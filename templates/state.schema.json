@@ -307,7 +307,7 @@
             "additionalProperties": false,
             "required": ["branch", "sha"],
             "properties": {
-              "branch": { "type": "string", "pattern": "^[^\\u0000-\\u0020\\u007f]+(?![\\s\\S])" },
+              "branch": { "type": "string", "minLength": 1 },
               "sha": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\\s\\S])" }
             }
           },

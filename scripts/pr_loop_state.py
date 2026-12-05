@@ -268,7 +268,23 @@ def _validate_reviewed_base(state: dict[str, Any]) -> None:
         raise StateValidationError("approval publication requires a review of the final head")
     if "review_base" not in entry:
         raise StateValidationError("approval publication requires a reviewed base")
-    validate_history_field("review_base", entry["review_base"], "review_base")
+    validate_review_base(entry["review_base"], "review_base")
+
+
+def validate_review_base(value: Any, label: str) -> None:
+    validate_history_field("review_base", value, label)
+    try:
+        result = subprocess.run(
+            ["git", "check-ref-format", f"refs/heads/{value['branch']}"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        raise StateValidationError(f"cannot validate {label}.branch ({exc})") from exc
+    if result.returncode:
+        raise StateValidationError(f"{label}.branch must be a valid Git branch name")
 
 
 def _read_state(path: str | Path, *, missing_ok: bool) -> dict[str, Any] | None:
@@ -803,7 +819,7 @@ def append_history_entry(
     _validate_optional_status(status)
     _validate_heads(entry)
     if "review_base" in entry:
-        validate_history_field("review_base", entry["review_base"], "review_base")
+        validate_review_base(entry["review_base"], "review_base")
     validate_persisted_findings(entry["findings"])
     for index, finding in enumerate(entry["findings"]):
         if not finding["reviewer"].strip():
@@ -1551,7 +1567,9 @@ def _print_loop_identity(state: dict[str, Any]) -> int:
 
 
 def _current_branch() -> str:
-    return subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], text=True).strip()
+    return subprocess.check_output(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"], text=True
+    ).removesuffix("\n")
 
 
 def _require_checkout(branch: str, expected_head: str) -> None:

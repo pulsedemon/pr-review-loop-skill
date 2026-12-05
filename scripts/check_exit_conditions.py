@@ -36,6 +36,7 @@ from pr_loop_state import (
     valid_panel_reviewers,
     validate_comment_ledger,
     validate_persisted_findings,
+    validate_review_base,
 )
 from state_errors import LoopConflict, StateSchemaError, StateValidationError
 from validate_reviewer_output import has_read_evidence, load_validator, response_errors
@@ -212,11 +213,7 @@ def _completion(data: dict, state: dict) -> dict:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "missing reviewed PR base"}
     if "review_base" in entry:
         remote_base = data.get("remote_base")
-        if not isinstance(remote_base, dict) or any(
-            not isinstance(remote_base.get(field), str) or not remote_base[field].strip()
-            for field in ("branch", "sha")
-        ):
-            raise StateValidationError("completion requires remote_base branch and SHA")
+        validate_review_base(remote_base, "remote_base")
         if remote_base != entry["review_base"]:
             return {
                 "terminal_status": "EXTERNAL_PUSH",

@@ -4,10 +4,10 @@
 # Bound resumes also require the retained LOOP_ITERATION.
 #
 # Behavior:
-#   - Must be run inside a clean git working tree.
+#   - Fresh setup and iteration resume require a clean working tree.
 #   - Verifies `origin` remote matches <owner>/<repo>.
 #   - fresh runs check out the pr head branch; unfinished resumes never switch or pull.
-#   - Fails if there are any uncommitted, staged, or untracked-and-not-gitignored changes.
+#   - Pending summaries go to recovery before checking the working tree or heads.
 # Does NOT clone anywhere. Does NOT use /tmp/.
 #
 # Exits:
