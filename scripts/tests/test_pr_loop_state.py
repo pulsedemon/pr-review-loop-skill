@@ -149,10 +149,15 @@ def test_resume_decision_rejects_inconsistent_state(updates: dict) -> None:
         resume_decision(state=state, current_head="initial", remote_head="initial")
 
 
-def test_main_resume_decision_reads_without_writing(tmp_path, capsys, isolated_schema_path) -> None:
+def test_main_resume_decision_reads_without_writing(
+    tmp_path, capsys, isolated_schema_path, monkeypatch
+) -> None:
     path = tmp_path / "state.json"
     original = json.dumps(
         {
+            "owner": "o",
+            "repo": "r",
+            "pr_number": 9,
             "iteration": 1,
             "max_iterations": 2,
             "history": [
@@ -161,12 +166,13 @@ def test_main_resume_decision_reads_without_writing(tmp_path, capsys, isolated_s
         }
     )
     path.write_text(original)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"state": json.loads(original)})))
 
     assert (
         _main(
             [
                 "resume-decision",
-                "--state",
+                "--live-state",
                 str(path),
                 "--current-head",
                 "head",
@@ -180,15 +186,18 @@ def test_main_resume_decision_reads_without_writing(tmp_path, capsys, isolated_s
     assert path.read_text() == original
 
 
-def test_main_resume_decision_reports_malformed_state(tmp_path, capsys) -> None:
+def test_main_resume_decision_reports_malformed_state(tmp_path, capsys, monkeypatch) -> None:
     path = tmp_path / "state.json"
     path.write_text("{broken")
+    monkeypatch.setattr(
+        "sys.stdin", io.StringIO('{"state":{"owner":"o","repo":"r","pr_number":9}}')
+    )
 
     assert (
         _main(
             [
                 "resume-decision",
-                "--state",
+                "--live-state",
                 str(path),
                 "--current-head",
                 "head",

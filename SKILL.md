@@ -17,7 +17,7 @@ The loop runs authorized work automatically apart from the PR-scope carve-out be
 - **Do not add discretionary approval prompts** during Steps 2–4 (except as explicitly carved out in Step 3.5).
 - **Do not present options**, menus, or "what would you like?" prompts mid-run.
 - **Do not ask** whether to continue after reviewers approve, whether to investigate a CI failure, or whether to attempt a fix. The answer is always yes: proceed per the procedure.
-- Use Step 5's [routing table](docs/step5-summary.md#terminal-status-routing) for terminal statuses. A stale setup selection (Step 2 exit 15) ends locally before Step 5. For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting. Keep captured diagnostics in memory or in a private temporary file outside the checkout.
+- Use Step 5's [routing table](docs/step5-summary.md#terminal-status-routing) for terminal statuses. A stale selection (exit 15 during setup or iteration entry) ends locally before Step 5. For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting. Keep captured diagnostics in memory or in a private temporary file outside the checkout.
 - If you cannot fix a blocker (reviewer-derived or CI-derived), keep iterating. The `NO_PROGRESS` and `CI_STUCK` exits exist precisely for the case where no progress is possible. They are the correct way to surface an unsolvable problem, not an approval prompt.
 - The final PR comment in Step 5 is the loop's summary; required host progress reports still apply. `DRY_RUN_COMPLETE` reports synthesized partitions in the session; `REVIEW_INCOMPLETE` reports the failed review or comment operation locally. Neither posts a final comment.
 
@@ -116,10 +116,10 @@ Operates in-place in the user's current checkout. Run `LOOP_IDENTITY="$LOOP_IDEN
 ### Step 3: Initialize loop state
 
 ```bash
-LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_SETTINGS="$LOOP_SETTINGS" bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>
+LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="${LOOP_ITERATION:-}" LOOP_SETTINGS="$LOOP_SETTINGS" bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>
 ```
 
-A nonzero initialization exit routes to `SETUP_ERROR` with its captured diagnostic. Retain the `Loop identity:` and `Loop iteration:` from successful initialization. The helper creates `<git-dir>/pr-loop/state.json`, never tracked, following `templates/state.schema.json`. If the script reports state already exists for this PR, resume: Step 3.5 applies its resume rules first (a recorded abort re-emits `SCOPE_SPLIT_RECOMMENDED` → Step 5), then Step 3.6 dispatches; the automation contract allows no reset prompt. Fresh setup (`LOOP_IDENTITY=null`) can replace completed state for any PR. If a bound loop completes before initialization, the helper refuses it. If an unfinished one exists for a different PR, refuse. `<git-dir>` is the output of `git rev-parse --git-dir`: `.git` in an ordinary clone, an absolute path such as `/repo/.git/worktrees/<name>` in a linked worktree. Pass explicit initial settings as `LOOP_SETTINGS` per the [identity handoff](docs/resume.md#loop-identity). Resumed loops use recorded values.
+Exit 15 reports a superseded selection locally. Other nonzero initialization exits route to `SETUP_ERROR` with the captured diagnostic. Retain the `Loop identity:` and `Loop iteration:` from successful initialization. The helper creates `<git-dir>/pr-loop/state.json`, never tracked, following `templates/state.schema.json`. If the script reports state already exists for this PR, resume: Step 3.5 applies its resume rules first (a recorded abort re-emits `SCOPE_SPLIT_RECOMMENDED` → Step 5), then Step 3.6 dispatches; the automation contract allows no reset prompt. Fresh setup (`LOOP_IDENTITY=null`) can replace completed state for any PR. If a bound loop completes before initialization, the helper refuses it. If an unfinished one exists for a different PR, refuse. `<git-dir>` is the output of `git rev-parse --git-dir`: `.git` in an ordinary clone, an absolute path such as `/repo/.git/worktrees/<name>` in a linked worktree. Pass explicit initial settings as `LOOP_SETTINGS` per the [identity handoff](docs/resume.md#loop-identity). Resumed loops use recorded values.
 
 ### Step 3.5: PR-scope check (optional)
 
@@ -135,7 +135,7 @@ If `<git-dir>/pr-loop/state.json` already exists when the orchestrator starts (a
 
 ### Step 4: Iteration loop
 
-Before every iteration, resolve `<state.json>` to the saved state file using a checked `git rev-parse --git-dir` call. Send `{"phase":"entry"}` to `scripts/check_exit_conditions.py --state <state.json>`. Capture a failed lookup or checker call for `SETUP_ERROR`. A terminal decision goes to Step 5 before context gathering or agent dispatch. `state.iteration` counts completed iterations; the active iteration is that value plus one.
+Before every iteration, use the [snapshot selector](docs/step5-summary.md#terminal-metric-write-mandatory) with the retained identity and completed count. Exit 15 ends locally. Send `{"phase":"entry"}` to `scripts/check_exit_conditions.py --state <snapshot>` using the selected `state`. Other lookup or checker failures route to `SETUP_ERROR`. A terminal decision goes to Step 5 before dispatch. The active iteration is the retained count plus one.
 
 #### 4a. Gather context for this iteration
 

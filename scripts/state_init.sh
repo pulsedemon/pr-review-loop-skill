@@ -17,6 +17,7 @@
 #      schema cap could not be read (jq invocation failed — file missing or
 #      malformed JSON — or the path is missing/null/non-numeric)
 #   7  gh pr view failed for the given owner/repo/PR
+#   15 selected loop advanced before initialization
 
 set -euo pipefail
 

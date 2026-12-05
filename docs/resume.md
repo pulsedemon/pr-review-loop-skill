@@ -3,17 +3,16 @@
 the executable decision lives in `scripts/pr_loop_state.py resume-decision`.
 `fetch_pr.sh` calls it for unfinished state before any checkout changes,
 using the current local HEAD and the fetched remote head. resume requires the
-recorded branch and never checks out or pulls. it fetches the pr head for validation
-and refreshes the base ref. fetch exits 12, 13,
+recorded branch and never checks out or pulls. It reads the PR head directly from
+the remote ref and refreshes the base ref after validation. fetch exits 12, 13,
 and 14 map to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`;
 exit 8 maps to `SETUP_ERROR`.
 
 ## dispatch
 
 `fetch_pr.sh` passes its retained selection to the resume helper and prints
-`next iteration` on success. Step 3.6 consumes that result. The base fetch
-overwrites `FETCH_HEAD`. If the selected iteration has advanced during the
-head fetch, exit 15 ends setup locally.
+`next iteration` on success. Step 3.6 consumes that result. If the selected
+iteration has advanced during the remote head lookup, exit 15 ends setup locally.
 
 Output is `{terminal_status, reason, next_iteration}`; only a null terminal
 status permits resume. malformed state exits 2 and maps to `SETUP_ERROR`.
@@ -67,11 +66,10 @@ across shell calls. For JSON `null`, retain a null identity and no iteration. A 
 identity includes the repository, PR number and loop generation. The legacy
 generation represents older saved state without a loop ID. Pass the retained identity to Step 2 and keep any identity and iteration it emits. Step 3 resumes that exact
 unfinished loop or initializes from the explicit fresh selection (`null`).
-A different unfinished loop requires a new invocation. On success, retain
-Step 3's identity for every subsequent state write. Never derive it again
-from the state path. At iteration entry, retain the completed count from the
-state used for the entry decision. Replace it with the count returned by a
-successful history append. Use that retained count for terminal operations.
+A bound Step 3 checks both retained values under the state lock. It exits
+locally if the selected iteration has advanced. Retain the selected values
+through dispatch and iteration entry. Only a successful history append for
+this invocation advances the retained count.
 
 For Step 3, set `LOOP_SETTINGS` to a JSON object containing only explicit
 initial overrides. Set `pr_scope_mode` to the JSON string `"auto"`, `"true"` or `"false"`. Use the input names for

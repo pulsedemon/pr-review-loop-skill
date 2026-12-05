@@ -36,22 +36,23 @@ prepare_resume() {
     esac'
   stub_cmd git '
     case "$1" in
-      fetch|pull|checkout)
+      ls-remote|fetch|pull|checkout)
         if [[ -n "${FETCH_TEST_TRACE:-}" ]]; then
           printf "git %s\n" "$*" >> "$FETCH_TEST_TRACE"
         fi ;;
     esac
     case "$1" in
-      fetch)
+      ls-remote)
         if [[ "${FETCH_TEST_FETCH_FAIL:-}" == true ]]; then exit 1; fi
         if [[ -n "${FETCH_TEST_NEW_STATE:-}" ]]; then
           cp "$FETCH_TEST_NEW_STATE" .git/pr-loop/state.json
         fi
         if [[ -f .git/moved-remote ]]; then
-          cp .git/moved-remote .git/FETCH_HEAD
+          printf "%s\t%s\n" "$(cat .git/moved-remote)" refs/pull/1/head
         else
-          printf "%s\n" "$FETCH_TEST_REMOTE" > .git/FETCH_HEAD
+          printf "%s\t%s\n" "$FETCH_TEST_REMOTE" refs/pull/1/head
         fi ;;
+      fetch) echo base-ref > .git/FETCH_HEAD ;;
       pull) echo pull >> "$FETCH_TEST_ACTIONS" ;;
       *) exec "$FETCH_TEST_GIT" "$@" ;;
     esac'
@@ -319,6 +320,24 @@ prepare_resume() {
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 15 && "$output" == *"selected loop advanced during resume"* ]]
   cmp "$FETCH_TEST_NEW_STATE" .git/pr-loop/state.json
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
+@test "a replacement loop at the same iteration ends setup locally" {
+  prepare_resume
+  export FETCH_TEST_NEW_STATE="${BATS_TEST_TMPDIR}/new-state.json"
+  jq '.loop_id = "replacement"' .git/pr-loop/state.json >"$FETCH_TEST_NEW_STATE"
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 15 && "$output" == *"selected loop advanced during resume"* ]]
+  cmp "$FETCH_TEST_NEW_STATE" .git/pr-loop/state.json
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
+@test "resume ignores FETCH_HEAD written by another fetch" {
+  prepare_resume
+  printf '%s\n' aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa > .git/FETCH_HEAD
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 0 && "$output" == *"next iteration: 1"* ]]
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 

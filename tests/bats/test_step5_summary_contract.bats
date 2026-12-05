@@ -221,8 +221,8 @@ EOF
   grep -Eq '^ *gh pr view .+ 2> <diagnostic_file>$' <<<"$startup_code"
   grep -Fq "$fetch_command" <<<"$fetch"
   grep -Fq 'Other nonzero exits route to `SETUP_ERROR` with their captured diagnostics.' <<<"$fetch"
-  grep -Fq 'A nonzero initialization exit routes to `SETUP_ERROR` with its captured diagnostic.' <<<"$init"
-  grep -Fxq 'LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_SETTINGS="$LOOP_SETTINGS" bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>' <<<"$init_code"
+  grep -Fq 'Other nonzero initialization exits route to `SETUP_ERROR` with the captured diagnostic.' <<<"$init"
+  grep -Fxq 'LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="${LOOP_ITERATION:-}" LOOP_SETTINGS="$LOOP_SETTINGS" bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>' <<<"$init_code"
 }
 
 @test "startup and validation helpers retain Git setup diagnostics" {
@@ -534,6 +534,10 @@ JSON
   [[ "$(env -u LOOP_IDENTITY SKILL_ROOT="$REPO_ROOT" OWNER=o REPO=r PR_NUMBER=99 bash -c "$recipe")" == null ]]
   LOOP_IDENTITY=$(jq -c .identity <<<"$selection") python3 "${SCRIPTS}/pr_loop_state.py" select-loop \
     --state "$state" --owner o --repo r --pr-number 9 --iteration 1 | jq '.state' >"$snapshot"
+  jq '.iteration = 2 | .history += [{iteration:2,findings:[]}]' "$snapshot" >"$state"
+  LOOP_IDENTITY='["o","r",9,"selected"]' run python3 "${SCRIPTS}/pr_loop_state.py" select-loop \
+    --state "$state" --owner o --repo r --pr-number 9 --iteration 1
+  [[ "$status" -eq 15 && "$output" == *"selected loop advanced"* ]]
   jq '.loop_id = "replacement" | .dry_run = false | .history[0].findings[0].summary = "replacement finding"' "$snapshot" >"$state"
 
   recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Carrying open suggestions and nits" | sed -n 's/^  | //p')

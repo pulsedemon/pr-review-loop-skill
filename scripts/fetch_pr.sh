@@ -129,11 +129,11 @@ if [[ "$RESUMING" == true ]]; then
     exit 12
   fi
   REMOTE_HEAD=""
-  if git fetch origin "refs/pull/${PR}/head" --quiet; then
-    REMOTE_HEAD=$(git rev-parse --verify FETCH_HEAD 2>/dev/null || true)
+  if REMOTE_REF=$(git ls-remote --exit-code origin "refs/pull/${PR}/head"); then
+    REMOTE_HEAD=${REMOTE_REF%%$'\t'*}
   fi
   DECISION=$(python3 "${HERE}/pr_loop_state.py" resume-decision \
-    --state - --live-state "${GIT_DIR}/pr-loop/state.json" \
+    --live-state "${GIT_DIR}/pr-loop/state.json" \
     --current-head "$(git rev-parse HEAD)" --remote-head "$REMOTE_HEAD" <<<"$SELECTION") || {
     result=$?
     if [[ "$result" == 15 ]]; then

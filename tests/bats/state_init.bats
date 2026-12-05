@@ -12,6 +12,7 @@ setup() {
   export FIXTURE_PR_HEAD
   FIXTURE_PR_HEAD=$(git rev-parse HEAD)
   export LOOP_IDENTITY=null
+  export LOOP_ITERATION=0
   stub_cmd gh 'cat <<JSON
 {"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feature","baseRefName":"main","headRefOid":"$FIXTURE_PR_HEAD","body":"","isDraft":false}
 JSON'
@@ -441,4 +442,18 @@ PY
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 5 && "$output" == *"checkout head differs from the pr head"* ]]
   [[ ! -e .git/pr-loop/state.json ]]
+}
+
+@test "initialization refuses a resume decision superseded after step 2" {
+  run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 0 ]]
+  local state=.git/pr-loop/state.json identity
+  identity=$(sed -n 's/^Loop identity: //p' <<<"$output")
+  jq '.iteration = 1 | .history = [{iteration:1,head_sha_after:.initial_head_sha}]' "$state" > expected.json
+  cp expected.json "$state"
+
+  LOOP_IDENTITY="$identity" LOOP_ITERATION=0 run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 15 && "$output" == *"selected loop advanced before initialization"* ]]
+  cmp expected.json "$state"
+  [[ ! -e .git/pr-loop/metrics.jsonl ]]
 }

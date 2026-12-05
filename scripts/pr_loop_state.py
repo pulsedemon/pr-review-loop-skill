@@ -1303,7 +1303,7 @@ def _select_loop(args: argparse.Namespace) -> int:
         return print_json(None)
     iteration = _validated_iteration(state, require_present=False)
     if args.iteration is not None and args.iteration != iteration:
-        raise LoopConflict("selected loop advanced before the terminal operation")
+        raise LoopConflict("selected loop advanced since it was read")
     result = {"identity": identity, "iteration": iteration}
     if args.observe:
         return print_json(result)
@@ -1353,6 +1353,14 @@ def _start_loop(args: argparse.Namespace) -> int:
                     raise LoopConflict("selected loop changed before state initialization")
                 if expected[:3] != [args.owner, args.repo, args.pr_number]:
                     raise LoopConflict("selected loop belongs to a different pr")
+                selected_iteration = os.environ.get("LOOP_ITERATION", "")
+                if not re.fullmatch(r"0|[1-9][0-9]*", selected_iteration):
+                    raise StateValidationError("LOOP_ITERATION is required for a bound resume")
+                if selected_iteration != str(_validated_iteration(state, require_present=False)):
+                    print(
+                        "state_init: selected loop advanced before initialization", file=sys.stderr
+                    )
+                    return 15
                 print(f"State already exists for PR #{args.pr_number} at {path}")
                 print("Resume: apply Step 3.5's resume rules, then dispatch per Step 3.6.")
                 return _print_loop_identity(state)
@@ -1499,7 +1507,9 @@ def _write_loop_update(args: argparse.Namespace) -> int:
                 comment_updates=payload.get("comment_updates"),
             )
         write_state_file(args.state, state)
-    return print_json(state)
+    if args.command == "append-history":
+        return print_json(state)
+    return 0
 
 
 def _main(argv: list[str] | None = None) -> int:
@@ -1544,8 +1554,7 @@ def _main(argv: list[str] | None = None) -> int:
     increment_parser.add_argument("--state", required=True)
 
     resume_parser = subparsers.add_parser("resume-decision")
-    resume_parser.add_argument("--state", required=True)
-    resume_parser.add_argument("--live-state")
+    resume_parser.add_argument("--live-state", required=True)
     resume_parser.add_argument("--current-head", required=True)
     resume_parser.add_argument("--remote-head", required=True)
 
@@ -1570,9 +1579,7 @@ def _main(argv: list[str] | None = None) -> int:
             return _record_loop_metric(args)
         if args.command in {"append-history", "increment-forced-adversary"}:
             return _write_loop_update(args)
-        if args.command == "resume-decision" and args.state == "-":
-            if args.live_state is None:
-                raise StateValidationError("resume from a selection requires --live-state")
+        if args.command == "resume-decision":
             selection = _load_append_json_arg("-", "loop selection")
             state = selection.get("state") if isinstance(selection, dict) else None
             if not isinstance(state, dict):
@@ -1585,11 +1592,6 @@ def _main(argv: list[str] | None = None) -> int:
                 != _validated_iteration(state, require_present=False)
             ):
                 raise LoopConflict("selected loop advanced during resume")
-        else:
-            state = load_state(args.state)
-        if args.command == "panel-history":
-            return print_json(panel_history(state))
-        if args.command == "resume-decision":
             return print_json(
                 resume_decision(
                     state=state,
@@ -1597,6 +1599,8 @@ def _main(argv: list[str] | None = None) -> int:
                     remote_head=args.remote_head,
                 )
             )
+        if args.command == "panel-history":
+            return print_json(panel_history(load_state(args.state)))
     except (OSError, StateValidationError) as exc:
         script_name = getattr(args, "script_name", "pr_loop_state")
         print(f"{script_name}: {exc}", file=sys.stderr)

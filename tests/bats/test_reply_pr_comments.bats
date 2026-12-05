@@ -177,8 +177,10 @@ JSON
   jq -e '.[][] | select(.id == 999) | .pull_request_review_id == 888 and .in_reply_to_id == 10' \
     "$REMOTE_COMMENTS"
 
-  run python3 "$SCRIPTS/pr_loop_state.py" resume-decision --state "$state" \
-    --current-head reviewed-head --remote-head reviewed-head
+  local selection
+  selection=$(jq -c '{state:.}' "$state")
+  run python3 "$SCRIPTS/pr_loop_state.py" resume-decision --live-state "$state" \
+    --current-head reviewed-head --remote-head reviewed-head <<<"$selection"
   [ "$status" -eq 0 ]
   echo "$output" | jq -e --argjson iteration "$iteration" '
     .terminal_status == null and .next_iteration == $iteration'
