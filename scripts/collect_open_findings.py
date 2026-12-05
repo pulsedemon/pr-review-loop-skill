@@ -392,9 +392,15 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
     kept = _unmatched(fresh, existing["candidates"], current)
     current_candidates = {id(f) for f in current["candidates"]}
     existing_candidates = {id(f) for f in existing["candidates"]}
+    live_settlers = [f for f in current["findings"] if id(f) not in current_candidates]
+    saved_settlers = [f for f in existing["findings"] if id(f) not in existing_candidates]
+    # reserve exact copies before nearby findings can take their fuzzy matches.
+    live_deferrals = {finding_key(f) for f in live_settlers if "promoted_from" in f}
+    saved_deferrals = {finding_key(f) for f in saved_settlers if "promoted_from" in f}
+    exact = live_deferrals & saved_deferrals
     settlers = _unmatched(
-        [f for f in current["findings"] if id(f) not in current_candidates],
-        [f for f in existing["findings"] if id(f) not in existing_candidates],
+        [f for f in live_settlers if "promoted_from" not in f or finding_key(f) not in exact],
+        [f for f in saved_settlers if "promoted_from" not in f or finding_key(f) not in exact],
         current,
     )
     # a duplicate settlement target would retire another nearby open finding.
@@ -456,7 +462,6 @@ def _pair(items: list[dict], findings: list[dict], rnd: dict) -> dict[int, dict]
     the order decides *which* maximum matching, and this is the one that keeps
     the newer text on the item that has to survive on it.
     """
-    candidates = {id(finding) for finding in rnd["candidates"]}
     prefs: dict[int, list[int]] = {}
     for ii, item in enumerate(items):
         matches = [fi for fi, f in enumerate(findings) if is_match_or_summary(item["finding"], f)]
@@ -464,7 +469,7 @@ def _pair(items: list[dict], findings: list[dict], rnd: dict) -> dict[int, dict]
             key=lambda fi: (
                 -_rank(item["finding"], findings[fi])[0],
                 -_rank(item["finding"], findings[fi])[1],
-                id(findings[fi]) not in candidates,
+                findings[fi].get("scope") == "out_of_scope" or "promoted_from" in findings[fi],
                 fi,
             )
         )

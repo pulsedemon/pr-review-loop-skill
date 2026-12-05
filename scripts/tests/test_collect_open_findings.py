@@ -573,14 +573,14 @@ def test_saved_deferral_with_invalid_metadata_cannot_settle_a_suggestion():
         ({"scope": "in_scope", "severity": "blocker", "detail": None}, "findings[0].detail"),
     ],
 )
-def test_live_deferral_with_invalid_metadata_is_rejected(tmp_path, invalid, diagnostic):
+def test_live_raw_finding_with_invalid_metadata_is_rejected(tmp_path, invalid, diagnostic):
     original = finding()
     state_file = tmp_path / "state.json"
     state_file.write_text(json.dumps({"history": [entry(1, findings=[original])]}))
-    deferred = original | {"scope": "out_of_scope"} | invalid
-    blockers = [deferred] if deferred.get("severity") == "blocker" else []
+    raw = original | {"scope": "out_of_scope"} | invalid
+    blockers = [raw] if raw.get("severity") == "blocker" else []
 
-    result = run_cli(current(2, findings=[deferred], blockers=blockers, ran=["tests"]), state_file)
+    result = run_cli(current(2, findings=[raw], blockers=blockers, ran=["tests"]), state_file)
 
     assert result.returncode == 2
     assert result.stdout == ""
@@ -1274,6 +1274,24 @@ def test_a_standalone_saved_deferral_settles_exactly_one_earlier_suggestion(tmp_
         assert [row["file"] for row in json.loads(result.stdout)["suggestions"]] == [other["file"]]
 
 
+def test_an_exact_saved_deferral_copy_does_not_displace_a_nearby_live_deferral():
+    summary = "the cache retains an obsolete parser entry"
+    first = finding(line=5, summary=summary)
+    second = finding(line=15, summary=summary)
+    record = {key: second[key] for key in ("file", "line", "summary")} | {
+        "promoted_from": "suggestion",
+        "promoted_by": "adversary",
+        "promotion_reason": "evidence_verification_failed",
+        "source_reviewers": ["adversary"],
+    }
+    earlier = entry(1, findings=[first, second])
+    legacy = entry(2, ran=[], deferred=[record], ci_status="success", head_sha_after="a" * 40)
+    nearby = dict(first, line=10, scope="out_of_scope")
+    live = current(2, findings=[nearby], deferred=[record])
+
+    assert collect(live, [earlier, legacy])["suggestions"] == []
+
+
 @pytest.mark.parametrize("deferral_first", [False, True])
 def test_simultaneous_deferral_keeps_the_re_raised_items_first_sighting(deferral_first):
     original = finding()
@@ -1286,6 +1304,18 @@ def test_simultaneous_deferral_keeps_the_re_raised_items_first_sighting(deferral
     live = collect(current(2, findings=rows, suggestions=[original], ran=["tests"]), [earlier])
     assert saved == live
     assert saved["suggestions"][0]["first_seen_iteration"] == 1
+
+
+def test_a_tied_open_re_raise_keeps_the_blockers_match():
+    summary = "the cache retains an obsolete parser entry"
+    earlier = entry(1, findings=[finding(line=10, summary=summary)])
+    blocker = finding("correctness", severity="blocker", line=5, summary=summary)
+    reopened = finding("correctness", line=15, summary=summary)
+    reviewed = entry(2, findings=[blocker, reopened], ran=["correctness"])
+
+    result = collect(current(3, ran=["correctness"]), [earlier, reviewed])
+
+    assert result["suggestions"] == []
 
 
 def test_iteration_zero_on_a_resume_still_returns_the_accumulated_sets():
