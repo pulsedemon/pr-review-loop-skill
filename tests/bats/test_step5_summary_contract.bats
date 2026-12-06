@@ -278,6 +278,7 @@ EOF
   local recipe head final_comments diagnostic="${BATS_TEST_TMPDIR}/completion.err"
   recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## SUCCESS gate (§4d.1)")
   make_tmp_repo
+  export GH_FORCE_TTY=1 CLICOLOR_FORCE=1
   head=$(git rev-parse HEAD)
   mkdir -p .git/pr-loop
   final_comments=$(PYTHONPATH="${SCRIPTS}/tests" python3 -B - "$head" <<'PY'

@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from typing import Any, cast
 
 from comment_context import comment_projection
-from summary_comment import SummaryError, Target, github_json
+from summary_comment import SummaryError, Target, github_json, held_stop_signals
 
 _PROTECTED_BRANCHES = {"main", "master", "develop", "release", "prod", "production"}
 _CI_SENTENCES = {
@@ -202,49 +202,37 @@ def _checkout_matches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: 
     )
 
 
-def _terminate(signum: int, _frame: object) -> None:
-    raise SystemExit(128 + signum)
-
-
 def _comments(target: Target, author: str) -> dict[str, Any]:
     script = Path(__file__).resolve().with_name("fetch_pr_comments.sh")
     command = ["bash", str(script), target.owner, target.repo, str(target.number), author]
-    # the fetcher runs in its own session, so SIGTERM must unwind here to stop it. hold a
-    # SIGTERM that lands while it starts until its process group can be killed.
-    received: list[int] = []
-    previous_handler = signal.signal(signal.SIGTERM, lambda signum, _: received.append(signum))
-    try:
-        # own the scratch directory because killing the fetcher bypasses its EXIT trap.
-        with (
-            TemporaryDirectory(prefix="pr-loop-comments-") as scratch,
-            subprocess.Popen(
-                command,
-                stdout=subprocess.PIPE,
-                text=True,
-                env={**os.environ, "TMPDIR": scratch},
-                start_new_session=True,
-            ) as child,
-        ):
-            try:
-                signal.signal(signal.SIGTERM, _terminate)
-                if received:
-                    _terminate(received[0], None)
-                output, _ = child.communicate(timeout=45)
-            except BaseException:
+    # the fetcher runs in its own session, so a stop signal must unwind here to kill it.
+    with held_stop_signals() as arm:
+        try:
+            # own the scratch directory because killing the fetcher bypasses its EXIT trap.
+            with (
+                TemporaryDirectory(prefix="pr-loop-comments-") as scratch,
+                subprocess.Popen(
+                    command,
+                    stdout=subprocess.PIPE,
+                    text=True,
+                    env={**os.environ, "TMPDIR": scratch},
+                    start_new_session=True,
+                ) as child,
+            ):
                 try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                raise
-            if child.returncode:
-                raise subprocess.CalledProcessError(child.returncode, command)
-            return json.loads(output)
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        if received:
-            _terminate(received[0], None)
-        raise SummaryError(f"could not refresh review feedback ({exc})") from exc
-    finally:
-        signal.signal(signal.SIGTERM, previous_handler)
+                    arm()
+                    output, _ = child.communicate(timeout=45)
+                except BaseException:
+                    try:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    raise
+                if child.returncode:
+                    raise subprocess.CalledProcessError(child.returncode, command)
+                return json.loads(output)
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            raise SummaryError(f"could not refresh review feedback ({exc})") from exc
 
 
 def _eligible(pr: dict[str, Any], allow_draft: bool) -> bool:

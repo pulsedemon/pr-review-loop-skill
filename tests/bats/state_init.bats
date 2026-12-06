@@ -13,7 +13,7 @@ setup() {
   FIXTURE_PR_HEAD=$(git rev-parse HEAD)
   export LOOP_IDENTITY=null
   export LOOP_ITERATION=0
-  export GH_FORCE_TTY=1
+  export GH_FORCE_TTY=1 CLICOLOR_FORCE=1
   stub_cmd gh 'cat <<JSON
 {"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feature","baseRefName":"main","headRefOid":"$FIXTURE_PR_HEAD","body":"","isDraft":false}
 JSON'

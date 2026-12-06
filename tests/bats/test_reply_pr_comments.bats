@@ -16,7 +16,7 @@ setup() {
   export SCAN_FAIL="$TMP/scan-fail"
   export POST_FAIL="$TMP/post-fail"
   export PATCH_FAIL="$TMP/patch-fail"
-  export GH_FORCE_TTY=1
+  export GH_FORCE_TTY=1 CLICOLOR_FORCE=1
   printf 'loop-author\n' > "$CURRENT_USER_FILE"
   : > "$MUTATION_LOG"
   cat > "$REMOTE_COMMENTS" <<'JSON'
@@ -25,7 +25,7 @@ JSON
   echo '[[]]' > "$REMOTE_REVIEWS"
   cat > "$FAKEBIN/gh" <<'GHEOF'
 #!/usr/bin/env bash
-[[ -z "${GH_FORCE_TTY+x}" ]] || { echo "GH_FORCE_TTY reached gh" >&2; exit 97; }
+[[ -z "${GH_FORCE_TTY+x}${CLICOLOR_FORCE+x}" ]] || { echo "terminal formatting reached gh" >&2; exit 97; }
 method=GET
 endpoint=""
 body=""

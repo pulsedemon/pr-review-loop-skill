@@ -3,7 +3,11 @@
 import json
 import os
 import re
+import signal
 import subprocess
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,7 +40,51 @@ class Target:
         return f"repos/{self.owner}/{self.repo}/issues/comments/{identifier}"
 
 
+def _stop_for(signum: int) -> None:
+    if signum == signal.SIGINT:
+        raise KeyboardInterrupt
+    raise SystemExit(128 + signum)
+
+
+@contextmanager
+def held_stop_signals() -> Iterator[Callable[[], None]]:
+    """Hold SIGINT and SIGTERM until the yielded arm() runs inside the child's cleanup.
+
+    Each held or later signal then raises KeyboardInterrupt or SystemExit, so the caller
+    can stop its child before unwinding. A no-op off the main thread, where signals never land.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield lambda: None
+        return
+    received: list[int] = []
+    stops = (signal.SIGINT, signal.SIGTERM)
+    previous = {signum: signal.signal(signum, lambda n, _: received.append(n)) for signum in stops}
+
+    def arm() -> None:
+        for signum in stops:
+            signal.signal(signum, lambda n, _: _stop_for(n))
+        if received:
+            _stop_for(received[0])
+
+    try:
+        yield arm
+    except Exception:
+        if received:
+            _stop_for(received[0])
+        raise
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
 def _gh(*args: str, body: str | None = None) -> subprocess.CompletedProcess[str]:
+    with held_stop_signals() as arm:
+        return _run_gh(arm, *args, body=body)
+
+
+def _run_gh(
+    arm: Callable[[], None], *args: str, body: str | None
+) -> subprocess.CompletedProcess[str]:
     command = ["gh", "api", *args]
     try:
         child = subprocess.Popen(
@@ -45,9 +93,13 @@ def _gh(*args: str, body: str | None = None) -> subprocess.CompletedProcess[str]
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            # gh renders JSON for a terminal when GH_FORCE_TTY is set, which breaks parsing.
+            # gh formats JSON for a terminal when either is set, which breaks parsing.
             env={
-                **{key: value for key, value in os.environ.items() if key != "GH_FORCE_TTY"},
+                **{
+                    key: value
+                    for key, value in os.environ.items()
+                    if key not in {"GH_FORCE_TTY", "CLICOLOR_FORCE"}
+                },
                 "GH_PROMPT_DISABLED": "1",
             },
         )
@@ -55,6 +107,7 @@ def _gh(*args: str, body: str | None = None) -> subprocess.CompletedProcess[str]
         raise MutationRejected(f"GitHub CLI did not start ({exc})") from exc
     with child:
         try:
+            arm()
             output, error = child.communicate(body, timeout=30)
         except (OSError, subprocess.TimeoutExpired) as exc:
             child.kill()

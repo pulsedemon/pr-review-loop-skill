@@ -20,8 +20,8 @@
 # CI_SNAPSHOT when set, otherwise <git-dir>/pr-loop/last_ci_status.json in a repo.
 
 set -euo pipefail
-# gh renders JSON for a terminal when this is set, which breaks parsing.
-unset GH_FORCE_TTY
+# gh formats JSON for a terminal when either is set, which breaks parsing.
+unset GH_FORCE_TTY CLICOLOR_FORCE
 
 REPO_FLAG=()
 if [[ "${1:-}" == "--repo" ]]; then

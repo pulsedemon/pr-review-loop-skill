@@ -226,7 +226,7 @@ diagnostic and exit code to Step 5.
 set -eu
 {
   CURRENT_HEAD=$(git rev-parse HEAD)
-  REMOTE_REFS=$(gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER" \
+  REMOTE_REFS=$(env -u GH_FORCE_TTY -u CLICOLOR_FORCE gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER" \
     --jq '{head:.head.sha,base:{branch:.base.ref,sha:.base.sha}}')
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
   COMMENT_CHECK_INPUT=$(jq -e --argjson n "$LOOP_ITERATION" --arg local "$CURRENT_HEAD" \

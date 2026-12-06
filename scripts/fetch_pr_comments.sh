@@ -29,8 +29,8 @@
 #   7 - gh missing (SETUP_ERROR, same as fetch_pr.sh)
 
 set -euo pipefail
-# gh renders JSON for a terminal when this is set, which breaks parsing.
-unset GH_FORCE_TTY
+# gh formats JSON for a terminal when either is set, which breaks parsing.
+unset GH_FORCE_TTY CLICOLOR_FORCE
 
 if [[ $# -lt 3 || -z "$1" || -z "$2" || -z "$3" ]]; then
   echo "usage: fetch_pr_comments.sh <owner> <repo> <pr_number> <pr_author_login>" >&2

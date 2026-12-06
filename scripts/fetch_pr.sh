@@ -25,8 +25,8 @@
 #   16: selected loop has a pending PR summary
 
 set -euo pipefail
-# gh renders JSON for a terminal when this is set, which breaks parsing.
-unset GH_FORCE_TTY
+# gh formats JSON for a terminal when either is set, which breaks parsing.
+unset GH_FORCE_TTY CLICOLOR_FORCE
 
 if [[ $# -ne 3 ]]; then
   echo "Usage: $0 <owner> <repo> <pr_number>" >&2

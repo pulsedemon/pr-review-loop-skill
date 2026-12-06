@@ -5,7 +5,7 @@ load test_helper
 setup() {
   make_tmp_repo
   export LOOP_IDENTITY=null
-  export GH_FORCE_TTY=1
+  export GH_FORCE_TTY=1 CLICOLOR_FORCE=1
 }
 
 prepare_resume() {
