@@ -266,8 +266,8 @@ def approval_change(
 ) -> str | None:
     """Return why fresh evidence no longer admits this approval body, or None.
 
-    A failed CI query is a change (CI_STUCK). An unusable CI rollup and other failed reads
-    raise SummaryError.
+    A failed CI query reports CI_STUCK unless a higher-priority change such as a moved base
+    is found first. An unusable CI rollup and other failed reads raise SummaryError.
     """
     entry = state["history"][-1]
     result = observe_recovery(target, state, entry["head_sha_before"], allow_draft, final=True)

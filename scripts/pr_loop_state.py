@@ -36,6 +36,7 @@ from summary_comment import (
     Target,
     authenticated_user,
     find_summary,
+    stop_for,
     with_attempt_marker,
     without_attempt_marker,
     write_summary,
@@ -1750,6 +1751,8 @@ def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> Non
             raise SummaryError(
                 f"{rejection}. Could not clear rejected attempt {attempt['id']} ({clear_error})"
             ) from clear_error
+        if rejection.held_stop is not None:
+            stop_for(rejection.held_stop)
         raise
     except SummaryError as exc:
         attempt = pending["attempt"]
@@ -1857,6 +1860,7 @@ def _apply_summary_recovery(
         raise SummaryError(result.reason)
     pending = state["pending_summary"]
     if result.action == "continue":
+        state["iteration"] = _validated_iteration(state, require_present=False)
         state.pop("pending_summary")
         state["loop_id"] = uuid4().hex
         state["force_full_panel"] = True

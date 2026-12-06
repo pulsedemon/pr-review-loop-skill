@@ -23,7 +23,13 @@ class SummaryError(ValueError):
 
 
 class MutationRejected(SummaryError):
-    """The mutation did not reach GitHub or was definitively rejected."""
+    """The mutation did not reach GitHub or was definitively rejected.
+
+    held_stop names a stop signal that arrived meanwhile; raise it with stop_for once the
+    saved attempt is cleared.
+    """
+
+    held_stop: int | None = None
 
 
 @dataclass(frozen=True)
@@ -40,7 +46,7 @@ class Target:
         return f"repos/{self.owner}/{self.repo}/issues/comments/{identifier}"
 
 
-def _stop_for(signum: int) -> None:
+def stop_for(signum: int) -> None:
     if signum == signal.SIGINT:
         raise KeyboardInterrupt
     raise SystemExit(128 + signum)
@@ -66,7 +72,7 @@ class StopSignals:
         def stop(signum: int, _frame: object) -> None:
             self.hold()
             kill()
-            _stop_for(signum)
+            stop_for(signum)
 
         if self.active:
             for signum in _STOP_SIGNALS:
@@ -91,19 +97,27 @@ def held_stop_signals() -> Iterator[StopSignals]:
         return
     previous = {signum: signal.getsignal(signum) for signum in _STOP_SIGNALS}
     signals = StopSignals(active=True)
+
+    def restore() -> int | None:
+        # check only after restoring, so no signal lands in a holder nobody reads.
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        return signals.received[0] if signals.received else None
+
     signals.hold()
     try:
         yield signals
-    except Exception as exc:
-        if signals.received and not isinstance(exc, MutationRejected):
-            _stop_for(signals.received[0])
+    except MutationRejected as exc:
+        exc.held_stop = restore()
         raise
-    else:
-        if signals.received:
-            _stop_for(signals.received[0])
-    finally:
-        for signum, handler in previous.items():
-            signal.signal(signum, handler)
+    except BaseException as exc:
+        held = restore()
+        if held is not None and isinstance(exc, Exception):
+            stop_for(held)
+        raise
+    held = restore()
+    if held is not None:
+        stop_for(held)
 
 
 def _gh(*args: str, body: str | None = None) -> subprocess.CompletedProcess[str]:

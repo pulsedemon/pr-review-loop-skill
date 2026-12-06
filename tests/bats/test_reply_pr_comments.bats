@@ -553,6 +553,18 @@ EOF
   [ -z "$output" ] || [[ "$output" == *"jq parse failed"* ]]
 }
 
+@test "a comment scan with more than one JSON value stops both modes without posting" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nprior","in_reply_to_id":10}]]
+[[]]
+JSON
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 1 ]
+  [ ! -s "$MUTATION_LOG" ]
+  run bash "$SCRIPT" --print-existing owner repo 1 10
+  [ "$status" -eq 1 ]
+}
+
 @test "print-existing returns the owned marker reply without writing" {
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [

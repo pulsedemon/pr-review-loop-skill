@@ -87,7 +87,8 @@ if ! SCAN_OUT="$(gh api "repos/$OWNER/$REPO/pulls/$PR/comments" --paginate --slu
   exit 1
 fi
 
-if ! MARKERS="$(printf '%s' "$SCAN_OUT" | jq -c --arg id "$COMMENT_ID" --arg rm "$REPLY_MARKER" '
+if ! MARKERS="$(printf '%s' "$SCAN_OUT" | jq -sc --arg id "$COMMENT_ID" --arg rm "$REPLY_MARKER" '
+    if length != 1 then error("expected one comment response") else .[0] end |
     if type != "array" or length == 0 or any(.[]; type != "array") or
       any(.[][]; type != "object" or (.id | type != "number") or
         (has("body") | not) or (.body | type != "string" and type != "null"))
@@ -95,7 +96,7 @@ if ! MARKERS="$(printf '%s' "$SCAN_OUT" | jq -c --arg id "$COMMENT_ID" --arg rm 
       [.[][] | select((.in_reply_to_id | tostring) == $id) |
         select((.body // "") | . == $rm or startswith($rm + "\n") or startswith($rm + "\r\n"))]
     end
-  ' 2>"$ERR_FILE")" || [[ -z "$MARKERS" ]]; then
+  ' 2>"$ERR_FILE")"; then
   echo "reply_pr_comments: thread scan jq parse failed: $(head -c 200 "$ERR_FILE")" >&2
   exit 1
 fi

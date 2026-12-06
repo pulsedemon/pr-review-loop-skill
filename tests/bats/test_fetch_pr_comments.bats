@@ -17,6 +17,8 @@ wrap=0
 for a in "$@"; do
   case "$a" in --slurp) wrap=1 ;; esac
 done
+# GH_RAW_OUTPUT emits fixtures unchanged, for responses gh should never produce.
+[[ -z "${GH_RAW_OUTPUT:-}" ]] || wrap=0
 emit() {
   if (( wrap )); then
     # jq -s wraps each top-level JSON value in the fixture into an outer array,
@@ -638,6 +640,16 @@ JSON
 @test "a malformed REST page prevents success" {
   echo '{"message":"partial response"}' > "$GH_FIXTURES_DIR/issue_comments.json"
   run bash "$SCRIPT" owner repo 1 author
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.fetch_error == "comments incomplete REST data"'
+}
+
+@test "a REST response with more than one JSON value prevents success" {
+  printf '%s\n' '[[]]' '[[{"id":5,"user":{"login":"reviewer"},"body":"objection","created_at":"2026-01-01T00:00:00Z"}]]' \
+    > "$GH_FIXTURES_DIR/issue_comments.json"
+  echo '[[]]' > "$GH_FIXTURES_DIR/review_comments.json"
+  echo '[[]]' > "$GH_FIXTURES_DIR/reviews.json"
+  GH_RAW_OUTPUT=1 run bash "$SCRIPT" owner repo 1 author
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.fetch_error == "comments incomplete REST data"'
 }

@@ -117,11 +117,14 @@ set -eu
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
   COMMENT_CHECK_INPUT=$(jq -e '{phase:"comments",comments:.human_comments,
        code_changed:(.head_sha_before != .head_sha_after)}' <<<"$ENTRY")
-  python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
-    --state "$LOOP_GIT_DIR/pr-loop/state.json" <<<"$COMMENT_CHECK_INPUT"
+  LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_RESERVATION="${LOOP_RESERVATION:-}" \
+    python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
+    --state "$LOOP_GIT_DIR/pr-loop/state.json" --selected-iteration "$LOOP_ITERATION" \
+    <<<"$COMMENT_CHECK_INPUT"
 } 2> "$COMMENT_DIAGNOSTIC"
 ```
 
+Exit 15 ends locally if the selected loop, iteration or reservation changed.
 consume only `disposition_root_ids` here. the panel already reviewed this
 envelope, so this call does not start another panel. the returned roots include
 every required root missing from the ledger. when code changed, they also

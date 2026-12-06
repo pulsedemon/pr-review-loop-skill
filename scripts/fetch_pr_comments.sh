@@ -97,10 +97,11 @@ REVIEWS_RAW=$(gh api "repos/$OWNER/$REPO/pulls/$PR/reviews" --paginate --slurp 2
 }
 
 for RAW in "$ISSUE_RAW" "$REVIEW_COMMENTS_RAW" "$REVIEWS_RAW"; do
-  if ! printf '%s' "$RAW" | jq -e '
-    type == "array" and length > 0 and all(.[]; type == "array") and
-    all(.[][]; type == "object" and (.id | type == "number") and
-      has("body") and (.body | type == "string" or type == "null"))
+  if ! printf '%s' "$RAW" | jq -se '
+    length == 1 and (.[0] |
+      type == "array" and length > 0 and all(.[]; type == "array") and
+      all(.[][]; type == "object" and (.id | type == "number") and
+        has("body") and (.body | type == "string" or type == "null")))
   ' >/dev/null 2>&1; then
     empty_payload "comments incomplete REST data"
     exit 0

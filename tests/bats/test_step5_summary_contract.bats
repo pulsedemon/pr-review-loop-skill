@@ -345,6 +345,33 @@ PY
   jq -e '.terminal_status == "REVIEW_INCOMPLETE" and .reason == "missing reviewed PR base"' <<<"$output"
 }
 
+@test "the disposition recipe stops when another writer holds the iteration" {
+  local recipe diagnostic="${BATS_TEST_TMPDIR}/disposition.err" entry
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## disposition and reply")
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  PYTHONPATH="${SCRIPTS}/tests" python3 -B - <<'PY'
+import json
+from pathlib import Path
+
+from completion_fixtures import state_reviewed_by
+
+state = state_reviewed_by(("tests",))
+state.update(owner="owner", repo="repo", pr_number=1, iteration_reservation="writer")
+Path(".git/pr-loop/state.json").write_text(json.dumps(state), encoding="utf-8")
+PY
+  entry='{"head_sha_before":"a","head_sha_after":"b","human_comments":{"fetch_error":null,"issue_comments":[],"review_comments":[],"reviews":[],"review_threads":[]}}'
+
+  run env SKILL_ROOT="$REPO_ROOT" LOOP_IDENTITY='["owner","repo",1,null]' LOOP_RESERVATION=writer \
+    LOOP_ITERATION=1 ENTRY="$entry" COMMENT_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+  [[ "$status" -eq 0 ]]
+  jq -e '.disposition_root_ids == []' <<<"$output"
+
+  run env SKILL_ROOT="$REPO_ROOT" LOOP_IDENTITY='["owner","repo",1,null]' LOOP_RESERVATION=other \
+    LOOP_ITERATION=1 ENTRY="$entry" COMMENT_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+  [[ "$status" -eq 15 ]]
+}
+
 @test "the completion recipe captures failing lookups and checker diagnostics" {
   local recipe diagnostic="${BATS_TEST_TMPDIR}/completion.err" failure code reason real_git
   recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## SUCCESS gate (§4d.1)")

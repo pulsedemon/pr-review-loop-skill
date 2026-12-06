@@ -524,6 +524,18 @@ def test_recovery_completes_a_saved_loop_without_an_iteration_count(checkout):
     assert checkout.saved()["status"] == "no_progress"
 
 
+def test_recovery_returning_to_review_saves_a_missing_iteration_count(checkout):
+    checkout.save_state(
+        pending_summary={"status": "EXTERNAL_PUSH", "body": summary("old")}, max_iterations=2
+    )
+    state = checkout.saved()
+    del state["iteration"]
+    checkout.state.write_text(json.dumps(state))
+    result = json.loads(expect(checkout.recover(), 0))
+    assert result["action"] == "continue"
+    assert checkout.saved()["iteration"] == 0
+
+
 def test_recovery_stops_when_the_summary_intent_changes_while_observing(checkout):
     checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("old")})
     newer = {"status": "NO_PROGRESS", "body": summary("newer")}
@@ -974,6 +986,39 @@ def test_failed_gh_launch_leaves_summary_retryable(checkout, monkeypatch):
     with pytest.raises(SummaryError, match="GitHub CLI did not start"):
         _publish_pending(str(checkout.state), state, allow_draft=False)
     assert checkout.saved()["pending_summary"] == {"status": "NO_PROGRESS", "body": summary("new")}
+
+
+def test_a_stop_held_through_a_rejected_write_launch_stops_after_clearing(checkout, monkeypatch):
+    checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("new")})
+    state = checkout.saved()
+    monkeypatch.setattr("pr_loop_state.authenticated_user", lambda: "fixture")
+    monkeypatch.setattr("pr_loop_state.find_summary", lambda *args: None)
+
+    def fail_after_signal(*args, **kwargs):
+        os.kill(os.getpid(), signal.SIGTERM)
+        raise OSError(errno.EAGAIN, "no processes")
+
+    monkeypatch.setattr(summary_comment.subprocess, "Popen", fail_after_signal)
+    with pytest.raises(SystemExit) as result:
+        _publish_pending(str(checkout.state), state, allow_draft=False)
+    assert result.value.code == 128 + signal.SIGTERM
+    assert checkout.saved()["pending_summary"] == {"status": "NO_PROGRESS", "body": summary("new")}
+
+
+def test_a_stop_signal_while_handlers_are_restored_still_stops(monkeypatch):
+    set_handler = signal.signal
+    restoring = False
+
+    def signal_while_restoring(signum, handler):
+        previous = set_handler(signum, handler)
+        if restoring and signum == signal.SIGINT:
+            os.kill(os.getpid(), signal.SIGTERM)
+        return previous
+
+    with monkeypatch.context() as patch:
+        patch.setattr(summary_comment.signal, "signal", signal_while_restoring)
+        with pytest.raises(SystemExit), summary_comment.held_stop_signals():
+            restoring = True
 
 
 def test_timed_out_summary_write_keeps_its_attempt(checkout, monkeypatch):

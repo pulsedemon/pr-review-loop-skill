@@ -26,7 +26,8 @@ the lifecycle contract lives in
    edited root, reply, issue, and review bodies, changed review state, and an
    externally reopened thread receive the same treatment.
 3. unchanged content, response ordering, fetch timestamps, line movement,
-   resolution alone, and owned loop artifacts do not restart review. a
+   resolution alone, and the first appearance or unchanged replay of an owned
+   loop artifact do not restart review. a
    reply-created verified review artifact on the final iteration does not
    restart review, while changed feedback at the iteration cap returns
    `MAX_ITERATIONS`.
