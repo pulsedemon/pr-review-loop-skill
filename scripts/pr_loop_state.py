@@ -256,10 +256,12 @@ def _validate_summary_body(body: str, status: str) -> None:
     marker, _, text = body.partition("\n")
     if marker != MARKER:
         raise StateValidationError("summary body must begin with the summary marker")
-    if not text.strip():
-        raise StateValidationError("summary body must have text after the summary marker")
+    if not re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL).strip():
+        raise StateValidationError("summary body must have visible text after the summary marker")
     if status == "SUCCESS" and not has_ci_sentence(body):
-        raise StateValidationError("approval summary must include its CI statement")
+        raise StateValidationError(
+            'approval summary must lead with "All review checks pass." and its CI statement'
+        )
 
 
 def _validate_reviewed_base(state: dict[str, Any]) -> None:

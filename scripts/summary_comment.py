@@ -49,8 +49,9 @@ def stop_for(signum: int) -> None:
 class StopSignals:
     """Records SIGINT and SIGTERM and kills the armed child, without raising.
 
-    On exit, the outermost held_stop_signals scope restores the caller's handlers and raises
-    the first signal recorded before then. A later signal reaches the caller's own handler.
+    On exit, the outermost held_stop_signals scope restores the caller's SIGTERM handler, then
+    SIGINT, and raises the first signal recorded before then. A signal arriving after its own
+    handler is restored reaches the caller's handler.
     """
 
     def __init__(self) -> None:

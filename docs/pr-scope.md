@@ -44,6 +44,6 @@ Skip entirely if `pr_scope=false`. Otherwise:
 
 ## Sidecar persistence contract
 
-Exit 15 from `persist` ends locally when the selection changes.
+Exit 15 from `persist` ends locally when the selection changes, another invocation reserves the iteration, or a summary is pending.
 
 State is the source of truth. The sidecar at `<git-dir>/pr-loop/pr-scope.json` is a derived mirror used by `scripts/pr_scope_step.py` for fast plan-time inspection without re-parsing `state.json`. Persist order: **state first, then sidecar**, so a crash between writes leaves state authoritative and the sidecar regenerable.

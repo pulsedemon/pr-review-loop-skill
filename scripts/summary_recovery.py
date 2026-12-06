@@ -154,7 +154,8 @@ def classify_ci(pr: dict[str, Any], reviewed_head: str) -> str:
 def _lead_line(body: str) -> tuple[int, int]:
     """Span of the first line after the marker that is neither blank nor a heading.
 
-    The ready template's lead, "All review checks pass." and the CI sentence, belongs there.
+    The ready template's lead line, "All review checks pass." followed by the CI sentence,
+    belongs there.
     """
     start = body.find("\n") + 1
     for line in body[start:].splitlines(keepends=True):

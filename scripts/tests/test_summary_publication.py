@@ -453,6 +453,7 @@ def test_recovery_rejects_an_approval_as_a_replacement(checkout):
         "CI is green.",
         "checks cleared\n\n- quoted: All review checks pass. CI is green.",
         "## Ready to merge\n\n- All review checks pass. CI is green.",
+        "All review checks pass. CI is green. See below.",
     ],
 )
 def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout, text):
@@ -532,24 +533,36 @@ def test_first_publication_holds_an_approval_with_an_outdated_ci_statement(check
     assert checkout.published_body() == summary("All review checks pass. CI is green.")
 
 
-def test_recovery_refreshes_only_the_ready_lead_line(checkout):
+@pytest.mark.parametrize("lead", ["All review checks pass.", "all review checks pass."])
+def test_recovery_refreshes_only_the_ready_lead_line(checkout, lead):
     snapshot = approval_snapshot(checkout)
+    skipped = "All CI checks were skipped."
+    if lead.islower():
+        skipped = skipped.lower()
     body = (
-        "## Ready to merge\n\nAll review checks pass. All CI checks were skipped.\n\n"
+        f"## Ready to merge\n\n{lead} {skipped}\n\n"
         "- quoted: All review checks pass. No CI checks were found on this PR."
     )
     expect(checkout.publish(snapshot, body, status="SUCCESS", iteration=1), 17)
     expect(checkout.recover(iteration=1), 0)
-    assert checkout.published_body() == summary(
-        body.replace("pass. All CI checks were skipped.", "pass. CI is green.")
-    )
+    green = "ci is green." if lead.islower() else "CI is green."
+    assert checkout.published_body() == summary(body.replace(skipped, green))
 
 
-def test_summary_needs_text_after_its_marker(checkout):
+def test_the_ready_template_lead_satisfies_the_approval_check():
+    template = (SCRIPTS.parent / "templates/summary_ready.md").read_text()
+    lead = next(line for line in template.splitlines() if line.startswith("All review checks"))
+    prefix, _, choices = lead.partition(" <")
+    for sentence in choices.removesuffix(">").split(" | "):
+        assert summary_recovery.has_ci_sentence(f"{MARKER}\n\n{prefix} {sentence}\n")
+
+
+@pytest.mark.parametrize("text", ["", "<!-- pr-review-loop-attempt: " + "a" * 32 + " -->"])
+def test_summary_needs_visible_text_after_its_marker(checkout, text):
     snapshot = checkout.save_state()
-    result = checkout.publish(snapshot, "")
+    result = checkout.publish(snapshot, text)
     expect(result, 2)
-    assert "text after the summary marker" in result.stderr
+    assert "visible text after the summary marker" in result.stderr
     assert checkout.requests() == []
 
 
