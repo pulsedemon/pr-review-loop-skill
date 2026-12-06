@@ -136,7 +136,7 @@ if [[ "$OWNED_COUNT" -eq 1 ]]; then
   fi
 fi
 
-# stored CRLF bodies can be replayed as no-ops. new writes use an LF marker line.
+# stored CRLF bodies can be replayed as no-ops. writes reject a CRLF marker line.
 if [[ "$FIRST_LINE" != "$REPLY_MARKER" ]]; then
   echo "reply_pr_comments: new or changed reply requires an LF marker line: $BODY_FILE" >&2
   exit 2

@@ -209,8 +209,10 @@ def _terminate(signum: int, _frame: object) -> None:
 def _comments(target: Target, author: str) -> dict[str, Any]:
     script = Path(__file__).resolve().with_name("fetch_pr_comments.sh")
     command = ["bash", str(script), target.owner, target.repo, str(target.number), author]
-    # the fetcher runs in its own session, so SIGTERM must unwind here to stop it.
-    previous_handler = signal.signal(signal.SIGTERM, _terminate)
+    # the fetcher runs in its own session, so SIGTERM must unwind here to stop it. hold a
+    # SIGTERM that lands while it starts until its process group can be killed.
+    received: list[int] = []
+    previous_handler = signal.signal(signal.SIGTERM, lambda signum, _: received.append(signum))
     try:
         # own the scratch directory because killing the fetcher bypasses its EXIT trap.
         with (
@@ -224,6 +226,9 @@ def _comments(target: Target, author: str) -> dict[str, Any]:
             ) as child,
         ):
             try:
+                signal.signal(signal.SIGTERM, _terminate)
+                if received:
+                    _terminate(received[0], None)
                 output, _ = child.communicate(timeout=45)
             except BaseException:
                 try:
@@ -235,6 +240,8 @@ def _comments(target: Target, author: str) -> dict[str, Any]:
                 raise subprocess.CalledProcessError(child.returncode, command)
             return json.loads(output)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        if received:
+            _terminate(received[0], None)
         raise SummaryError(f"could not refresh review feedback ({exc})") from exc
     finally:
         signal.signal(signal.SIGTERM, previous_handler)
@@ -259,17 +266,20 @@ def _review_base(pr: dict[str, Any]) -> dict[str, str]:
     return {"branch": pr["baseRefName"], "sha": pr["baseRefOid"]}
 
 
-def approval_still_holds(
+def approval_change(
     target: Target, state: dict[str, Any], body: str, allow_draft: bool
-) -> bool:
-    """Report whether fresh evidence still admits this approval body; failed reads raise."""
+) -> str | None:
+    """Return why fresh evidence no longer admits this approval body, or None.
+
+    A failed CI read is a change (CI_STUCK). Other failed reads raise SummaryError.
+    """
     entry = state["history"][-1]
     result = observe_recovery(target, state, entry["head_sha_before"], allow_draft, final=True)
-    return (
-        result.action == "resume"
-        and result.status == "SUCCESS"
-        and with_ci_sentence(body, cast(str, result.ci)) == body
-    )
+    if result.action != "resume" or result.status != "SUCCESS":
+        return result.reason or "CI remains unsettled"
+    if with_ci_sentence(body, cast(str, result.ci)) != body:
+        return "CI status changed before publishing approval"
+    return None
 
 
 def _blocked_ci(state: dict[str, Any], ci: str) -> Recovery | None:

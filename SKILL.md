@@ -299,7 +299,7 @@ Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) with the retained `LO
 - On the §4c `DRY_RUN_COMPLETE` path no commit was produced either, but the synthesized `findings` are recorded (not `[]`) so the terminal metric reports what the panel found; skip the comment disposition/reply step.
 - `adversary` and `adversary_error` are mutually exclusive.
 - An incomplete review records its actual findings, receipts, and errors through the no-commit history path. Omit `human_comments` because it was not dispositioned. The head SHAs are equal and CI is skipped unless it already ran. Skip replies, then exit `REVIEW_INCOMPLETE` through Step 5.
-- CI is **not** waited on here; the only CI wait is in §4d.1 after reviewers approve.
+- CI is **not** waited on here; within iterations the only CI wait is in §4d.1 after reviewers approve. [Pending-summary recovery](docs/step5-summary.md#recover-a-pending-summary) polls CI on its own.
 - When resuming from a state file written by an older version, treat any history entry missing `ci_status` as `"skipped"`, and do not fail or rewrite the file.
 - `panel_selection` is required on every entry (from §4a.1, or `{mode:"full", ...}` when §4a.1 did not run). `forced_full_sweep` defaults to absent/`false`. Write `reviewers_completed` on every entry per [`docs/reviewer-orchestration.md`](docs/reviewer-orchestration.md#completed-reviewer-responses).
 - Run disposition and replies after §4h or on the §4d.1 approval path, and **never** on the §4c `DRY_RUN_COMPLETE` path or the incomplete-review path. The comments-phase set and atomic `ENTRY` plus `COMMENT_UPDATES` append are canonical in [`docs/comment-handling.md`](docs/comment-handling.md).

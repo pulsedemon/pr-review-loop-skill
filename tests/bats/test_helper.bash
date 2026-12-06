@@ -147,8 +147,12 @@ stub_cmd() {
   local body="$2"
   local stubdir="${BATS_TEST_TMPDIR}/stubs"
   mkdir -p "$stubdir"
+  local guard=""
+  # helpers must clear GH_FORCE_TTY, or gh formats its JSON for a terminal.
+  [[ "$name" != gh ]] || guard='[[ -z "${GH_FORCE_TTY+x}" ]] || { echo "GH_FORCE_TTY reached gh" >&2; exit 97; }'
   cat >"${stubdir}/${name}" <<EOF
 #!/usr/bin/env bash
+${guard}
 ${body}
 EOF
   chmod +x "${stubdir}/${name}"

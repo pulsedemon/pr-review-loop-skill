@@ -49,7 +49,8 @@ publication, completion and the metric append. Before writing an approval,
 it checks the reviewed refs, CI and feedback again. With no outstanding attempt, an owned
 comment with the same rendered body confirms publication without a write.
 Exit 15 ends locally for a
-superseded selection or competing writer. Exit 16 reports a publication failure
+superseded selection or competing writer. A superseded local-only invocation
+exits 0 without recording completion or a metric. Exit 16 reports a publication failure
 and leaves the loop unfinished. Stop there so a later invocation can recover
 the saved intent. Exit 17 supplies current state in `.state` when the saved
 scope decision changed. Apply the live abort or continue decision, rerender a

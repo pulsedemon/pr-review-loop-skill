@@ -59,6 +59,9 @@ def _gh(*args: str, body: str | None = None) -> subprocess.CompletedProcess[str]
         except (OSError, subprocess.TimeoutExpired) as exc:
             child.kill()
             raise SummaryError(f"GitHub request did not finish ({exc})") from exc
+        except BaseException:
+            child.kill()
+            raise
     return subprocess.CompletedProcess(command, child.returncode, output, error)
 
 

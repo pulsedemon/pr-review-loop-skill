@@ -4,6 +4,7 @@ load test_helper
 
 setup() {
   make_tmp_repo
+  export GH_FORCE_TTY=1
 }
 
 @test "all checks pass returns 0" {

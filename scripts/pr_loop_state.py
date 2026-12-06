@@ -44,7 +44,7 @@ from summary_recovery import (
     CI_SENTENCE,
     CI_TIMEOUT,
     Recovery,
-    approval_still_holds,
+    approval_change,
     observe_recovery,
     with_ci_sentence,
 )
@@ -1708,8 +1708,8 @@ def _reconcile_pending(path: str, state: dict[str, Any]) -> None:
 
 
 class SummaryNeedsRecovery(Exception):
-    def __init__(self, state: dict[str, Any]) -> None:
-        super().__init__("summary evidence changed during publication")
+    def __init__(self, state: dict[str, Any], reason: str = "") -> None:
+        super().__init__(reason or "summary evidence changed during publication")
         self.identity = loop_identity(state)
         self.iteration = _validated_iteration(state, require_present=False)
 
@@ -1722,8 +1722,9 @@ def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> Non
     actor = authenticated_user()
     comment = find_summary(target, actor)
     if publication["status"] == "SUCCESS":
-        if not approval_still_holds(target, state, body, allow_draft):
-            raise SummaryNeedsRecovery(state)
+        change = approval_change(target, state, body, allow_draft)
+        if change is not None:
+            raise SummaryNeedsRecovery(state, change)
     elif "replacement" in pending:
         observed = _recovery_observation(state, allow_draft, final=True)
         expected = {key: value for key, value in publication.items() if key != "body"}
@@ -2124,6 +2125,7 @@ def _main(argv: list[str] | None = None) -> int:
                 return 5
         return 2
     except SummaryNeedsRecovery as exc:
+        print(f"pr_summary: {exc}", file=sys.stderr)
         print_json({"action": "recover", "identity": exc.identity, "iteration": exc.iteration})
         return 17
     except SummaryError as exc:
