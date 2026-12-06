@@ -21,7 +21,7 @@
 #   0: log fetched (may be empty if gh produced nothing)
 #   1: usage or local setup error, including failure to process check JSON
 #   2: `gh` CLI missing (CI-tooling class, not a harness bug)
-#   3: the check's link could not be parsed into a run ID
+#   3: the failed check has no link, or its link could not be parsed into a run ID
 #   4: `gh run view` failed
 #   5: no failed/cancelled check with the given name, or no check output
 
@@ -62,20 +62,28 @@ if [[ "$RAW_CHECKS" != *[![:space:]]* ]]; then
   cat "$GH_ERR" >&2 || exit 1
   exit 5
 fi
-LINK=$(jq -sr --arg n "$CHECK_NAME" '
+# prints `link=<link>` for the first matching check, so an empty link stays
+# distinguishable from no match.
+MATCH=$(jq -sr --arg n "$CHECK_NAME" '
   if length == 1 and (.[0] | type) == "array" then .[0]
   else error("expected one check array")
   end
   | map(select(.name == $n and (.bucket == "fail" or .bucket == "cancel")))
-  | .[0].link // empty
+  | .[0] // empty
+  | "link=\(.link // "")"
 ' <<<"$RAW_CHECKS") || {
   cat "$GH_ERR" >&2 || true
   exit 1
 }
 
-if [[ -z "$LINK" ]]; then
-  echo "ERROR: no check named '$CHECK_NAME' found on PR #$PR." >&2
+if [[ -z "$MATCH" ]]; then
+  echo "ERROR: no failed or cancelled check named '$CHECK_NAME' found on PR #$PR." >&2
   exit 5
+fi
+LINK=${MATCH#link=}
+if [[ -z "$LINK" ]]; then
+  echo "ERROR: check '$CHECK_NAME' failed on PR #$PR but has no log link." >&2
+  exit 3
 fi
 
 # `link` values look like:
