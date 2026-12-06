@@ -1317,31 +1317,41 @@ for c in cases:
   [[ "$(jq -r '.blockers | length' <<<"$output")" -eq 0 ]]
 }
 
-# author writes tests/x.bats lines 1-3 and src/a.py lines 1-2; loop commit L1 writes test lines
-# 4-5 and src/a.py line 3; author commit B writes test line 6; loop commit L2 writes test line 7.
+# author commit A1 writes tests/x.bats lines 1-3 and src/a.py lines 1-2; loop commit L1 writes test lines
+# 4-5 and src/a.py line 3; author commit A2 writes test line 6; loop commit L2 writes test line 7.
 loop_fixture() {
   make_tmp_repo
   mkdir -p tests src
   printf 'a1\na2\na3\n' > tests/x.bats
   printf 's1\ns2\n' > src/a.py
   git add . && git commit -qm author
+  A1=$(git rev-parse HEAD)
   printf 'l4\nl5\n' >> tests/x.bats
   printf 's3\n' >> src/a.py
   git commit -qam loop1
   L1=$(git rev-parse HEAD)
   printf 'b6\n' >> tests/x.bats
   git commit -qam author2
+  A2=$(git rev-parse HEAD)
   printf 'l7\n' >> tests/x.bats
   git commit -qam loop2
   L2=$(git rev-parse HEAD)
 }
 
+# loop_history: the fixture's iterations; the second records no commit at the author's push.
+loop_history() {
+  jq -n --arg a1 "$A1" --arg l1 "$L1" --arg a2 "$A2" --arg l2 "$L2" \
+    '[{iteration:1, head_sha_before:$a1, head_sha_after:$l1},
+      {iteration:2, head_sha_before:$a2, head_sha_after:$a2},
+      {iteration:3, head_sha_before:$a2, head_sha_after:$l2}]'
+}
+
 # loop_input <findings-json> [extra-fields-json]
 loop_input() {
-  jq -n --argjson f "$1" --argjson extra "${2:-{\}}" --arg head "$L2" --arg l1 "$L1" --arg l2 "$L2" \
+  jq -n --argjson f "$1" --argjson extra "${2:-{\}}" --arg head "$L2" --argjson history "$(loop_history)" \
     '{findings:$f, suggestion_promotion_threshold:0, adversary_promotion:false,
       adversary_solo_promotion:false, demoted:[], reviewed_head:$head,
-      loop_commits:[$l1, $l2]} + $extra'
+      history:$history} + $extra'
 }
 
 finding() {
@@ -1449,7 +1459,7 @@ validate_history_field("demoted", json.load(sys.stdin), "demoted")' "$SCRIPTS"
 
 @test "loop-written test line: an unresolvable commit or a missing reviewed head exits 2" {
   loop_fixture
-  run promote "$(loop_input '[]' '{"loop_commits":["0123456789abcdef0123456789abcdef01234567"]}')"
+  run promote "$(loop_input '[]' '{"history":[{"head_sha_before":"x","head_sha_after":"0123456789abcdef0123456789abcdef01234567"}]}')"
   [[ "$status" -eq 2 ]]
   run promote "$(loop_input '[]' | jq 'del(.reviewed_head)')"
   [[ "$status" -eq 2 ]]
@@ -1510,4 +1520,33 @@ sys.exit(1 if bad else 0)' "$SCRIPTS"
   run promote "$input"
   [[ "$status" -eq 0 ]]
   jq -e '.blockers == [] and (.demoted | length) == 1' <<<"$output"
+}
+
+@test "loop-written test line: a history that is not a list of objects exits 2" {
+  run promote "$(loop_input '[]' '{"history":{}}')"
+  [[ "$status" -eq 2 ]]
+  run promote "$(loop_input '[]' '{"history":["abc"]}')"
+  [[ "$status" -eq 2 ]]
+}
+
+@test "loop-written test line: both synthesis recipes read loop commits from state history" {
+  loop_fixture
+  mkdir -p .git/pr-loop
+  jq -n --argjson history "$(loop_history)" \
+    '{suggestion_promotion_threshold:0, adversary_promotion:false, adversary_solo_promotion:false,
+      history:$history}' > .git/pr-loop/state.json
+  local findings recipe file heading
+  findings="[$(finding blocker tests/x.bats 7),$(finding blocker tests/x.bats 6)]"
+  while IFS='|' read -r file heading; do
+    recipe=$(read_markdown_bash "${REPO_ROOT}/docs/$file" "$heading")
+    run env SKILL_ROOT="$REPO_ROOT" findings="$findings" panel_findings="$findings" \
+      adversary_findings='[]' panel_addressed='[]' demoted='[]' head_sha="$L2" \
+      SYNTHESIS_DIAGNOSTIC="${BATS_TEST_TMPDIR}/synthesis.err" bash -c "$recipe"
+    [[ "$status" -eq 0 ]]
+    jq -e '[.blockers[].line] == [6] and [.suggestions[].line] == [7]
+      and [.demoted[] | [.line, .reason]] == [[7, "loop_written_test"]]' <<<"$output"
+  done <<'RECIPES'
+synthesis.md|## Promotion paths
+adversary.md|## §4d.0.5 Re-synthesize after adversary
+RECIPES
 }
