@@ -25,10 +25,6 @@ _READY_LEAD = re.compile(
     re.IGNORECASE,
 )
 _HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
-_APPROVAL = re.compile(
-    rf"All review checks pass\. ({'|'.join(map(re.escape, _CI_SENTENCES.values()))})",
-    re.IGNORECASE,
-)
 _RUN_BUCKETS = {
     "SUCCESS": "pass",
     "SKIPPED": "skipping",
@@ -178,16 +174,6 @@ def _lead_line(body: str) -> tuple[int, int]:
 
 def has_ci_sentence(body: str) -> bool:
     return _READY_LEAD.fullmatch(body, *_lead_line(body)) is not None
-
-
-def states_approval(body: str) -> bool:
-    """Whether the body anywhere states the approval with its CI sentence.
-
-    Link targets, emphasis, code, quote and link markers and line breaks are ignored, so
-    Markdown layout cannot hide the statement.
-    """
-    text = re.sub(r"[*_>`\[\]]", "", re.sub(r"\]\([^)]*\)", "", body))
-    return _APPROVAL.search(" ".join(text.split())) is not None
 
 
 def with_ci_sentence(body: str, ci: str) -> str:

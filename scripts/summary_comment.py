@@ -157,13 +157,10 @@ def _run_gh(signals: StopSignals, *args: str, body: str | None) -> subprocess.Co
             if isinstance(exc, (OSError, subprocess.TimeoutExpired)):
                 raise SummaryError(f"GitHub request did not finish ({exc})") from exc
             raise
-    # GitHub sends UTF-8 whatever the host locale. only the diagnostic may be lossy: a
-    # replaced character could make a receipt or marker match what was never written.
+    # GitHub sends UTF-8 whatever the host locale. surrogateescape keeps a bad byte distinct
+    # from any written character, so it cannot fake a receipt or marker match.
+    output = raw.decode(errors="surrogateescape")
     stderr = raw_stderr.decode(errors="replace")
-    try:
-        output = raw.decode()
-    except UnicodeDecodeError as exc:
-        raise SummaryError(f"GitHub returned undecodable output ({stderr.strip() or exc})") from exc
     return subprocess.CompletedProcess(command, child.returncode, output, stderr)
 
 

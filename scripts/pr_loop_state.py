@@ -47,7 +47,6 @@ from summary_recovery import (
     approval_change,
     has_ci_sentence,
     observe_recovery,
-    states_approval,
     with_ci_sentence,
 )
 
@@ -264,7 +263,8 @@ def _validate_summary_body(body: str, status: str) -> None:
         raise StateValidationError(
             'approval summary must lead with "All review checks pass." and its CI statement'
         )
-    if status != "SUCCESS" and states_approval(body):
+    # catches the ready template under another status; free-form approval wording is the host's.
+    if status != "SUCCESS" and has_ci_sentence(body):
         raise StateValidationError(f"{status} summary cannot lead with the approval statement")
 
 

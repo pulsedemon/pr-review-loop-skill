@@ -67,11 +67,13 @@ arrays, so capture again until this block exits 0.
 
 5. **Panel-only contract: the §4d.0 adversary does NOT receive `human_comments`.** Run the loop and inspect the adversary's prompt input. The five-input list per `docs/adversary.md` should not include `human_comments`. Failing this check means change C5 leaked the block into §4d.0 — fix before merging.
 
-6. **State capture.** After the loop runs one iteration, state carries
-   `human_comments` on `history[-1]`:
+6. **State capture.** Record `BEFORE=$(jq '.history | length' "$LOOP_DIR/state.json")`
+   before the loop runs one iteration. Afterward, state carries a new entry with
+   `human_comments`:
 
    ```bash
-   jq -e '.history[-1].human_comments | type == "object"' "$LOOP_DIR/state.json"
+   jq -e --argjson before "$BEFORE" '(.history | length) == $before + 1 and
+     (.history[-1].human_comments | type == "object")' "$LOOP_DIR/state.json"
    ```
 
 7. **Per-iteration metric record carries the three sub-counters.** The latest
@@ -82,6 +84,7 @@ arrays, so capture again until this block exits 0.
    ```bash
    LAST=$(grep '"kind":"iteration"' "$LOOP_DIR/metrics.jsonl" | tail -1)
    jq -e --argjson m "$LAST" '$m.iteration == .history[-1].iteration and
+     $m.pr == "\(.owner)/\(.repo)#\(.pr_number)" and $m.ts >= .loop_started_at and
      .history[-1].human_comments as $hc |
      any($hc.reviews[]; .body == "") and any($hc.reviews[]; .body != "") and
      $m.n_issue_comments == ($hc.issue_comments | length) and
@@ -105,6 +108,7 @@ arrays, so capture again until this block exits 0.
        . == $marker or startswith($marker + "\n") or startswith($marker + "\r\n");
      any(.issue_comments[]; .id == $foreign and .body == $foreign_body) and
      any(.review_comments[]; .id == $root and .is_thread_root and .body == $root_body) and
+     any(.review_threads[]; .root_comment_id == $root and (.is_resolved | not)) and
      any(.reviews[]; .id == $review and .body == $review_body) and
      all(.review_comments[] | select(.is_thread_root == false);
        .author != $user or (marker_line | not)) and

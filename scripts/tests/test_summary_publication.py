@@ -98,7 +98,12 @@ elif "--method" in args:
         os.kill(os.getppid(), signal.SIGTERM)
         time.sleep(10)
     if mode == "rejected":
-        print("HTTP/2.0 422 Unprocessable Entity\n\n{}")
+        sys.stdout.flush()
+        sys.stdout.buffer.write(
+            b"HTTP/2.0 422 Unprocessable Entity\n\n"
+            + (b'{"message":"\xff"}' if data.get("undecodable_receipt") else b"{}")
+            + b"\n"
+        )
         if data.get("undecodable_stderr"):
             sys.stderr.buffer.write(b"\xff\n")
         sys.exit(1)
@@ -480,30 +485,18 @@ def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout, text):
     assert checkout.requests() == []
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "## Ready to merge\n\nAll review checks pass. CI is green.",
-        "## Ready to merge\n\nAll review checks pass. CI is green.\nSee the checks above.",
-        "## Ready to merge\nAll review checks pass. CI is green.\n## Review results",
-        "## Ready to merge\n\n<!-- note -->\n\nAll review checks pass. CI is green.",
-        "**All review checks pass.** CI is green.",
-        "> All review checks pass.\n> CI is green.",
-        "[All review checks pass.](https://example.test) `CI is green.`",
-    ],
-)
-def test_a_needs_attention_summary_cannot_lead_with_the_approval_statement(checkout, text):
+def test_a_needs_attention_summary_cannot_use_the_ready_lead(checkout):
     snapshot = checkout.save_state()
-    result = checkout.publish(snapshot, text)
+    result = checkout.publish(snapshot, "## Ready to merge\n\nAll review checks pass. CI is green.")
     expect(result, 2)
     assert "cannot lead with the approval statement" in result.stderr
     assert "pending_summary" not in checkout.saved()
     assert checkout.requests() == []
 
 
-def test_a_needs_attention_summary_can_quote_the_approval_wording(checkout):
+def test_a_needs_attention_summary_can_quote_the_ready_lead(checkout):
     snapshot = checkout.save_state()
-    text = '- require "All review checks pass." with its CI sentence'
+    text = "Blocked.\n\n- quoted: All review checks pass. CI is green."
     expect(checkout.publish(snapshot, text), 0)
     assert checkout.published_body() == summary(text)
 
@@ -513,9 +506,18 @@ def test_undecodable_receipt_leaves_the_attempt_unconfirmed(checkout):
     checkout.set_remote(undecodable_receipt=True)
     result = checkout.publish(snapshot, "new \ufffd")
     expect(result, 16)
-    assert "undecodable output" in result.stderr
+    assert "unexpected summary write receipt" in result.stderr
     assert checkout.saved()["pending_summary"]["attempt"]["comment_id"] is None
     assert "completed_at" not in checkout.saved()
+
+
+def test_rejection_with_an_undecodable_body_clears_the_attempt(checkout):
+    snapshot = checkout.save_state()
+    checkout.set_remote(mode="rejected", undecodable_receipt=True)
+    result = checkout.publish(snapshot, "new")
+    expect(result, 16)
+    assert "rejected the summary write (HTTP 422)" in result.stderr
+    assert "attempt" not in checkout.saved()["pending_summary"]
 
 
 def test_rejection_survives_an_undecodable_diagnostic(checkout):
@@ -1863,6 +1865,29 @@ def test_a_request_specific_ci_error_still_publishes_its_replacement(checkout, r
         expect(checkout.publish_replacement(result, "CI could not be read"), 0)
     assert checkout.published_body() == summary("CI could not be read")
     assert checkout.metrics() == ["CI_STUCK"]
+
+
+def test_a_saved_replacement_body_must_be_recovered_before_another_publish(checkout):
+    snapshot = approval_snapshot(checkout)
+    checkout.set_remote(mode="rejected", rollup=rollup())
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
+    checkout.set_remote(mode="ok", ci_error=True)
+    result = json.loads(expect(checkout.recover(iteration=1), 0))
+    checkout.set_remote(mode="rejected")
+    expect(checkout.publish_replacement(result, "CI could not be read"), 16)
+    pending = checkout.saved()["pending_summary"]
+    assert "body" in pending["replacement"]
+    checkout.set_remote(mode="ok")
+    published = checkout.publish_replacement(result, "different text")
+    expect(published, 15)
+    assert "recover the pending summary before publishing" in published.stderr
+    assert checkout.saved()["pending_summary"] == pending
+    assert checkout.remote_data()["writes"] == 2
 
 
 def test_replacement_publishes_only_under_its_rendered_status(checkout):
