@@ -14,10 +14,18 @@ bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > /tmp/hc.
 
 ## Checks
 
-1. **Loop-summary marker is dropped.** No element in `.issue_comments` has a body that starts with `<!-- pr-review-loop-summary -->`:
+1. **Owned summaries are filtered.** Read the authenticated login. Skip the
+   marker checks if identity lookup fails. Account ownership and the
+   [complete first-line marker](../../docs/comment-handling.md#fetch-envelope)
+   determine which rows are filtered.
 
    ```bash
-   jq -e '.issue_comments | all((.body // "") | startswith("<!-- pr-review-loop-summary -->") | not)' /tmp/hc.json
+   LOOP_ACCOUNT=$(gh api user --jq .login)
+   jq -e --arg user "$LOOP_ACCOUNT" --arg marker '<!-- pr-review-loop-summary -->' '
+     def marker_line: (.body // "") |
+       . == $marker or startswith($marker + "\n") or startswith($marker + "\r\n");
+     all(.issue_comments[]; .author != $user or (marker_line | not))
+   ' /tmp/hc.json
    ```
 
 2. **Resolved-thread inline comments are dropped.** Build a list of comment ids in resolved threads and assert none appear in `.review_comments`:
@@ -56,10 +64,16 @@ bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > /tmp/hc.
 
 8. **Failure mode: gh failure produces empty payload + `fetch_error`.** With `gh` missing entirely the script exits 7 (SETUP_ERROR). With `gh` present but a failing API it exits 0 with empty arrays and `fetch_error` set. Confirm whichever path applies.
 
-9. **Loop-reply marker is dropped.** No element in `.issue_comments` or `.review_comments` has a body that starts with `<!-- pr-review-loop-reply -->` (the loop's own threaded replies must not re-enter the feed):
+9. **Owned replies are filtered.** Other accounts' comments, inline roots,
+   and submitted reviews retain their content when they carry marker text.
 
    ```bash
-   jq -e '(.issue_comments + .review_comments) | all((.body // "") | startswith("<!-- pr-review-loop-reply -->") | not)' /tmp/hc.json
+   jq -e --arg user "$LOOP_ACCOUNT" --arg marker '<!-- pr-review-loop-reply -->' '
+     def marker_line: (.body // "") |
+       . == $marker or startswith($marker + "\n") or startswith($marker + "\r\n");
+     all(.issue_comments[], (.review_comments[] | select(.is_thread_root == false));
+       .author != $user or (marker_line | not))
+   ' /tmp/hc.json
    ```
 
 ## Pass criterion

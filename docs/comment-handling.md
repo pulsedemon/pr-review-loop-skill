@@ -162,7 +162,7 @@ when verification fails. exit `REVIEW_INCOMPLETE` instead.
 
 ### Send the disposition
 
-every body starts with `<!-- pr-review-loop-reply -->` and follows
+new or changed bodies follow the LF marker format in
 `templates/comment_reply.md`. call the helper with the thread root id:
 
 ```bash
@@ -171,9 +171,10 @@ bash "$SKILL_ROOT/scripts/reply_pr_comments.sh" \
 ```
 
 the helper independently authenticates and scans every REST page. it considers
-only owned marker replies and rejects duplicates. an absent owned marker is
-posted, a changed one is patched, and an identical one is a no-op. each exits
-0. exit 1 maps to `REVIEW_INCOMPLETE`. exit 2 for local setup failure and exit 7 for
+only owned marker replies and rejects duplicates. it posts a new reply or
+patches a changed one. reusing an exact owned body is a no-op, including a
+stored CRLF body. successful operations exit 0. exit 1 maps to
+`REVIEW_INCOMPLETE`. exit 2 for local setup failure and exit 7 for
 missing `gh` map to `SETUP_ERROR`. the loop never resolves or reopens a thread.
 
 ## atomic append

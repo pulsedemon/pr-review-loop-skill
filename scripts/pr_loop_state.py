@@ -1853,8 +1853,7 @@ def _apply_summary_recovery(
                 "reason": result.reason,
             }
         )
-    status = result.status
-    assert status is not None
+    status = cast(str, result.status)
     replacement = _replacement_facts(result)
     previous = {
         key: value for key, value in pending.get("replacement", {}).items() if key != "body"
