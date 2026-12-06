@@ -23,13 +23,7 @@ class SummaryError(ValueError):
 
 
 class MutationRejected(SummaryError):
-    """The mutation did not reach GitHub or was definitively rejected.
-
-    held_stop names a stop signal that arrived meanwhile; raise it with stop_for once the
-    saved attempt is cleared.
-    """
-
-    held_stop: int | None = None
+    """The mutation did not reach GitHub or was definitively rejected."""
 
 
 @dataclass(frozen=True)
@@ -82,23 +76,32 @@ class StopSignals:
 
 
 _STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
+_outermost: StopSignals | None = None
 
 
 @contextmanager
 def held_stop_signals() -> Iterator[StopSignals]:
-    """Run a child call under StopSignals, then restore the caller's handlers.
+    """Run child calls under StopSignals, then restore the caller's handlers.
 
-    A signal still held when the call ends stops the caller, except after a definitive
-    MutationRejected, which the caller must see to clear its saved write attempt. Signals
-    only reach the main thread.
+    Nested scopes share the outermost one, so a caller can finish cleanup, such as clearing a
+    rejected write attempt, before a held signal stops it. Signals only reach the main thread.
     """
+    global _outermost
     if threading.current_thread() is not threading.main_thread():
         yield StopSignals(active=False)
         return
+    if (shared := _outermost) is not None:
+        try:
+            yield shared
+        finally:
+            shared.hold()
+        return
     previous = {signum: signal.getsignal(signum) for signum in _STOP_SIGNALS}
-    signals = StopSignals(active=True)
+    signals = _outermost = StopSignals(active=True)
 
     def restore() -> int | None:
+        global _outermost
+        _outermost = None
         # check only after restoring, so no signal lands in a holder nobody reads.
         for signum, handler in previous.items():
             signal.signal(signum, handler)
@@ -107,9 +110,6 @@ def held_stop_signals() -> Iterator[StopSignals]:
     signals.hold()
     try:
         yield signals
-    except MutationRejected as exc:
-        exc.held_stop = restore()
-        raise
     except BaseException as exc:
         held = restore()
         if held is not None and isinstance(exc, Exception):
@@ -127,6 +127,10 @@ def _gh(*args: str, body: str | None = None) -> subprocess.CompletedProcess[str]
 
 def _run_gh(signals: StopSignals, *args: str, body: str | None) -> subprocess.CompletedProcess[str]:
     command = ["gh", "api", *args]
+    # only a write needs to know the request never left, to clear its saved attempt.
+    error = MutationRejected if body is not None else SummaryError
+    if signals.received:
+        raise error("a stop signal arrived before the GitHub CLI started")
     try:
         child = subprocess.Popen(
             command,
@@ -145,19 +149,19 @@ def _run_gh(signals: StopSignals, *args: str, body: str | None) -> subprocess.Co
             },
         )
     except OSError as exc:
-        # only a write needs to know the request never left, to clear its saved attempt.
-        error = MutationRejected if body is not None else SummaryError
         raise error(f"GitHub CLI did not start ({exc})") from exc
     with child:
         try:
             signals.arm(child.kill)
-            output, error = child.communicate(body, timeout=30)
+            output, stderr = child.communicate(body, timeout=30)
+            signals.hold()
         except BaseException as exc:
+            signals.hold()
             child.kill()
             if isinstance(exc, (OSError, subprocess.TimeoutExpired)):
                 raise SummaryError(f"GitHub request did not finish ({exc})") from exc
             raise
-    return subprocess.CompletedProcess(command, child.returncode, output, error)
+    return subprocess.CompletedProcess(command, child.returncode, output, stderr)
 
 
 def github_json(*args: str) -> Any:

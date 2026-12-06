@@ -37,7 +37,6 @@ from summary_comment import (
     authenticated_user,
     find_summary,
     held_stop_signals,
-    stop_for,
     with_attempt_marker,
     without_attempt_marker,
     write_summary,
@@ -1740,7 +1739,7 @@ def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> Non
         return
     identifier = comment["id"] if comment is not None else None
     attempt_id = uuid4().hex
-    # stops wait until a rejected attempt is cleared, including while the write restores handlers.
+    # a stop signal waits until a rejected attempt is cleared.
     with held_stop_signals():
         pending["attempt"] = {"id": attempt_id, "actor": actor, "comment_id": identifier}
         write_state_file(path, state)
@@ -1754,9 +1753,7 @@ def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> Non
                 raise SummaryError(
                     f"{rejection}. Could not clear rejected attempt {attempt['id']} ({clear_error})"
                 ) from clear_error
-            if rejection.held_stop is not None:
-                stop_for(rejection.held_stop)
-            raise SummaryError(str(rejection)) from rejection
+            raise
         except SummaryError as exc:
             attempt = pending["attempt"]
             raise SummaryError(

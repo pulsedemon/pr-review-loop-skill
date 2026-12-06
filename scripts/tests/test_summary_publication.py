@@ -818,19 +818,6 @@ def test_a_stop_signal_during_scratch_cleanup_waits_for_the_cleanup(tmp_path, mo
     assert scratches and not Path(scratches[0]).exists()
 
 
-def test_a_held_stop_signal_keeps_a_rejected_write_launch_clearable(monkeypatch):
-    def fail_after_signal(child, *args, **kwargs):
-        os.kill(os.getpid(), signal.SIGTERM)
-        raise OSError(errno.EAGAIN, "no processes")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(subprocess.Popen, "_execute_child", fail_after_signal)
-        with pytest.raises(summary_comment.MutationRejected):
-            summary_comment.write_summary(
-                summary_recovery.Target("o", "r", 1), "fixture", None, summary("body")
-            )
-
-
 def test_a_stop_signal_held_through_a_failed_launch_still_stops(monkeypatch):
     def fail_after_signal(child, *args, **kwargs):
         os.kill(os.getpid(), signal.SIGTERM)
@@ -1031,6 +1018,50 @@ def test_an_interrupt_while_a_rejected_write_restores_handlers_waits_for_clearin
     monkeypatch.setattr(summary_comment.signal, "signal", interrupt_while_restoring)
     with pytest.raises(KeyboardInterrupt):
         _publish_pending(str(checkout.state), checkout.saved(), allow_draft=False)
+    assert checkout.saved()["pending_summary"] == {"status": "NO_PROGRESS", "body": summary("new")}
+
+
+def use_fixture_gh(checkout, monkeypatch):
+    monkeypatch.setenv("PATH", checkout.environment()["PATH"])
+    monkeypatch.setenv("FIXTURE_REMOTE", str(checkout.remote))
+    monkeypatch.setenv("FIXTURE_HEAD", checkout.head)
+    monkeypatch.chdir(checkout.repo)
+    monkeypatch.setattr(pr_loop_state, "authenticated_user", lambda: "fixture")
+    monkeypatch.setattr(pr_loop_state, "find_summary", lambda *args: None)
+
+
+def test_an_interrupt_during_request_teardown_still_clears_a_rejected_write(checkout, monkeypatch):
+    checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("new")})
+    checkout.set_remote(mode="rejected")
+    use_fixture_gh(checkout, monkeypatch)
+    close = subprocess.Popen.__exit__
+
+    def interrupt_on_teardown(child, *args):
+        os.kill(os.getpid(), signal.SIGINT)
+        return close(child, *args)
+
+    monkeypatch.setattr(subprocess.Popen, "__exit__", interrupt_on_teardown)
+    with pytest.raises(KeyboardInterrupt):
+        _publish_pending(str(checkout.state), checkout.saved(), allow_draft=False)
+    assert json.loads(checkout.remote.read_text())["writes"] == 1
+    assert checkout.saved()["pending_summary"] == {"status": "NO_PROGRESS", "body": summary("new")}
+
+
+def test_an_interrupt_before_the_write_starts_sends_nothing(checkout, monkeypatch):
+    checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("new")})
+    checkout.set_remote()
+    use_fixture_gh(checkout, monkeypatch)
+    save = pr_loop_state.write_state_file
+
+    def interrupt_after_saving_the_attempt(path, state):
+        save(path, state)
+        if "attempt" in state["pending_summary"]:
+            os.kill(os.getpid(), signal.SIGINT)
+
+    monkeypatch.setattr(pr_loop_state, "write_state_file", interrupt_after_saving_the_attempt)
+    with pytest.raises(KeyboardInterrupt):
+        _publish_pending(str(checkout.state), checkout.saved(), allow_draft=False)
+    assert json.loads(checkout.remote.read_text())["writes"] == 0
     assert checkout.saved()["pending_summary"] == {"status": "NO_PROGRESS", "body": summary("new")}
 
 
