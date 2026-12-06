@@ -153,6 +153,11 @@ def classify_ci(pr: dict[str, Any], reviewed_head: str) -> str:
     return next((key for key in ("fail", "pending", "pass", "skipping") if counts[key]), "empty")
 
 
+def _visible(line: str) -> bool:
+    # Markdown counts only spaces and tabs as blank; str.strip would also drop U+00A0.
+    return bool(line.strip(" \t\r\n"))
+
+
 def _lead_line(body: str) -> tuple[int, int]:
     """Span of the first line after the marker that is neither blank nor an ATX heading.
 
@@ -164,8 +169,8 @@ def _lead_line(body: str) -> tuple[int, int]:
     # split at LF only: splitlines also breaks at U+2028, which Markdown keeps in one line.
     lines = re.findall(r"[^\n]*\n|[^\n]+$", body[start:])
     for index, line in enumerate(lines):
-        if line.strip() and not _HEADING.match(line):
-            if index + 1 < len(lines) and lines[index + 1].strip():
+        if _visible(line) and not _HEADING.match(line):
+            if index + 1 < len(lines) and _visible(lines[index + 1]):
                 return start, start
             return start, start + len(line)
         start += len(line)
@@ -203,7 +208,8 @@ def _origin_matches(target: Target) -> bool:
     try:
         result = subprocess.run(
             ["bash", str(helper), f"{target.owner}/{target.repo}"],
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             stderr=subprocess.PIPE,
             timeout=15,
             check=False,

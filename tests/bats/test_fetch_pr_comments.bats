@@ -684,8 +684,13 @@ JSON
 JSON
   run bash "$SCRIPT" owner repo 1 author
   [ "$status" -eq 0 ]
-  jq -e '.fetch_error == null and [.review_threads[].root_comment_id] == ["40", "41", "42"] and
-    [.review_comments[].id] == ["40", "41", "42"]' <<<"$output"
+  jq -e '.fetch_error == null and
+    [.review_threads[] | [.root_comment_id, .root_comment.body]] ==
+      [["40", "<!-- pr-review-loop-reply -->\nquestion"], ["41", "please fix"],
+       ["42", "<!-- pr-review-loop-summary -->\nready"]] and
+    [.review_comments[] | [.id, .body]] ==
+      [["40", "<!-- pr-review-loop-reply -->\nquestion"], ["41", "please fix"],
+       ["42", "<!-- pr-review-loop-summary -->\nready"]]' <<<"$output"
 }
 
 

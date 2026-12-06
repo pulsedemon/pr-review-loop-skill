@@ -474,6 +474,7 @@ def test_recovery_rejects_an_approval_as_a_replacement(checkout):
         "## Ready to merge\u2028All review checks pass. CI is green.",
         "All review checks pass. CI is green.\n===\n\nThe build still needs attention.",
         "    ## Ready to merge\n\nAll review checks pass. CI is green.",
+        "All review checks pass. CI is green.\n\u00a0\n---",
     ],
 )
 def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout, text):
@@ -510,6 +511,23 @@ def test_undecodable_receipt_leaves_the_attempt_unconfirmed(checkout, text, rece
     assert "undecodable output" in result.stderr
     assert checkout.saved()["pending_summary"]["attempt"]["comment_id"] is None
     assert "completed_at" not in checkout.saved()
+
+
+def test_an_undecodable_summary_file_is_an_input_error(checkout):
+    snapshot = checkout.save_state()
+    body = checkout.root / "body.md"
+    body.write_bytes(MARKER.encode() + b"\n\xff\n")
+    result = checkout.run(
+        "bash",
+        "write_terminal_metric.sh",
+        "--summary-body",
+        str(body),
+        "--summary-state",
+        str(snapshot),
+    )
+    expect(result, 2)
+    assert "is not UTF-8" in result.stderr
+    assert "pending_summary" not in checkout.saved()
 
 
 def test_rejection_with_an_undecodable_body_clears_the_attempt(checkout):

@@ -10,8 +10,8 @@ For the marker-retention check, use a foreign issue comment, an unresolved
 inline root and a submitted review that each have a reserved marker on the
 first line. Set `FOREIGN_ID`, `ROOT_ID` and `REVIEW_ID` to their REST IDs and
 set `FOREIGN_BODY`, `ROOT_BODY` and `REVIEW_BODY` to their full bodies.
-Confirm an owned marker reply exists under an unresolved root before capturing
-the baseline.
+Confirm an owned marker reply exists under that unresolved root and set
+`REPLY_ID` to its REST ID before capturing the baseline.
 
 Capture a baseline and its diagnostics:
 
@@ -71,12 +71,14 @@ arrays, so capture again until this block exits 0.
    any reviewer runs, record `LOOP_ID=$(jq -r .loop_id "$LOOP_DIR/state.json")`,
    `BEFORE=$(jq '.history | length' "$LOOP_DIR/state.json")` and
    `METRIC_LINES=$(wc -l < "$LOOP_DIR/metrics.jsonl")`. After one iteration, that
-   loop carries one new entry whose snapshot holds the setup's comments:
+   loop carries one new entry whose snapshot matches the baseline, so leave the
+   PR's discussion unchanged in between:
 
    ```bash
-   jq -e --arg loop "$LOOP_ID" --argjson before "$BEFORE" '.loop_id == $loop and
-     (.history | length) == $before + 1 and
-     (.history[-1].human_comments.issue_comments | length) >= 2' "$LOOP_DIR/state.json"
+   jq -e --arg loop "$LOOP_ID" --argjson before "$BEFORE" --slurpfile baseline "$HC/hc.json" '
+     .loop_id == $loop and (.history | length) == $before + 1 and
+     (.history[-1].human_comments | del(.fetched_at)) == ($baseline[0] | del(.fetched_at))
+   ' "$LOOP_DIR/state.json"
    ```
 
 7. **Per-iteration metric record carries the three sub-counters.** The latest
@@ -106,16 +108,19 @@ arrays, so capture again until this block exits 0.
    jq -e --arg user "$LOOP_ACCOUNT" --arg marker '<!-- pr-review-loop-reply -->' \
      --arg foreign "$FOREIGN_ID" --arg foreign_body "$FOREIGN_BODY" \
      --arg root "$ROOT_ID" --arg root_body "$ROOT_BODY" \
-     --arg review "$REVIEW_ID" --arg review_body "$REVIEW_BODY" '
+     --arg review "$REVIEW_ID" --arg review_body "$REVIEW_BODY" --arg reply "$REPLY_ID" '
      def marker_line: (.body // "") |
        . == $marker or startswith($marker + "\n") or startswith($marker + "\r\n");
      any(.issue_comments[]; .id == $foreign and .body == $foreign_body) and
      any(.review_comments[]; .id == $root and .is_thread_root and .body == $root_body) and
-     any(.review_threads[]; .root_comment_id == $root and (.is_resolved | not)) and
+     any(.review_threads[]; .root_comment_id == $root and (.is_resolved | not) and
+       .root_comment.body == $root_body and .has_reply and
+       any(.comment_ids[]; . == $reply)) and
      any(.reviews[]; .id == $review and .body == $review_body) and
      all(.review_comments[] | select(.is_thread_root == false);
        .author != $user or (marker_line | not)) and
-     all(.review_threads[].replies[]; .author != $user or (marker_line | not))
+     all(.review_threads[].replies[]; .author != $user or (marker_line | not)) and
+     all(.review_comments[], .review_threads[].replies[]; .id != $reply)
    ' "$HC/hc.json"
    ```
 

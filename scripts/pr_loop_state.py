@@ -1677,7 +1677,10 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
     ):
         print_json({"action": "scope_changed", "state": state})
         return 17
-    body = Path(args.summary_body).read_text(encoding="utf-8")
+    try:
+        body = Path(args.summary_body).read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise StateValidationError(f"{args.summary_body} is not UTF-8 ({exc})") from exc
     _validate_summary_body(body, status)
     if replacement is not None:
         if replacement["status"] != status:
