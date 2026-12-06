@@ -310,7 +310,7 @@ from pathlib import Path
 from completion_fixtures import comments, state_reviewed_by
 
 feedback = comments(issues=[{"id": "issue-1", "body": "Reviewed feedback"}])
-state = state_reviewed_by(("tests", "security"), baseline=feedback)
+state = state_reviewed_by(("tests", "security"), iteration=2, baseline=feedback)
 state.update(owner="owner", repo="repo", pr_number=7, iteration_reservation="writer")
 state["history"][-1].update(
     head_sha_before=sys.argv[1], head_sha_after=sys.argv[1],
@@ -328,20 +328,20 @@ PY
   unset ITERATION
   run env REVIEWED_HEAD="$head" BASE_SHA=1111111111111111111111111111111111111111 SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
     LOOP_IDENTITY='["owner","repo",7,null]' LOOP_RESERVATION=writer \
-    PR_NUMBER=7 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
+    PR_NUMBER=7 LOOP_ITERATION=2 FINAL_COMMENTS="$final_comments" \
     COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
   [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
   jq -e '.terminal_status == null and .continue_full_panel == false and .reason == "comment handling complete"' <<<"$output"
 
   run env REVIEWED_HEAD="$head" BASE_SHA=1111111111111111111111111111111111111111 SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
     LOOP_IDENTITY='["owner","repo",7,null]' LOOP_RESERVATION=other \
-    PR_NUMBER=7 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
+    PR_NUMBER=7 LOOP_ITERATION=2 FINAL_COMMENTS="$final_comments" \
     COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
   [[ "$status" -eq 15 && -z "$output" && -s "$diagnostic" ]]
 
   run env REVIEWED_HEAD="$head" BASE_SHA=2222222222222222222222222222222222222222 SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
     LOOP_IDENTITY='["owner","repo",7,null]' LOOP_RESERVATION=writer \
-    PR_NUMBER=7 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
+    PR_NUMBER=7 LOOP_ITERATION=2 FINAL_COMMENTS="$final_comments" \
     COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
   [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
   jq -e '.terminal_status == "EXTERNAL_PUSH" and .base_changed == true and
@@ -351,7 +351,7 @@ PY
   cp "$BATS_TEST_TMPDIR/legacy-state.json" .git/pr-loop/state.json
   run env REVIEWED_HEAD="$head" BASE_SHA=1111111111111111111111111111111111111111 SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
     LOOP_IDENTITY='["owner","repo",7,null]' LOOP_RESERVATION=writer \
-    PR_NUMBER=7 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
+    PR_NUMBER=7 LOOP_ITERATION=2 FINAL_COMMENTS="$final_comments" \
     COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
   [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
   jq -e '.terminal_status == "REVIEW_INCOMPLETE" and .reason == "missing reviewed PR base"' <<<"$output"

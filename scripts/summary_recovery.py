@@ -98,14 +98,7 @@ def _read_pr(target: Target, include_ci: bool) -> dict[str, Any]:
         if result.get("errors"):
             raise ValueError(result["errors"])
         pr = result["data"]["repository"]["pullRequest"]
-        if (
-            not isinstance(pr, dict)
-            or any(
-                not isinstance(pr.get(key), str) or not pr[key]
-                for key in ("headRefName", "baseRefName", "baseRefOid", "headRefOid")
-            )
-            or type(pr.get("isDraft")) is not bool
-        ):
+        if not isinstance(pr, dict) or type(pr.get("isDraft")) is not bool:
             raise ValueError("missing PR metadata")
         validate_review_base(_review_base(pr), "PR base")
         validate_review_base({"branch": pr["headRefName"], "sha": pr["headRefOid"]}, "PR head")

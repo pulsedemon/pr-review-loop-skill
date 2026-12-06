@@ -23,7 +23,7 @@ prepare_resume() {
   }' >.git/pr-loop/state.json
   stub_cmd gh '
     if [[ "$1" != --version && -n "${FETCH_TEST_TRACE:-}" ]]; then
-      printf "gh %s\n" "$*" >> "$FETCH_TEST_TRACE"
+      { printf gh; printf " [%s]" "$@"; echo; } >> "$FETCH_TEST_TRACE"
     fi
     case "$*" in
       --version) echo "gh version 2.50.0" ;;
@@ -39,7 +39,7 @@ prepare_resume() {
     case "$1" in
       ls-remote|fetch|pull|checkout)
         if [[ -n "${FETCH_TEST_TRACE:-}" ]]; then
-          printf "git %s\n" "$*" >> "$FETCH_TEST_TRACE"
+          { printf git; printf " [%s]" "$@"; echo; } >> "$FETCH_TEST_TRACE"
         fi ;;
     esac
     case "$1" in
@@ -199,17 +199,16 @@ prepare_resume() {
   done
 }
 
-@test "fresh setup switches from a local branch whose name is not UTF-8" {
+@test "fresh setup requests the pr checkout from a local branch whose name is not UTF-8" {
   prepare_resume
   rm .git/pr-loop/state.json
   # packed-refs holds the name because macOS rejects it as a loose ref file name.
   printf '%s refs/heads/topic-\351\n' "$FETCH_TEST_REMOTE" >> .git/packed-refs
   git symbolic-ref HEAD "$(printf 'refs/heads/topic-\351')"
-  git branch -D feature
   export FETCH_TEST_TRACE="${BATS_TEST_TMPDIR}/trace"
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 0 && "$output" == *"Switching from 'topic-"$'\xef\xbf\xbd'"' to 'feature'"* ]]
-  grep -qx 'gh pr checkout 1 --repo owner/repo' "$FETCH_TEST_TRACE"
+  grep -Fxq 'gh [pr] [checkout] [1] [--repo] [owner/repo]' "$FETCH_TEST_TRACE"
 }
 
 @test "accepts gh 2.50.0 and resumes a matching recorded head without checkout or pull" {
@@ -431,7 +430,7 @@ prepare_resume() {
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 0 && "$output" == *"Already on 'feature'"* ]]
   [[ "$(cat "$FETCH_TEST_ACTIONS")" == pull ]]
-  grep -Fxq 'git pull --ff-only origin refs/heads/feature' "$FETCH_TEST_TRACE"
+  grep -Fxq 'git [pull] [--ff-only] [origin] [refs/heads/feature]' "$FETCH_TEST_TRACE"
 }
 
 @test "resume accepts the exact pull ref when a suffix match appears first" {

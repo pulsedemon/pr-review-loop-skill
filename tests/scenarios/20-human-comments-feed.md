@@ -75,14 +75,14 @@ arrays, so capture again until this block exits 0.
    `METRIC_LINES=$(wc -l < "$LOOP_DIR/metrics.jsonl")`. Save the
    `human_comments` envelope a panel reviewer received as `$HC/panel.json`. Use
    an iteration that reaches the §4d.1 completion check, and post one issue
-   comment after the panel starts and before that check. Afterwards the loop
-   carries one new entry whose snapshot is exactly that envelope, so the late
-   comment is absent:
+   comment after the panel starts and before that check. The late comment can
+   start a follow-up iteration, so check the entry appended for the iteration
+   under test. Its snapshot is exactly that envelope, without the late comment:
 
    ```bash
    jq -e --arg loop "$LOOP_ID" --argjson before "$BEFORE" --slurpfile panel "$HC/panel.json" '
-     .loop_id == $loop and (.history | length) == $before + 1 and
-     .history[-1].human_comments == $panel[0]
+     .loop_id == $loop and (.history | length) > $before and
+     .history[$before].human_comments == $panel[0]
    ' "$LOOP_DIR/state.json"
    ```
 

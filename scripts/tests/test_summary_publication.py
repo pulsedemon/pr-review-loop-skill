@@ -410,6 +410,23 @@ def test_delayed_summary_cannot_overwrite_a_replacement(checkout, monkeypatch):
     assert checkout.metrics() == ["NO_PROGRESS", "NO_PROGRESS"]
 
 
+def test_a_stale_iteration_cannot_publish_in_the_same_loop(checkout):
+    stale = checkout.save_state()
+    checkout.save_state(
+        iteration=1,
+        history=[
+            make_history_entry(
+                iteration=1, head_sha_before=checkout.head, head_sha_after=checkout.head
+            )
+        ],
+    )
+    result = checkout.publish(stale, "stale result", iteration=0)
+    expect(result, 15)
+    assert "stale iteration" in result.stderr
+    assert checkout.remote_data()["writes"] == 0
+    assert "completed_at" not in checkout.saved()
+
+
 def test_comment_route_cannot_complete_without_its_body(checkout):
     checkout.save_state()
     expect(checkout.run("bash", "write_terminal_metric.sh", status="SUCCESS"), 2)

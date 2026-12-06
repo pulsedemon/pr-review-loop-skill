@@ -129,13 +129,21 @@ JSON
   echo "$output" | jq -e '.issue_comments==[] and .review_comments==[] and .reviews==[] and .review_threads==[]'
 }
 
-@test "keeps submitted review states regardless of the body prefix" {
-  cat > "$GH_FIXTURES_DIR/reviews.json" <<'JSON'
-[{"id":17,"user":{"login":"reviewer"},"state":"CHANGES_REQUESTED","body":"<!-- pr-review-loop-summary -->\nPlease address the review."}]
+@test "keeps an owned submitted review whose body starts with a marker" {
+  # the foreign marker comment makes the fetcher look up the account.
+  cat > "$GH_FIXTURES_DIR/issue_comments.json" <<'JSON'
+[{"id":5,"user":{"login":"alice"},"body":"<!-- pr-review-loop-summary -->\nquestion","created_at":"2026-05-16T10:00:00Z"}]
 JSON
-  run bash "$SCRIPT" owner repo 1 author
-  [[ "$status" -eq 0 ]]
-  jq -e '.reviews | length == 1 and .[0].id == "17" and .[0].state == "CHANGES_REQUESTED"' <<<"$output"
+  cat > "$GH_FIXTURES_DIR/reviews.json" <<'JSON'
+[{"id":17,"user":{"login":"loop-author"},"state":"CHANGES_REQUESTED","body":"<!-- pr-review-loop-summary -->\nPlease address the review."}]
+JSON
+  bats_require_minimum_version 1.5.0
+  run --separate-stderr bash "$SCRIPT" owner repo 1 author
+  [[ "$status" -eq 0 && -z "$stderr" ]]
+  jq -e '[.issue_comments[].id] == ["5"] and
+    .reviews == [{id:"17",author:"loop-author",is_pr_author:false,
+      body:"<!-- pr-review-loop-summary -->\nPlease address the review.",
+      state:"CHANGES_REQUESTED",submitted_at:"",source:"review"}]' <<<"$output"
 }
 
 @test "filters owned issue summaries and keeps other issue comments" {
