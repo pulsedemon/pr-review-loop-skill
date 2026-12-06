@@ -412,17 +412,18 @@ def test_recovery_rejects_intent_without_the_body_to_publish(checkout, pending):
     assert checkout.requests() == []
 
 
-def test_recovery_rejects_a_malformed_attempt_id(checkout):
+@pytest.mark.parametrize("attempt_id", ["malformed", "a" * 32 + "\n"])
+def test_recovery_rejects_a_malformed_attempt_id(checkout, attempt_id):
     checkout.save_state(
         pending_summary={
             "status": "NO_PROGRESS",
             "body": summary("new"),
-            "attempt": {"id": "malformed", "actor": "fixture", "comment_id": None},
+            "attempt": {"id": attempt_id, "actor": "fixture", "comment_id": None},
         }
     )
     result = checkout.recover()
     expect(result, 2)
-    assert "malformed" in result.stderr
+    assert "attempt.id" in result.stderr
     assert checkout.requests() == []
 
 
@@ -788,7 +789,6 @@ def test_an_armed_stop_signal_kills_first_and_holds_a_second_signal():
     with pytest.raises(SystemExit) as result, summary_comment.held_stop_signals() as signals:
         signals.arm(kill)
         os.kill(os.getpid(), signal.SIGTERM)
-        sleep(1)
     assert result.value.code == 128 + signal.SIGTERM
     assert kills == ["kill"]
 
@@ -1066,22 +1066,49 @@ def test_an_interrupt_before_the_write_starts_sends_nothing(checkout, monkeypatc
     assert checkout.saved()["pending_summary"] == {"status": "NO_PROGRESS", "body": summary("new")}
 
 
-def test_an_interrupt_while_handlers_are_restored_restores_both(monkeypatch):
-    terminate = signal.getsignal(signal.SIGTERM)
+def test_an_interrupt_while_handlers_are_restored_keeps_the_first_stop(monkeypatch):
+    handlers = {signum: signal.getsignal(signum) for signum in (signal.SIGINT, signal.SIGTERM)}
     set_handler = signal.signal
     restoring = False
 
-    def interrupt_while_restoring(signum, handler):
+    def interrupt_after_the_first_restore(signum, handler):
+        nonlocal restoring
         previous = set_handler(signum, handler)
-        if restoring and signum == signal.SIGINT:
+        if restoring:
+            restoring = False
             os.kill(os.getpid(), signal.SIGINT)
         return previous
 
-    with monkeypatch.context() as patch:
-        patch.setattr(summary_comment.signal, "signal", interrupt_while_restoring)
-        with pytest.raises(KeyboardInterrupt), summary_comment.held_stop_signals():
-            restoring = True
-    assert signal.getsignal(signal.SIGTERM) is terminate
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(summary_comment.signal, "signal", interrupt_after_the_first_restore)
+            stops = (SystemExit, KeyboardInterrupt)
+            with pytest.raises(stops) as result, summary_comment.held_stop_signals():
+                os.kill(os.getpid(), signal.SIGTERM)
+                restoring = True
+        restored = {signum: signal.getsignal(signum) for signum in handlers}
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
+    assert result.type is SystemExit and result.value.code == 128 + signal.SIGTERM
+    assert restored == handlers
+
+
+def test_a_stop_during_a_summary_write_keeps_its_attempt(checkout, monkeypatch):
+    checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("new")})
+    checkout.set_remote()
+    use_fixture_gh(checkout, monkeypatch)
+    communicate = subprocess.Popen.communicate
+
+    def terminate_while_writing(child, *args, **kwargs):
+        os.kill(os.getpid(), signal.SIGTERM)
+        return communicate(child, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", terminate_while_writing)
+    with pytest.raises(SystemExit) as result:
+        _publish_pending(str(checkout.state), checkout.saved(), allow_draft=False)
+    assert result.value.code == 128 + signal.SIGTERM
+    assert checkout.saved()["pending_summary"]["attempt"]["actor"] == "fixture"
 
 
 def test_timed_out_summary_write_keeps_its_attempt(checkout, monkeypatch):

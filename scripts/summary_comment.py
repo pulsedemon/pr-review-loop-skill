@@ -62,13 +62,13 @@ class StopSignals:
         if kill is not None:
             kill()
 
-    def hold(self) -> None:
+    def disarm(self) -> None:
         self._kill = None
 
     def arm(self, kill: Callable[[], None]) -> None:
         self._kill = kill
         if self.received:
-            self.hold()
+            self.disarm()
             kill()
 
 
@@ -96,13 +96,11 @@ def held_stop_signals() -> Iterator[StopSignals]:
     def restore() -> None:
         global _outermost
         _outermost = None
-        # a signal arriving midway would otherwise leave a handler pointing at this scope.
-        blocked = signal.pthread_sigmask(signal.SIG_BLOCK, _STOP_SIGNALS)
+        # SIGINT goes last because its default handler raises; an earlier SIGINT is recorded.
         try:
-            for signum, handler in previous.items():
-                signal.signal(signum, handler)
+            signal.signal(signal.SIGTERM, previous[signal.SIGTERM])
         finally:
-            signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
+            signal.signal(signal.SIGINT, previous[signal.SIGINT])
 
     try:
         yield signals
@@ -156,8 +154,6 @@ def _run_gh(signals: StopSignals, *args: str, body: str | None) -> subprocess.Co
             if isinstance(exc, (OSError, subprocess.TimeoutExpired)):
                 raise SummaryError(f"GitHub request did not finish ({exc})") from exc
             raise
-        finally:
-            signals.hold()
     return subprocess.CompletedProcess(command, child.returncode, output, stderr)
 
 

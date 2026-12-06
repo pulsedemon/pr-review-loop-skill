@@ -112,7 +112,7 @@
           "additionalProperties": false,
           "required": ["id", "actor", "comment_id"],
           "properties": {
-            "id": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+            "id": { "type": "string", "pattern": "^[0-9a-f]{32}$", "maxLength": 32 },
             "actor": { "type": "string", "minLength": 1 },
             "comment_id": { "type": ["integer", "null"], "minimum": 1 }
           }
