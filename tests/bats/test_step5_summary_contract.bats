@@ -339,6 +339,12 @@ PY
     COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
   [[ "$status" -eq 15 && -z "$output" && -s "$diagnostic" ]]
 
+  run env REVIEWED_HEAD="$head" BASE_SHA=1111111111111111111111111111111111111111 SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
+    LOOP_IDENTITY='["owner","repo",7,null]' LOOP_RESERVATION=writer \
+    PR_NUMBER=7 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
+    COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+  [[ "$status" -eq 15 && -z "$output" && -s "$diagnostic" ]]
+
   run env REVIEWED_HEAD="$head" BASE_SHA=2222222222222222222222222222222222222222 SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
     LOOP_IDENTITY='["owner","repo",7,null]' LOOP_RESERVATION=writer \
     PR_NUMBER=7 LOOP_ITERATION=2 FINAL_COMMENTS="$final_comments" \

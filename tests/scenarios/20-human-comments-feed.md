@@ -81,21 +81,26 @@ arrays, so capture again until this block exits 0.
 
    ```bash
    jq -e --arg loop "$LOOP_ID" --argjson before "$BEFORE" --slurpfile panel "$HC/panel.json" '
+     ($panel | length) == 1 and ($panel[0] | type) == "object" and
      .loop_id == $loop and (.history | length) > $before and
      .history[$before].human_comments == $panel[0]
    ' "$LOOP_DIR/state.json"
    ```
 
-7. **Per-iteration metric record carries the three sub-counters.** The latest
-   `iteration` record's `n_issue_comments`, `n_review_comments` and `n_reviews`
-   equal the counts in the discussion snapshot saved for that iteration.
-   `n_reviews` excludes empty-body review records:
+7. **Per-iteration metric record carries the three sub-counters.** The
+   iteration under test emits exactly one `iteration` record. Its
+   `n_issue_comments`, `n_review_comments` and `n_reviews` equal the counts in
+   the discussion snapshot saved for that iteration. `n_reviews` excludes
+   empty-body review records:
 
    ```bash
-   LAST=$(tail -n "+$((METRIC_LINES + 1))" "$LOOP_DIR/metrics.jsonl" | grep '"kind":"iteration"' | tail -1)
-   jq -e --argjson m "$LAST" '$m.iteration == .history[-1].iteration and
+   tail -n "+$((METRIC_LINES + 1))" "$LOOP_DIR/metrics.jsonl" > "$HC/metrics.jsonl"
+   jq -e --argjson before "$BEFORE" --slurpfile rows "$HC/metrics.jsonl" '
+     .history[$before] as $entry |
+     [$rows[] | select(.kind == "iteration" and .iteration == $entry.iteration)] as $m |
+     ($m | length) == 1 and $m[0] as $m |
      $m.pr == "\(.owner)/\(.repo)#\(.pr_number)" and
-     .history[-1].human_comments as $hc |
+     $entry.human_comments as $hc |
      any($hc.reviews[]; .body == "") and any($hc.reviews[]; .body != "") and
      $m.n_issue_comments == ($hc.issue_comments | length) and
      $m.n_review_comments == ($hc.review_comments | length) and

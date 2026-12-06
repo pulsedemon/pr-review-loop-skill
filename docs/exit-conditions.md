@@ -81,7 +81,8 @@ reviewed head; a mismatch returns `EXTERNAL_PUSH`. missing observations or a
 failed observation command are `SETUP_ERROR`. do not reuse iteration-entry SHAs.
 Pass `remote_base` with the branch and SHA from the same PR observation as
 `remote_head`. A missing `review_base` in history returns `REVIEW_INCOMPLETE`.
-A base mismatch returns `EXTERNAL_PUSH` with `base_changed: true` for
+When both heads match, a base mismatch returns `EXTERNAL_PUSH` with
+`base_changed: true` for
 [Step 5 publication](step5-summary.md#terminal-metric-write-mandatory).
 the [completion invocation](comment-handling.md#success-gate-4d1) supplies these
 inputs and then applies the existing comment gate.

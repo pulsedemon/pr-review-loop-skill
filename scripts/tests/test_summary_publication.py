@@ -76,7 +76,9 @@ if args[0] == "graphql":
         pr = {
             "state": "OPEN", "isDraft": data.get("draft", False),
             "headRefName": data.get("head_branch", "topic"),
-            "baseRefName": data.get("base", "main"), "headRefOid": data.get("head_sha", head),
+            "baseRefName": data.get("base", "main"),
+            "headRefOid": data.get("ci_head_sha") if include_ci and "ci_head_sha" in data
+            else data.get("head_sha", head),
             "baseRefOid": data.get("base_sha", "1" * 40),
             "commits": {"nodes": [{"commit": {
                 "oid": head, "statusCheckRollup": data.get("rollup"),
@@ -1598,6 +1600,26 @@ def test_restored_base_and_dirty_checkout_replace_the_saved_reason(checkout):
     assert checkout.remote_data()["writes"] == 1
 
 
+def test_recovery_reads_a_non_utf8_local_branch_as_a_checkout_change(checkout):
+    snapshot = approval_snapshot(checkout)
+    checkout.set_remote(mode="rejected", rollup=rollup())
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
+    # packed-refs holds the name because macOS rejects it as a loose ref file name.
+    with (checkout.repo / ".git" / "packed-refs").open("ab") as refs:
+        refs.write(f"{checkout.head} ".encode() + b"refs/heads/topic-\xe9\n")
+    checkout.git("symbolic-ref", "HEAD", "refs/heads/topic-\udce9")
+    checkout.set_remote(mode="ok")
+    result = json.loads(expect(checkout.recover(iteration=1), 0))
+    replacement = result["state"]["pending_summary"]["replacement"]
+    assert replacement["status"] == "EXTERNAL_PUSH" and "checkout" in replacement["reason"]
+    assert checkout.remote_data()["writes"] == 1
+
+
 def test_cleared_checkout_failure_does_not_replay_external_push(checkout):
     snapshot = approval_snapshot(checkout, max_iterations=2)
     untracked = checkout.repo / "temporary"
@@ -1857,6 +1879,7 @@ def test_recovery_reports_an_undecodable_origin_diagnostic(checkout):
         ("base", "main..next"),
         ("base_sha", "not-a-sha"),
         ("head_sha", "not-a-sha"),
+        ("ci_head_sha", "not-a-sha"),
         ("base_during_feedback", "not-a-sha"),
     ],
 )

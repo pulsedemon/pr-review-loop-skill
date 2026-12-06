@@ -72,6 +72,10 @@ class Recovery:
     ci: str | None = None
 
 
+class _InvalidMetadata(SummaryError):
+    """GitHub answered with PR metadata that cannot serve as ref evidence, not a failed CI read."""
+
+
 def _read_pr(target: Target, include_ci: bool) -> dict[str, Any]:
     from pr_loop_state import validate_review_base  # pr_loop_state imports this module.
 
@@ -94,9 +98,9 @@ def _read_pr(target: Target, include_ci: bool) -> dict[str, Any]:
         "-F",
         f"number={target.number}",
     )
+    if isinstance(result, dict) and result.get("errors"):
+        raise SummaryError(f"could not verify current PR metadata ({result['errors']})")
     try:
-        if result.get("errors"):
-            raise ValueError(result["errors"])
         pr = result["data"]["repository"]["pullRequest"]
         if not isinstance(pr, dict) or type(pr.get("isDraft")) is not bool:
             raise ValueError("missing PR metadata")
@@ -105,8 +109,8 @@ def _read_pr(target: Target, include_ci: bool) -> dict[str, Any]:
         return pr
     except StateSchemaError:
         raise
-    except (AttributeError, KeyError, TypeError, ValueError) as exc:
-        raise SummaryError(f"could not verify current PR metadata ({exc})") from exc
+    except (KeyError, TypeError, ValueError) as exc:
+        raise _InvalidMetadata(f"could not verify current PR metadata ({exc})") from exc
 
 
 def _totals(rows: Any, buckets: dict[str, str], expected: int) -> dict[str, int]:
@@ -193,12 +197,17 @@ def with_ci_sentence(body: str, ci: str) -> str:
 
 def _local_git(*args: str) -> str:
     try:
+        # surrogateescape keeps a non-UTF-8 branch or path comparable instead of fatal.
         return subprocess.check_output(
-            ["git", *args], encoding="utf-8", stderr=subprocess.PIPE, timeout=15
+            ["git", *args],
+            encoding="utf-8",
+            errors="surrogateescape",
+            stderr=subprocess.PIPE,
+            timeout=15,
         ).removesuffix("\n")
     except subprocess.CalledProcessError as exc:
         raise SummaryError(f"cannot verify checkout ({exc.stderr.strip() or exc})") from exc
-    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as exc:
+    except (OSError, subprocess.TimeoutExpired) as exc:
         raise SummaryError(f"cannot verify checkout ({exc})") from exc
 
 
@@ -282,6 +291,8 @@ def _eligible(pr: dict[str, Any], allow_draft: bool) -> bool:
 def _approval_pr(target: Target) -> tuple[dict[str, Any], str | None]:
     try:
         return _read_pr(target, include_ci=True), None
+    except _InvalidMetadata:
+        raise
     except SummaryError as exc:
         # recovery compares reasons across observations, so request-specific text goes to stderr.
         print(f"summary_recovery: {exc}", file=sys.stderr)
@@ -304,7 +315,7 @@ def approval_change(
     """
     entry = state["history"][-1]
     result = observe_recovery(target, state, entry["head_sha_before"], allow_draft, final=True)
-    if result.action != "resume" or result.status != "SUCCESS":
+    if result.action != "resume":
         return result.reason or "CI remains unsettled"
     if with_ci_sentence(body, cast(str, result.ci)) != body:
         return "CI status changed before publishing approval"
