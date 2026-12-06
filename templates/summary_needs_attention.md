@@ -10,7 +10,7 @@
 - <file:line> — <summary>
 - <file:line> — <summary>
 
-**CI status:** <failing check names, or "green" / "not run">
+**CI status:** <failing check names, "failing" or "indeterminate" when no check names are available, or "green" / "not run">
 
 **Iterations completed:** <N>
 

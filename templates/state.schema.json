@@ -54,6 +54,15 @@
     "status",
     "history"
   ],
+  "if": {
+    "required": ["pending_summary"],
+    "properties": {
+      "pending_summary": { "properties": { "status": { "const": "SUCCESS" } } }
+    }
+  },
+  "then": {
+    "properties": { "history": { "minItems": 1 } }
+  },
   "properties": {
     "pr_url": { "type": "string", "format": "uri" },
     "pr_number": { "type": "integer" },
@@ -65,6 +74,59 @@
     "initial_head_sha": { "type": "string" },
     "pr_author": { "type": "string" },
     "loop_id": { "type": "string", "minLength": 1 },
+    "iteration_reservation": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Token retained by the invocation that owns iteration side effects."
+    },
+    "force_full_panel": {
+      "type": "boolean",
+      "description": "Review after summary recovery starts with the full panel."
+    },
+    "pending_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "body"],
+      "properties": {
+        "status": {
+          "enum": ["SUCCESS", "MAX_ITERATIONS", "NO_PROGRESS", "TESTS_REGRESSED", "CI_STUCK", "EXTERNAL_PUSH", "SCOPE_SPLIT_RECOMMENDED"]
+        },
+        "body": { "type": "string", "minLength": 1 },
+        "base_changed": { "const": true },
+        "replacement": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "reason"],
+          "properties": {
+            "status": {
+              "$ref": "#/properties/pending_summary/properties/status",
+              "not": { "const": "SUCCESS" }
+            },
+            "reason": { "type": "string" },
+            "ci": { "enum": ["fail", "indeterminate"] },
+            "body": { "type": "string", "minLength": 1 }
+          }
+        },
+        "attempt": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "actor", "comment_id"],
+          "properties": {
+            "id": { "type": "string", "pattern": "^[0-9a-f]{32}$", "maxLength": 32 },
+            "actor": { "type": "string", "minLength": 1 },
+            "comment_id": { "type": ["integer", "null"], "minimum": 1 }
+          }
+        }
+      },
+      "dependentSchemas": {
+        "attempt": {
+          "properties": { "replacement": { "required": ["body"] } }
+        },
+        "base_changed": {
+          "properties": { "status": { "const": "EXTERNAL_PUSH" } }
+        }
+      }
+    },
     "loop_started_at": { "type": "string", "format": "date-time" },
     "completed_at": {
       "type": "string",
@@ -243,6 +305,15 @@
           "ended_at": { "type": "string", "format": "date-time" },
           "head_sha_before": { "type": "string", "minLength": 1 },
           "head_sha_after": { "type": "string", "minLength": 1, "description": "Head SHA after this iteration's commit, equal to head_sha_before on the no-commit paths. Required: §4h passes history[-1].head_sha_after to safe_push.sh as the expected remote head, and resume compares current_head against it (docs/resume.md)." },
+          "review_base": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["branch", "sha"],
+            "properties": {
+              "branch": { "type": "string", "minLength": 1 },
+              "sha": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\\s\\S])" }
+            }
+          },
           "findings_recorded": {
             "const": true,
             "description": "Written by append-history after validating the findings array. Absent in legacy state, where an empty approval could omit the collected findings."
@@ -410,7 +481,7 @@
           },
           "human_comments": {
             "type": "object",
-            "description": "original complete external-comment snapshot reviewed in this iteration. on replying paths it is atomically recorded with fresh inline dispositions. review_threads retains normalized resolved-thread roots and replies even though review_comments omits resolved inline content. marker comments are filtered. incomplete record-only paths omit this field. see docs/comment-handling.md.",
+            "description": "original complete discussion envelope reviewed in this iteration. replying paths record it atomically with fresh inline dispositions. incomplete record-only paths omit this field. see docs/comment-handling.md for filtering rules.",
             "properties": {
               "fetched_at":      { "type": "string", "format": "date-time" },
               "fetch_error":     { "type": ["string", "null"] },

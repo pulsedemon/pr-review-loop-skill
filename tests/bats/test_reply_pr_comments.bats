@@ -16,6 +16,7 @@ setup() {
   export SCAN_FAIL="$TMP/scan-fail"
   export POST_FAIL="$TMP/post-fail"
   export PATCH_FAIL="$TMP/patch-fail"
+  export GH_FORCE_TTY=1 CLICOLOR_FORCE=1
   printf 'loop-author\n' > "$CURRENT_USER_FILE"
   : > "$MUTATION_LOG"
   cat > "$REMOTE_COMMENTS" <<'JSON'
@@ -24,6 +25,7 @@ JSON
   echo '[[]]' > "$REMOTE_REVIEWS"
   cat > "$FAKEBIN/gh" <<'GHEOF'
 #!/usr/bin/env bash
+[[ -z "${GH_FORCE_TTY+x}${CLICOLOR_FORCE+x}" ]] || { echo "terminal formatting reached gh" >&2; exit 97; }
 method=GET
 endpoint=""
 body=""
@@ -53,6 +55,9 @@ fi
 
 if [[ "$method" == GET && "$endpoint" == "repos/owner/repo/pulls/1/comments" ]]; then
   [[ ! -f "$SCAN_FAIL" ]] || { echo "scan failed" >&2; exit 1; }
+  if [[ -n "${MOVE_REPLY_BODY:-}" ]]; then
+    mv "$MOVE_REPLY_BODY" "$MOVE_REPLY_BODY.moved"
+  fi
   cat "$REMOTE_COMMENTS"
   exit 0
 fi
@@ -194,6 +199,7 @@ JSON
 
   jq -n --slurpfile original "$original" '
     {entry:{head_sha_before:"reviewed-head",head_sha_after:"reviewed-head",
+      review_base:{branch:"main",sha:"1111111111111111111111111111111111111111"},
       findings:[],ci_status:"skipped",
       panel_selection:{mode:"full",ran:["tests"],skipped:[],gate_relevant:[],gate_fail_open:[],open_blocker_carryover:[]},
       reviewers_completed:["tests"],reviewer_errors:[],
@@ -237,7 +243,8 @@ JSON
 
   jq -n --argjson iteration "$iteration" --slurpfile comments "$final" '
     {phase:"completion",iteration:$iteration,comments:$comments[0],
-     current_head:"reviewed-head",remote_head:"reviewed-head"}' > "$TMP/completion-$iteration.json"
+     current_head:"reviewed-head",remote_head:"reviewed-head",
+     remote_base:{branch:"main",sha:"1111111111111111111111111111111111111111"}}' > "$TMP/completion-$iteration.json"
   run python3 "$SCRIPTS/check_exit_conditions.py" --state "$state" < "$TMP/completion-$iteration.json"
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.terminal_status == null and .continue_full_panel == false'
@@ -288,8 +295,8 @@ JSON
 @test "an owned marker on a later page is updated and then reused" {
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [
-  [{"id":10,"user":{"login":"reviewer"},"body":"root"}],
-  [{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nold body","in_reply_to_id":10}]
+  [{"id":10,"user":{"login":"reviewer"},"body":"root"},{"id":56,"user":{"login":"other"},"body":"<!-- pr-review-loop-reply -->\nforeign","in_reply_to_id":10}],
+  [{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\r\nold body","in_reply_to_id":10}]
 ]
 JSON
   printf '<!-- pr-review-loop-reply -->\nnew body from later page\n' > "$BODY"
@@ -301,10 +308,66 @@ JSON
     length == 1 and .[0] ==
       {method:"PATCH",endpoint:"repos/owner/repo/pulls/comments/55",body:$body}' "$MUTATION_LOG"
   jq -e --arg body "$expected" '.[][] | select(.id == 55) | .body == $body' "$REMOTE_COMMENTS"
+  jq -e 'any(.[][]; .id == 56 and .body == "<!-- pr-review-loop-reply -->\nforeign")' "$REMOTE_COMMENTS"
 
   run bash "$SCRIPT" owner repo 1 10 "$BODY"
   [ "$status" -eq 0 ]
   [ "$(wc -l < "$MUTATION_LOG" | tr -d ' ')" -eq 1 ]
+}
+
+@test "an exact stored CRLF reply is reused without a mutation" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\r\nstored reply\r\n","in_reply_to_id":10}]]
+JSON
+  run bash "$SCRIPT" --print-existing owner repo 1 10
+  [[ "$status" -eq 0 ]]
+  jq -j .body <<<"$output" > "$BODY"
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [[ "$status" -eq 0 && ! -s "$MUTATION_LOG" ]]
+
+  printf 'changed text' >> "$BODY"
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [[ "$status" -eq 2 && ! -s "$MUTATION_LOG" ]]
+}
+
+@test "a new reply needs text under an LF-terminated marker line" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"}]]
+JSON
+  local body
+  for body in '<!-- pr-review-loop-reply -->' $'<!-- pr-review-loop-reply -->\n' $'<!-- pr-review-loop-reply -->\n \n'; do
+    printf '%s' "$body" > "$BODY"
+    run bash "$SCRIPT" owner repo 1 10 "$BODY"
+    [[ "$status" -eq 2 && "$output" == *"requires an LF marker line and reply text"* ]]
+  done
+  [[ ! -s "$MUTATION_LOG" ]]
+}
+
+@test "the exact reply snapshot survives the body file moving during the scan" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nstored reply\n","in_reply_to_id":10}]]
+JSON
+  printf '<!-- pr-review-loop-reply -->\nstored reply\n' > "$BODY"
+  MOVE_REPLY_BODY="$BODY" run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [[ "$status" -eq 0 && -f "$BODY.moved" && ! -s "$MUTATION_LOG" ]]
+}
+
+@test "a reply read or comparison parse failure is reported without writing" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nstored reply","in_reply_to_id":10}]]
+JSON
+  export REAL_REPLY_JQ
+  REAL_REPLY_JQ=$(command -v jq)
+  stub_cmd jq '
+    case "$*" in
+      *"map({id, body, html_url})"*|*".[0].body == "*) echo "fixture parse failed" >&2; exit 4 ;;
+    esac
+    exec "$REAL_REPLY_JQ" "$@"
+  '
+  run bash "$SCRIPT" --print-existing owner repo 1 10
+  [[ "$status" -eq 1 && "$output" == *"owned marker reply parse failed: fixture parse failed"* ]]
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [[ "$status" -eq 1 && "$output" == *"comparison failed: fixture parse failed"* && ! -s "$MUTATION_LOG" ]]
 }
 
 @test "a marker on the root itself is never selected as the PATCH target" {
@@ -320,15 +383,16 @@ JSON
     "$REMOTE_COMMENTS"
 }
 
-@test "a foreign marker fails without editing or posting" {
+@test "a foreign marker does not prevent posting an owned reply" {
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [[{"id":10,"body":"root"},{"id":55,"user":{"login":"someone-else"},"body":"<!-- pr-review-loop-reply -->\nforeign","in_reply_to_id":10}]]
 JSON
-  cp "$REMOTE_COMMENTS" "$TMP/before.json"
   run bash "$SCRIPT" owner repo 1 10 "$BODY"
-  [ "$status" -eq 1 ]
-  [ ! -s "$MUTATION_LOG" ]
-  cmp "$TMP/before.json" "$REMOTE_COMMENTS"
+  [ "$status" -eq 0 ]
+  jq -e -s 'length == 1 and .[0].method == "POST" and
+    .[0].endpoint == "repos/owner/repo/pulls/1/comments/10/replies"' "$MUTATION_LOG"
+  jq -e 'any(.[][]; .id == 55 and .user.login == "someone-else" and
+    .body == "<!-- pr-review-loop-reply -->\nforeign")' "$REMOTE_COMMENTS"
 }
 
 @test "duplicate owned markers fail without editing or posting" {
@@ -351,6 +415,22 @@ JSON
   [ "$status" -eq 1 ]
   [ ! -s "$MUTATION_LOG" ]
   cmp "$TMP/before.json" "$REMOTE_COMMENTS"
+  jq '.[0][1].user = {login:""}' "$TMP/before.json" > "$REMOTE_COMMENTS"
+  run bash "$SCRIPT" --print-existing owner repo 1 10
+  [[ "$status" -eq 1 && "$output" == *"marker reply ownership is missing"* ]]
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [[ "$status" -eq 1 && "$output" == *"marker reply ownership is missing"* ]]
+  [ ! -s "$MUTATION_LOG" ]
+}
+
+@test "same-line text does not turn an existing reply into a patch target" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply --> my follow-up question","in_reply_to_id":10}]]
+JSON
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 0 ]
+  jq -es 'length == 1 and .[0].method == "POST"' "$MUTATION_LOG"
+  jq -e 'any(.[][]; .id == 55 and .body == "<!-- pr-review-loop-reply --> my follow-up question")' "$REMOTE_COMMENTS"
 }
 
 @test "authentication failure exits 1 before scanning or mutating" {
@@ -476,10 +556,34 @@ EOF
   [ ! -s "$MUTATION_LOG" ]
 }
 
+@test "a blank comment scan stops both modes without posting" {
+  : > "$REMOTE_COMMENTS"
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 1 ]
+  [ ! -s "$MUTATION_LOG" ]
+  run bash "$SCRIPT" --print-existing owner repo 1 10
+  [ "$status" -eq 1 ]
+  [ ! -s "$MUTATION_LOG" ]
+  [ -z "$output" ] || [[ "$output" == *"jq parse failed"* ]]
+}
+
+@test "a comment scan with more than one JSON value stops both modes without posting" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nprior","in_reply_to_id":10}]]
+[[]]
+JSON
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 1 ]
+  [ ! -s "$MUTATION_LOG" ]
+  run bash "$SCRIPT" --print-existing owner repo 1 10
+  [ "$status" -eq 1 ]
+  [ ! -s "$MUTATION_LOG" ]
+}
+
 @test "print-existing returns the owned marker reply without writing" {
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [
-  [{"id":10,"user":{"login":"reviewer"},"body":"root"}],
+  [{"id":10,"user":{"login":"reviewer"},"body":"root"},{"id":56,"user":{"login":"other"},"body":"<!-- pr-review-loop-reply -->\nforeign","in_reply_to_id":10}],
   [{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nprior body","in_reply_to_id":10,"html_url":"https://github.com/owner/repo/pull/1#discussion_r55"}]
 ]
 JSON
@@ -499,13 +603,13 @@ JSON
   [ ! -s "$MUTATION_LOG" ]
 }
 
-@test "print-existing rejects a foreign marker reply" {
+@test "print-existing ignores a marker reply owned by another account" {
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [[{"id":10,"body":"root"},{"id":55,"user":{"login":"someone-else"},"body":"<!-- pr-review-loop-reply -->\nforeign","in_reply_to_id":10}]]
 JSON
   run bash "$SCRIPT" --print-existing owner repo 1 10
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"foreign or duplicate marker replies"* ]]
+  [ "$status" -eq 0 ]
+  [ "$output" = "null" ]
   [ ! -s "$MUTATION_LOG" ]
 }
 

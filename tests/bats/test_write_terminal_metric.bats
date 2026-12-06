@@ -32,13 +32,13 @@ EOF
   ]
 }
 EOF
-  LOOP_ITERATION=2 TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
+  LOOP_ITERATION=2 TERMINAL_STATUS=REVIEW_INCOMPLETE run bash "${SCRIPTS}/write_terminal_metric.sh"
   [[ "$status" -eq 0 ]]
 
   local line
   line=$(tail -1 .git/pr-loop/metrics.jsonl)
   [[ "$(jq -r .kind                 <<<"$line")" == "terminal" ]]
-  [[ "$(jq -r .terminal_status      <<<"$line")" == "SUCCESS" ]]
+  [[ "$(jq -r .terminal_status      <<<"$line")" == "REVIEW_INCOMPLETE" ]]
   [[ "$(jq -r .iterations_completed <<<"$line")" == "2" ]]
   [[ "$(jq -r .totals.blockers      <<<"$line")" == "1" ]]
   [[ "$(jq -r .totals.suggestions   <<<"$line")" == "1" ]]
@@ -54,9 +54,9 @@ EOF
   cat > .git/pr-loop/state.json <<'EOF'
 {"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":1,"status":"running","history":[]}
 EOF
-  LOOP_ITERATION=1 TERMINAL_STATUS=NO_PROGRESS run bash "${SCRIPTS}/write_terminal_metric.sh"
+  LOOP_ITERATION=1 TERMINAL_STATUS=SETUP_ERROR run bash "${SCRIPTS}/write_terminal_metric.sh"
   [[ "$status" -eq 0 ]]
-  [[ "$(jq -r .status .git/pr-loop/state.json)" == "no_progress" ]]
+  [[ "$(jq -r .status .git/pr-loop/state.json)" == "setup_error" ]]
   [[ "$(jq -r .completed_at .git/pr-loop/state.json)" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]
   [[ "$(jq -r .iteration .git/pr-loop/state.json)" == "1" ]]
 }
@@ -67,10 +67,29 @@ EOF
   cat > "${BATS_TEST_TMPDIR}/initial-state.json" <<'EOF'
 {"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"status":"running","history":[]}
 EOF
+  local body="${BATS_TEST_TMPDIR}/summary.md"
+  printf '%s\n' '<!-- pr-review-loop-summary -->' 'stopped' > "$body"
+  stub_cmd gh '
+    case "$2" in
+      user) printf "%s\n" "{\"login\":\"owner\"}" ;;
+      repos/o/r/issues/9/comments)
+        printf "%s\n" "[{\"id\":1,\"body\":\"<!-- pr-review-loop-summary -->\\nstopped\\n\",\"user\":{\"login\":\"owner\"}}]"
+        ;;
+      *) exit 99 ;;
+    esac
+  '
   local count=0
   for terminal in EXTERNAL_PUSH MAX_ITERATIONS SCOPE_SPLIT_RECOMMENDED SETUP_ERROR REVIEW_INCOMPLETE CI_STUCK NO_PROGRESS TESTS_REGRESSED; do
-    cp "${BATS_TEST_TMPDIR}/initial-state.json" .git/pr-loop/state.json
-    TERMINAL_STATUS="$terminal" run bash "${BATS_TEST_TMPDIR}/skill/scripts/write_terminal_metric.sh"
+    local args=()
+    if [[ "$terminal" == SCOPE_SPLIT_RECOMMENDED ]]; then
+      jq '.pr_scope.user_decision = "abort"' "${BATS_TEST_TMPDIR}/initial-state.json" >.git/pr-loop/state.json
+    else
+      cp "${BATS_TEST_TMPDIR}/initial-state.json" .git/pr-loop/state.json
+    fi
+    if [[ "$terminal" != SETUP_ERROR && "$terminal" != REVIEW_INCOMPLETE ]]; then
+      args=(--summary-body "$body" --summary-state .git/pr-loop/state.json)
+    fi
+    TERMINAL_STATUS="$terminal" run bash "${BATS_TEST_TMPDIR}/skill/scripts/write_terminal_metric.sh" "${args[@]}"
     [[ "$status" -eq 0 ]]
     jq -es --arg expected "$terminal" 'length == 1 and .[0].status == ($expected | ascii_downcase)' .git/pr-loop/state.json
     jq -e '.completed_at | fromdateiso8601' .git/pr-loop/state.json
@@ -116,9 +135,9 @@ EOF
 {"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":1,"status":"running","history":[]}
 EOF
   mkdir .git/pr-loop/metrics.jsonl
-  LOOP_ITERATION=1 TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
+  LOOP_ITERATION=1 TERMINAL_STATUS=REVIEW_INCOMPLETE run bash "${SCRIPTS}/write_terminal_metric.sh"
   [[ "$status" -ne 0 ]]
-  [[ "$(jq -r .status .git/pr-loop/state.json)" == "success" ]]
+  [[ "$(jq -r .status .git/pr-loop/state.json)" == "review_incomplete" ]]
   [[ -n "$(jq -r '.completed_at // empty' .git/pr-loop/state.json)" ]]
   [[ -z "$(find .git/pr-loop -name '.pr-loop-*' -print)" ]]
 }
@@ -337,11 +356,11 @@ JSON
   LOOP_IDENTITY="$current" LOOP_ITERATION=1 run python3 "${SCRIPTS}/pr_loop_state.py" increment-forced-adversary --state "$state"
   [[ "$status" -eq 0 ]]
   for attempt in 1 2; do
-    LOOP_IDENTITY="$current" LOOP_ITERATION=1 TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
+    LOOP_IDENTITY="$current" LOOP_ITERATION=1 TERMINAL_STATUS=REVIEW_INCOMPLETE run bash "${SCRIPTS}/write_terminal_metric.sh"
     [[ "$status" -eq 0 ]]
   done
-  jq -e '.status == "success" and has("completed_at") and .shallow_adversary_runs == 1' "$state"
-  jq -se '[.[] | select(.kind == "terminal") | .terminal_status] == ["NO_PROGRESS", "SUCCESS"] and [.[] | select(.kind == "iteration") | .iteration] == [1]' "$metrics"
+  jq -e '.status == "review_incomplete" and has("completed_at") and .shallow_adversary_runs == 1' "$state"
+  jq -se '[.[] | select(.kind == "terminal") | .terminal_status] == ["NO_PROGRESS", "REVIEW_INCOMPLETE"] and [.[] | select(.kind == "iteration") | .iteration] == [1]' "$metrics"
 }
 
 @test "a non-finite metric is rejected after recording completion" {
@@ -349,10 +368,10 @@ JSON
 {"owner":"o","repo":"r","pr_number":9,"max_iterations":NaN,"iteration":0,"status":"running","history":[]}
 JSON
 
-  TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
+  TERMINAL_STATUS=REVIEW_INCOMPLETE run bash "${SCRIPTS}/write_terminal_metric.sh"
   [[ "$status" -eq 2 && "$output" == *"record is not valid JSON"* ]]
   [[ ! -e .git/pr-loop/metrics.jsonl ]]
-  jq -e '.status == "success" and has("completed_at")' .git/pr-loop/state.json
+  jq -e '.status == "review_incomplete" and has("completed_at")' .git/pr-loop/state.json
 }
 
 @test "a delayed success cannot complete a newer failed review in the same loop" {

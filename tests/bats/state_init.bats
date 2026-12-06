@@ -13,6 +13,7 @@ setup() {
   FIXTURE_PR_HEAD=$(git rev-parse HEAD)
   export LOOP_IDENTITY=null
   export LOOP_ITERATION=0
+  export GH_FORCE_TTY=1 CLICOLOR_FORCE=1
   stub_cmd gh 'cat <<JSON
 {"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feature","baseRefName":"main","headRefOid":"$FIXTURE_PR_HEAD","body":"","isDraft":false}
 JSON'
@@ -306,6 +307,20 @@ JSON'
   done
 }
 
+@test "init reads UTF-8 PR metadata in an ASCII locale" {
+  stub_cmd gh 'printf "{\"number\":42,\"title\":\"caf\xc3\xa9\",\"url\":\"https://github.com/o/r/pull/42\",\"headRefName\":\"feature\",\"baseRefName\":\"main\",\"headRefOid\":\"%s\",\"body\":\"\",\"isDraft\":false}\n" "$FIXTURE_PR_HEAD"'
+  LC_ALL=C PYTHONUTF8=0 run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 0 ]]
+  jq -e '.title == "café"' .git/pr-loop/state.json
+}
+
+@test "init reports undecodable PR metadata as an input error" {
+  stub_cmd gh 'printf "{\"number\":42,\"title\":\"caf\xff\",\"url\":\"https://github.com/o/r/pull/42\",\"headRefName\":\"feature\",\"baseRefName\":\"main\",\"headRefOid\":\"%s\",\"body\":\"\",\"isDraft\":false}\n" "$FIXTURE_PR_HEAD"'
+  run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 2 && "$output" == *"failed to parse meta JSON"* && "$output" != *Traceback* ]]
+  [[ ! -e .git/pr-loop/state.json ]]
+}
+
 @test "init refuses to adopt an unselected unfinished loop" {
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 && "$output" == *"Loop identity:"* ]]
@@ -350,7 +365,7 @@ PYTHON
   jq -e '.suggestion_promotion_threshold == 3' "$state"
 }
 
-@test "initialization and completion use the same lock through publication" {
+@test "initialization and local completion use the same state lock" {
   local state=.git/pr-loop/state.json
   mkdir -p .git/pr-loop
   printf '%s\n' '{"owner":"o","repo":"r","pr_number":42,"loop_id":"old","status":"running","history":[]}' > "$state"
@@ -375,7 +390,7 @@ import time
 scripts = Path(sys.argv[1])
 state = Path(".git/pr-loop/state.json")
 metrics = state.with_name("metrics.jsonl")
-old = {**os.environ, "LOOP_IDENTITY": '["o","r",42,"old"]', "LOOP_ITERATION": "0", "TERMINAL_STATUS": "SUCCESS"}
+old = {**os.environ, "LOOP_IDENTITY": '["o","r",42,"old"]', "LOOP_ITERATION": "0", "TERMINAL_STATUS": "REVIEW_INCOMPLETE"}
 fresh = {**os.environ, "LOOP_IDENTITY": "null"}
 
 

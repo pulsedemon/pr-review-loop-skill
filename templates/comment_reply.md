@@ -6,8 +6,8 @@ the marker line) to a temp file passed to `scripts/reply_pr_comments.sh`.
 
 Rules:
 
-- The FIRST LINE of the posted body MUST be the marker `<!-- pr-review-loop-reply -->`
-  so `scripts/fetch_pr_comments.sh` drops it on the next iteration.
+- For a new or changed reply, put `<!-- pr-review-loop-reply -->` alone on
+  the first line and terminate that line with LF.
 - Neutral tone. No attribution, no tool/skill name, no "automated review" — same
   rule as the Step 5 summary comment (`docs/step5-summary.md`).
 - Wording is run-scoped ("in this review"), never iteration-scoped ("this pass").

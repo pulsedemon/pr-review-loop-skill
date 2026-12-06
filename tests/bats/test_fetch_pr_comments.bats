@@ -17,6 +17,8 @@ wrap=0
 for a in "$@"; do
   case "$a" in --slurp) wrap=1 ;; esac
 done
+# GH_RAW_OUTPUT emits fixtures unchanged, for responses gh should never produce.
+[[ -z "${GH_RAW_OUTPUT:-}" ]] || wrap=0
 emit() {
   if (( wrap )); then
     # jq -s wraps each top-level JSON value in the fixture into an outer array,
@@ -29,7 +31,10 @@ emit() {
 }
 case "$1 $2" in
   "api user")
-    [[ ! -f "$GH_FIXTURES_DIR/user-failure" ]] || exit 1
+    if [[ -f "$GH_FIXTURES_DIR/user-failure" ]]; then
+      echo "fixture identity unavailable" >&2
+      exit 1
+    fi
     cat "$GH_FIXTURES_DIR/user-login"
     ;;
   "api repos/owner/repo/pulls/1")           cat  "$GH_FIXTURES_DIR/pr.json"             ;;
@@ -89,15 +94,16 @@ JSON
   cat > "$GH_FIXTURES_DIR/reviews.json" <<'JSON'
 [{"id":88,"user":{"login":"loop-author"},"body":"","state":"COMMENTED","submitted_at":"2026-09-21T10:01:00Z"}]
 JSON
-  cat > "$GH_FIXTURES_DIR/threads.json" <<'JSON'
+  cat > "$GH_FIXTURES_DIR/threads.json" <<JSON
 {"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[
-  {"id":"T10","isResolved":true,"comments":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"databaseId":10},{"databaseId":20}]}}
+  {"id":"T10","isResolved":${1:-true},"comments":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"databaseId":10},{"databaseId":20}]}}
 ]}}}}}
 JSON
 }
 
 assert_review_is_not_reply_artifact() {
-  run bash "$SCRIPT" owner repo 1 author
+  bats_require_minimum_version 1.5.0
+  run --separate-stderr bash "$SCRIPT" owner repo 1 author
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '
     .fetch_error == null and
@@ -123,16 +129,35 @@ JSON
   echo "$output" | jq -e '.issue_comments==[] and .review_comments==[] and .reviews==[] and .review_threads==[]'
 }
 
-@test "drops issue comment whose first line is the loop-summary marker" {
+@test "keeps an owned submitted review whose body starts with a marker" {
+  # the foreign marker comment makes the fetcher look up the account.
+  cat > "$GH_FIXTURES_DIR/issue_comments.json" <<'JSON'
+[{"id":5,"user":{"login":"alice"},"body":"<!-- pr-review-loop-summary -->\nquestion","created_at":"2026-05-16T10:00:00Z"}]
+JSON
+  cat > "$GH_FIXTURES_DIR/reviews.json" <<'JSON'
+[{"id":17,"user":{"login":"loop-author"},"state":"CHANGES_REQUESTED","body":"<!-- pr-review-loop-summary -->\nPlease address the review."}]
+JSON
+  bats_require_minimum_version 1.5.0
+  run --separate-stderr bash "$SCRIPT" owner repo 1 author
+  [[ "$status" -eq 0 && -z "$stderr" ]]
+  jq -e '[.issue_comments[].id] == ["5"] and
+    .reviews == [{id:"17",author:"loop-author",is_pr_author:false,
+      body:"<!-- pr-review-loop-summary -->\nPlease address the review.",
+      state:"CHANGES_REQUESTED",submitted_at:"",source:"review"}]' <<<"$output"
+}
+
+@test "filters owned issue summaries and keeps other issue comments" {
   cat > "$GH_FIXTURES_DIR/issue_comments.json" <<'JSON'
 [
-  {"id":1,"user":{"login":"bot"},"body":"<!-- pr-review-loop-summary -->\n## Ready to merge","created_at":"2026-05-16T10:00:00Z"},
-  {"id":2,"user":{"login":"alice"},"body":"please rename foo to bar","created_at":"2026-05-16T11:00:00Z"}
+  {"id":1,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-summary -->\r\n## Ready to merge","created_at":"2026-05-16T10:00:00Z"},
+  {"id":2,"user":{"login":"alice"},"body":"please rename foo to bar","created_at":"2026-05-16T11:00:00Z"},
+  {"id":3,"user":{"login":"alice"},"body":"<!-- pr-review-loop-summary -->\nCan we review this question?","created_at":"2026-05-16T12:00:00Z"}
 ]
 JSON
   run bash "$SCRIPT" owner repo 1 author
-  echo "$output" | jq -e '.issue_comments | length == 1'
-  echo "$output" | jq -e '.issue_comments[0].author == "alice"'
+  [[ "$status" -eq 0 && -n "$output" ]]
+  jq -e '[.issue_comments[] | [.id, .body]] == [["2", "please rename foo to bar"],
+    ["3", "<!-- pr-review-loop-summary -->\nCan we review this question?"]]' <<<"$output"
 }
 
 @test "keeps issue comment that quotes the marker mid-body" {
@@ -349,7 +374,7 @@ JSON
 @test "drops issue comment whose first line is the loop-reply marker" {
   cat > "$GH_FIXTURES_DIR/issue_comments.json" <<'JSON'
 [
-  {"id":1,"user":{"login":"bot"},"body":"<!-- pr-review-loop-reply -->\nNot changed in this review — out of scope","created_at":"2026-05-16T10:00:00Z"},
+  {"id":1,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nReviewed","created_at":"2026-05-16T10:00:00Z"},
   {"id":2,"user":{"login":"alice"},"body":"please rename foo to bar","created_at":"2026-05-16T11:00:00Z"}
 ]
 JSON
@@ -358,16 +383,23 @@ JSON
   echo "$output" | jq -e '.issue_comments[0].author == "alice"'
 }
 
-@test "drops inline review comment whose first line is the loop-reply marker" {
+@test "filters only owned marker replies from inline comments and threads" {
   cat > "$GH_FIXTURES_DIR/review_comments.json" <<'JSON'
 [
   {"id":10,"user":{"login":"alice"},"body":"root","path":"a.ts","line":4,"pull_request_review_id":99,"created_at":"2026-05-16T09:20:00Z"},
-  {"id":20,"user":{"login":"bot"},"body":"<!-- pr-review-loop-reply -->\nUpdated in abc123","path":"a.ts","line":4,"pull_request_review_id":99,"in_reply_to_id":10,"created_at":"2026-05-16T09:30:00Z"},
-  {"id":21,"user":{"login":"alice"},"body":"real nit","path":"a.ts","line":4,"pull_request_review_id":99,"created_at":"2026-05-16T09:40:00Z"}
+  {"id":20,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nUpdated in abc123","path":"a.ts","line":4,"pull_request_review_id":99,"in_reply_to_id":10,"created_at":"2026-05-16T09:30:00Z"},
+  {"id":21,"user":{"login":"alice"},"body":"<!-- pr-review-loop-reply -->\nFollow-up question","path":"a.ts","line":4,"pull_request_review_id":99,"in_reply_to_id":10,"created_at":"2026-05-16T09:40:00Z"},
+  {"id":22,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-summary -->\nEdited feedback","path":"a.ts","line":4,"pull_request_review_id":99,"in_reply_to_id":10,"created_at":"2026-05-16T09:50:00Z"}
 ]
 JSON
   run bash "$SCRIPT" owner repo 1 author
-  echo "$output" | jq -e '[.review_comments[].id] == ["10", "21"]'
+  [[ "$status" -eq 0 && -n "$output" ]]
+  jq -e '[.review_comments[] | [.id, .body]] == [["10", "root"],
+      ["21", "<!-- pr-review-loop-reply -->\nFollow-up question"],
+      ["22", "<!-- pr-review-loop-summary -->\nEdited feedback"]] and
+    [.review_threads[].replies[] | [.id, .body]] == [
+      ["21", "<!-- pr-review-loop-reply -->\nFollow-up question"],
+      ["22", "<!-- pr-review-loop-summary -->\nEdited feedback"]]' <<<"$output"
 }
 
 @test "retains and annotates an empty COMMENTED review created by an owned marker reply" {
@@ -385,10 +417,19 @@ JSON
     .review_threads[0].replies == []'
 }
 
-@test "identity lookup failure retains the empty COMMENTED review without annotation" {
-  reply_artifact_fixture
+@test "identity lookup failure preserves issue and inline marker content" {
+  reply_artifact_fixture false
+  cat > "$GH_FIXTURES_DIR/issue_comments.json" <<'JSON'
+[{"id":30,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-summary -->\nsummary"}]
+JSON
   touch "$GH_FIXTURES_DIR/user-failure"
   assert_review_is_not_reply_artifact
+  [[ "$stderr" == *"Retaining marker comments (fixture identity unavailable)"* ]]
+  jq -e '[.issue_comments[] | [.id, .body]] == [["30", "<!-- pr-review-loop-summary -->\nsummary"]] and
+    [.review_comments[] | [.id, .body]] ==
+      [["10", "root feedback"], ["20", "<!-- pr-review-loop-reply -->\naddressed"]] and
+    [.review_threads[].replies[] | [.id, .body]] ==
+      [["20", "<!-- pr-review-loop-reply -->\naddressed"]]' <<<"$output"
 }
 
 @test "empty authenticated identity retains the empty COMMENTED review without annotation" {
@@ -402,6 +443,27 @@ JSON
   jq '.[0].body = " "' "$GH_FIXTURES_DIR/reviews.json" > "$TMP/reviews-next.json"
   mv "$TMP/reviews-next.json" "$GH_FIXTURES_DIR/reviews.json"
   assert_review_is_not_reply_artifact
+}
+
+@test "same-line text preserves issue comments and disqualifies a reply marker" {
+  reply_artifact_fixture false
+  cat > "$GH_FIXTURES_DIR/issue_comments.json" <<'JSON'
+[{"id":30,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-summary --> additional context"}]
+JSON
+  jq 'map(if .id == 20 then .body = "<!-- pr-review-loop-reply --> additional feedback" else . end)
+    + [.[] | select(.id == 20) | .id = 21]' \
+    "$GH_FIXTURES_DIR/review_comments.json" > "$TMP/reviews-next.json"
+  mv "$TMP/reviews-next.json" "$GH_FIXTURES_DIR/review_comments.json"
+  jq '.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes += [{databaseId:21}]' \
+    "$GH_FIXTURES_DIR/threads.json" > "$TMP/threads-next.json"
+  mv "$TMP/threads-next.json" "$GH_FIXTURES_DIR/threads.json"
+  assert_review_is_not_reply_artifact
+  jq -e '[.issue_comments[] | [.id, .body]] ==
+      [["30", "<!-- pr-review-loop-summary --> additional context"]] and
+    [.review_comments[] | [.id, .body]] == [["10", "root feedback"],
+      ["20", "<!-- pr-review-loop-reply --> additional feedback"]] and
+    [.review_threads[].replies[] | [.id, .body]] ==
+      [["20", "<!-- pr-review-loop-reply --> additional feedback"]]' <<<"$output"
 }
 
 @test "a substantive review body is not annotated as a reply artifact" {
@@ -531,6 +593,7 @@ JSON
     .review_threads[1].has_reply == false and
     .review_threads[1].is_resolved == true and
     .review_threads[1].root_comment_id == "20" and
+    .review_threads[1].root_comment.id == "20" and
     .review_threads[1].root_comment.author == "copilot[bot]" and
     .review_threads[1].root_comment.body == "unanswered"'
 }
@@ -603,6 +666,16 @@ JSON
   echo "$output" | jq -e '.fetch_error == "comments incomplete REST data"'
 }
 
+@test "a REST response with more than one JSON value prevents success" {
+  printf '%s\n' '[[]]' '[[{"id":5,"user":{"login":"reviewer"},"body":"objection","created_at":"2026-01-01T00:00:00Z"}]]' \
+    > "$GH_FIXTURES_DIR/issue_comments.json"
+  echo '[[]]' > "$GH_FIXTURES_DIR/review_comments.json"
+  echo '[[]]' > "$GH_FIXTURES_DIR/reviews.json"
+  GH_RAW_OUTPUT=1 run bash "$SCRIPT" owner repo 1 author
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.fetch_error == "comments incomplete REST data"'
+}
+
 @test "a REST root absent from GraphQL prevents success" {
   paginated_threads
   echo '{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}' > "$GH_FIXTURES_DIR/threads.json"
@@ -617,19 +690,25 @@ JSON
   echo "$output" | jq -e '.fetch_error == null'
 }
 
-@test "thread output excludes loop marker roots and retains ordinary bot roots" {
+@test "thread output keeps roots regardless of marker or author" {
   cat > "$GH_FIXTURES_DIR/review_comments.json" <<'JSON'
 [
-  {"id":40,"user":{"login":"author"},"body":"<!-- pr-review-loop-reply -->\nfixed","path":"a.ts","line":1,"pull_request_review_id":99,"created_at":"2026-05-16T10:00:00Z"},
+  {"id":40,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nquestion","path":"a.ts","line":1,"pull_request_review_id":99,"created_at":"2026-05-16T10:00:00Z"},
   {"id":41,"user":{"login":"copilot[bot]"},"body":"please fix","path":"a.ts","line":1,"pull_request_review_id":99,"created_at":"2026-05-16T10:00:00Z"},
-  {"id":42,"user":{"login":"author"},"body":"<!-- pr-review-loop-summary -->\nready","path":"a.ts","line":1,"pull_request_review_id":99,"created_at":"2026-05-16T10:00:00Z"}
+  {"id":42,"user":{"login":"author"},"body":"<!-- pr-review-loop-summary -->\nready","path":"a.ts","line":1,"pull_request_review_id":99,"created_at":"2026-05-16T10:00:00Z"},
+  {"id":43,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nreply","path":"a.ts","line":1,"pull_request_review_id":99,"in_reply_to_id":40,"created_at":"2026-05-16T10:01:00Z"}
 ]
 JSON
   run bash "$SCRIPT" owner repo 1 author
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.fetch_error == null and [.review_threads[].root_comment_id] == ["41"] and [.review_comments[].id] == ["41"]'
+  jq -e '.fetch_error == null and
+    [.review_threads[] | [.root_comment_id, .root_comment.id, .root_comment.body]] ==
+      [["40", "40", "<!-- pr-review-loop-reply -->\nquestion"], ["41", "41", "please fix"],
+       ["42", "42", "<!-- pr-review-loop-summary -->\nready"]] and
+    [.review_comments[] | [.id, .body]] ==
+      [["40", "<!-- pr-review-loop-reply -->\nquestion"], ["41", "please fix"],
+       ["42", "<!-- pr-review-loop-summary -->\nready"]]' <<<"$output"
 }
-
 
 @test "a REST reply without its GraphQL root prevents success" {
   echo '[{"id":11,"body":"reply","user":{"login":"bot"},"in_reply_to_id":10}]' > "$GH_FIXTURES_DIR/review_comments.json"
@@ -683,6 +762,7 @@ JSON
   edited="$TMP/edited.json"
   state="$TMP/comment-state.json"
   decision="$TMP/comment-decision.json"
+  printf 'author\n' > "$GH_FIXTURES_DIR/user-login"
   cat > "$GH_FIXTURES_DIR/review_comments.json" <<'JSON'
 [
   {"id":100,"user":{"login":"review-bot[bot]","type":"Bot"},"body":"root feedback","path":"src/a.py","line":7,"pull_request_review_id":90,"created_at":"2026-09-18T10:00:00Z"},
@@ -747,6 +827,7 @@ JSON
 }
 
 @test "unresolved handled threads expose bot follow-ups in both comment views" {
+  printf 'author\n' > "$GH_FIXTURES_DIR/user-login"
   cat > "$GH_FIXTURES_DIR/review_comments.json" <<'JSON'
 [
   {"id":300,"user":{"login":"review-bot[bot]","type":"Bot"},"body":"root feedback","path":"src/c.py","line":12,"pull_request_review_id":92,"created_at":"2026-09-18T12:00:00Z"},
@@ -782,6 +863,7 @@ JSON
   make_tmp_repo "$TMP/repo"
   mkdir -p .git/pr-loop
   state="$PWD/.git/pr-loop/state.json"
+  printf 'author\n' > "$GH_FIXTURES_DIR/user-login"
 
   jq -n '
     def padded($prefix; $fill): $prefix + ($fill * (8192 - ($prefix | length)));

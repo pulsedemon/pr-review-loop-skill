@@ -20,6 +20,7 @@ from pr_loop_state import (  # type: ignore[import-not-found]
     normalize_whole_number,
     print_json,
     require_current_loop,
+    require_scope_mutable,
     selected_identity,
     selected_iteration,
     state_lock,
@@ -292,6 +293,7 @@ def persist_pr_scope_outcome(
         if action == "skip":
             return state
 
+        require_scope_mutable(state)
         pr_scope = outcome.get("pr_scope")
         if not isinstance(pr_scope, dict):
             raise PrScopeStepError("non-skip Step 3.5 outcomes must include a pr_scope object")

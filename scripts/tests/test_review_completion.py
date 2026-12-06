@@ -21,6 +21,27 @@ def test_complete_required_subset_can_finish():
     assert result["continue_full_panel"] is False
 
 
+@pytest.mark.parametrize("observed", [None, {"branch": "main..next", "sha": "1" * 40}])
+def test_completion_rejects_malformed_observed_base(observed, tmp_path, monkeypatch, capsys):
+    state = reviewed_state()
+    state["history"][-1]["review_base"] = {"branch": "main", "sha": "1" * 40}
+    state_path = tmp_path / "state.json"
+    state_path.write_text(json.dumps(state))
+    request = {**completion_request(), "remote_base": observed}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request)))
+    assert main(["--state", str(state_path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and "remote_base" in captured.err
+
+
+def test_completion_distinguishes_base_branch_names_with_unicode_whitespace():
+    state = reviewed_state()
+    state["history"][-1]["review_base"] = {"branch": "main", "sha": "1" * 40}
+    request = {**completion_request(), "remote_base": {"branch": "main\u00a0", "sha": "1" * 40}}
+    result = decide(request, state)
+    assert result["terminal_status"] == "EXTERNAL_PUSH" and result["base_changed"] is True
+
+
 @pytest.mark.parametrize(
     ("present", "review_comments"),
     [

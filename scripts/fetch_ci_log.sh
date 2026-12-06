@@ -26,6 +26,8 @@
 #   5: no failed/cancelled check with the given name, or no check output
 
 set -euo pipefail
+# gh formats JSON for a terminal when either is set, which breaks parsing.
+unset GH_FORCE_TTY CLICOLOR_FORCE
 
 if [[ $# -lt 2 ]]; then
   echo "Usage: $0 <pr_number> <check_name> [lines]" >&2

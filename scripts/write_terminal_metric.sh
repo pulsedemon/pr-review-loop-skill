@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# write_terminal_metric.sh: complete the selected loop and append its rollup.
+# publish or recover the selected summary and record the terminal result.
 #
-# Env: LOOP_IDENTITY, LOOP_ITERATION for the terminal decision, and TERMINAL_STATUS.
-# Exit 0 completes the selected loop or skips a stale or completed selection.
-# Exit 2 reports invalid input or state. An append failure leaves completion recorded.
+# see docs/step5-summary.md for the invocation and recovery actions.
 set -euo pipefail
 
-if [[ -z "${TERMINAL_STATUS:-}" ]]; then
+if [[ "${1:-}" != --recover && -z "${TERMINAL_STATUS:-}" ]]; then
   echo "write_terminal_metric: TERMINAL_STATUS must be set" >&2
   exit 2
 fi
@@ -26,7 +24,12 @@ if [[ ! -d "${STATE%/*}" ]]; then
   echo "write_terminal_metric: state file missing at $STATE" >&2
   exit 2
 fi
+if [[ "${1:-}" == --recover ]]; then
+  shift
+  exec python3 "${HERE}/pr_loop_state.py" recover-summary \
+    --state "$STATE" --iteration "$LOOP_ITERATION" "$@"
+fi
 STAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 exec python3 "${HERE}/pr_loop_state.py" complete-loop \
   --state "$STATE" --iteration "$LOOP_ITERATION" \
-  --terminal-status "$TERMINAL_STATUS" --timestamp "$STAMP"
+  --terminal-status "$TERMINAL_STATUS" --timestamp "$STAMP" "$@"

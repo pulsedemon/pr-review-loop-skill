@@ -11,11 +11,8 @@
 # or a short string on partial failure (see empty_payload + emit_failure).
 #
 # filters applied:
-#   - drop any comment whose body's FIRST LINE begins with the
-#     "<!-- pr-review-loop-summary -->" marker
-#   - drop any issue_comment or review_comment whose body's FIRST LINE begins
-#     with the "<!-- pr-review-loop-reply -->" marker (loop-posted replies).
-#     not applied to the reviews array, whose bodies are never inline replies.
+#   - drop authenticated loop artifacts from issue comments and inline replies
+#   - retain review roots and submitted review states
 #   - drop any inline review comment whose thread is_resolved == true
 #   - keep pr-author comments; tag with is_pr_author: bool
 #   - keep all review records regardless of state
@@ -32,6 +29,8 @@
 #   7 - gh missing (SETUP_ERROR, same as fetch_pr.sh)
 
 set -euo pipefail
+# gh formats JSON for a terminal when either is set, which breaks parsing.
+unset GH_FORCE_TTY CLICOLOR_FORCE
 
 if [[ $# -lt 3 || -z "$1" || -z "$2" || -z "$3" ]]; then
   echo "usage: fetch_pr_comments.sh <owner> <repo> <pr_number> <pr_author_login>" >&2
@@ -98,10 +97,11 @@ REVIEWS_RAW=$(gh api "repos/$OWNER/$REPO/pulls/$PR/reviews" --paginate --slurp 2
 }
 
 for RAW in "$ISSUE_RAW" "$REVIEW_COMMENTS_RAW" "$REVIEWS_RAW"; do
-  if ! printf '%s' "$RAW" | jq -e '
-    type == "array" and length > 0 and all(.[]; type == "array") and
-    all(.[][]; type == "object" and (.id | type == "number") and
-      has("body") and (.body | type == "string" or type == "null"))
+  if ! printf '%s' "$RAW" | jq -se '
+    length == 1 and (.[0] |
+      type == "array" and length > 0 and all(.[]; type == "array") and
+      all(.[][]; type == "object" and (.id | type == "number") and
+        has("body") and (.body | type == "string" or type == "null")))
   ' >/dev/null 2>&1; then
     empty_payload "comments incomplete REST data"
     exit 0
@@ -221,15 +221,24 @@ RESOLVED_MAP=$(printf '%s' "$THREADS_RAW" | jq '[
 
 SUMMARY_MARKER='<!-- pr-review-loop-summary -->'
 REPLY_MARKER='<!-- pr-review-loop-reply -->'
-# callers bind $sm and $rm to the two markers.
-LOOP_MARKER_DEF='def loop_marker: (.body // "") | startswith($sm) or startswith($rm);'
+# callers bind the markers and authenticated account as jq variables.
+# shellcheck disable=SC2016
+FIRST_LINE_MARKER_DEF='
+  def marker_on_first_line($marker):
+    (.body // "") | . == $marker or startswith($marker + "\n") or startswith($marker + "\r\n");
+'
+# shellcheck disable=SC2016
+LOOP_MARKER_DEF="$FIRST_LINE_MARKER_DEF"'
+  def issue_marker: marker_on_first_line($sm) or marker_on_first_line($rm);
+  def owned_by_account: $user != "" and .author == $user;
+  def owned_reply: owned_by_account and marker_on_first_line($rm);
+'
 
 # input shape is `[[page1...], [page2...]]` from gh api --paginate --slurp;
 # .[][] flattens across pages.
 normalize_issue() {
-  jq --arg author "$AUTHOR" --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" "$LOOP_MARKER_DEF"'
+  jq --arg author "$AUTHOR" '
     [ .[][]
-      | select(loop_marker | not)
       | { id: (.id|tostring), author: .user.login, is_pr_author: (.user.login == $author),
           body: .body, created_at: .created_at, source: "issue_comment" }
     ] | sort_by(.created_at)
@@ -250,9 +259,8 @@ normalize_review_comments() {
 }
 
 normalize_reviews() {
-  jq --arg author "$AUTHOR" --arg marker "$SUMMARY_MARKER" '
+  jq --arg author "$AUTHOR" '
     [ .[][]
-      | select(((.body // "") | startswith($marker)) | not)
       | { id: (.id|tostring), author: .user.login, is_pr_author: (.user.login == $author),
           body: (.body // ""), state: .state,
           submitted_at: (.submitted_at // .created_at // ""), source: "review" }
@@ -266,10 +274,29 @@ if ! ISSUE=$(echo "$ISSUE_RAW" | normalize_issue) ||
   empty_payload "comments normalization failed"
   exit 0
 fi
-RCMT=$(printf '%s\n' "$ALL_RCMT" "$RESOLVED_MAP" | jq -s --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" "$LOOP_MARKER_DEF"'
+CURRENT_USER=''
+if printf '%s\n' "$ISSUE" "$ALL_RCMT" | jq -se \
+  --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" "$LOOP_MARKER_DEF"'
+    any(.[0][]; issue_marker) or any(.[1][]; .in_reply_to_id != null and marker_on_first_line($rm))
+  ' >/dev/null; then
+  if ! CURRENT_USER=$(
+    gh api user \
+      --jq '.login | select(type == "string" and length > 0)' 2>"$ERR_FILE"
+  ) || [[ -z "$CURRENT_USER" ]]; then
+    CURRENT_USER=''
+    detail=$(head -n 1 "$ERR_FILE" | cut -c 1-200)
+    printf 'fetch_pr_comments: could not verify the authenticated account. Retaining marker comments%s.\n' \
+      "${detail:+ ($detail)}" >&2
+  fi
+fi
+ISSUE=$(printf '%s' "$ISSUE" | jq --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" \
+  --arg user "$CURRENT_USER" "$LOOP_MARKER_DEF"'map(select((owned_by_account and issue_marker) | not))')
+RCMT=$(printf '%s\n' "$ALL_RCMT" "$RESOLVED_MAP" | jq -s \
+  --arg rm "$REPLY_MARKER" --arg user "$CURRENT_USER" "$LOOP_MARKER_DEF"'
   .[0] as $comments |
   .[1] as $resolved |
-  [$comments[] | select(($resolved[.id] // false) | not) | select(loop_marker | not)]
+  [$comments[] | select(($resolved[.id] // false) | not) |
+    select(.is_thread_root or (owned_reply | not))]
 ')
 if ! printf '%s\n' "$THREADS_RAW" "$ALL_RCMT" | jq -se '
   .[0] as $threads |
@@ -280,14 +307,15 @@ if ! printf '%s\n' "$THREADS_RAW" "$ALL_RCMT" | jq -se '
   empty_payload "review_threads missing REST comment content"
   exit 0
 fi
-THREADS=$(printf '%s\n' "$THREADS_RAW" "$ALL_RCMT" | jq -s --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" "$LOOP_MARKER_DEF"'
+THREADS=$(printf '%s\n' "$THREADS_RAW" "$ALL_RCMT" | jq -s \
+  --arg rm "$REPLY_MARKER" --arg user "$CURRENT_USER" "$LOOP_MARKER_DEF"'
   .[0] as $threads |
   .[1] as $comments |
   ($comments | map({key: .id, value: .}) | from_entries) as $by_id |
   [$threads[] |
     (.comments.nodes[0].databaseId | tostring) as $root |
     ([.comments.nodes[1:][] | .databaseId | tostring] |
-      map($by_id[.] | select(loop_marker | not))) as $replies |
+      map($by_id[.] | select(owned_reply | not))) as $replies |
     {thread_id: .id, is_resolved: .isResolved,
      comment_ids: [.comments.nodes[].databaseId | tostring],
      root_comment_id: $root, root_comment: $by_id[$root],
@@ -309,31 +337,16 @@ if ! printf '%s\n' "$ALL_RCMT" "$THREADS" | jq -se '
   empty_payload "review_threads missing REST comment or root"
   exit 0
 fi
-THREADS=$(printf '%s' "$THREADS" | jq --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" "$LOOP_MARKER_DEF"'
-  [.[] | select(.root_comment | loop_marker | not)]
-')
-
-CURRENT_USER=''
-if printf '%s' "$ALL_RCMT" | jq -e --arg rm "$REPLY_MARKER" \
-  'any(.[]; .in_reply_to_id != null and ((.body // "") | startswith($rm)))' >/dev/null; then
-  if ! CURRENT_USER=$(
-    gh api user \
-      --jq '.login | select(type == "string" and length > 0)' 2>"$ERR_FILE"
-  ); then
-    CURRENT_USER=''
-  fi
-fi
 if [[ -n "$CURRENT_USER" ]]; then
   if ! REVS=$(printf '%s\n' "$REVS" "$ALL_RCMT" | jq -s \
-    --arg user "$CURRENT_USER" --arg rm "$REPLY_MARKER" '
+    --arg user "$CURRENT_USER" --arg rm "$REPLY_MARKER" "$LOOP_MARKER_DEF"'
       .[0] as $reviews |
       (.[1] | group_by(.review_id) |
         map({key: .[0].review_id, value: .}) | from_entries) as $groups |
       [$reviews[] | ($groups[.id] // []) as $linked |
-        if .body == "" and .state == "COMMENTED" and .author == $user and
+        if .body == "" and .state == "COMMENTED" and owned_by_account and
           ($linked | length > 0) and
-          all($linked[]; .is_thread_root == false and .in_reply_to_id != null and
-            .author == $user and ((.body // "") | startswith($rm)))
+          all($linked[]; .in_reply_to_id != null and owned_reply)
         then . + {loop_reply_artifact: true} else . end]
     '); then
     empty_payload 'comments normalization failed'
