@@ -58,7 +58,7 @@ if args[0] == "graphql":
             "headRefName": "topic", "baseRefName": data.get("base", "main"), "headRefOid": head,
             "baseRefOid": data.get("base_sha", "1" * 40),
             "commits": {"nodes": [{"commit": {
-                "oid": data.get("ci_head", head), "statusCheckRollup": data.get("rollup"),
+                "oid": head, "statusCheckRollup": data.get("rollup"),
             }}]},
         }
     print(json.dumps({"data": {"repository": {"pullRequest": pr}}}))

@@ -89,9 +89,9 @@ JSON
   cat > "$GH_FIXTURES_DIR/reviews.json" <<'JSON'
 [{"id":88,"user":{"login":"loop-author"},"body":"","state":"COMMENTED","submitted_at":"2026-09-21T10:01:00Z"}]
 JSON
-  cat > "$GH_FIXTURES_DIR/threads.json" <<'JSON'
+  cat > "$GH_FIXTURES_DIR/threads.json" <<JSON
 {"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[
-  {"id":"T10","isResolved":true,"comments":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"databaseId":10},{"databaseId":20}]}}
+  {"id":"T10","isResolved":${1:-true},"comments":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{"databaseId":10},{"databaseId":20}]}}
 ]}}}}}
 JSON
 }
@@ -395,10 +395,15 @@ JSON
     .review_threads[0].replies == []'
 }
 
-@test "identity lookup failure retains the empty COMMENTED review without annotation" {
-  reply_artifact_fixture
+@test "identity lookup failure preserves issue and inline marker content" {
+  reply_artifact_fixture false
+  cat > "$GH_FIXTURES_DIR/issue_comments.json" <<'JSON'
+[{"id":30,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-summary -->\nsummary"}]
+JSON
   touch "$GH_FIXTURES_DIR/user-failure"
   assert_review_is_not_reply_artifact
+  jq -e '[.issue_comments[].id] == ["30"] and [.review_comments[].id] == ["10", "20"] and
+    [.review_threads[].replies[].id] == ["20"]' <<<"$output"
 }
 
 @test "empty authenticated identity retains the empty COMMENTED review without annotation" {
@@ -412,6 +417,19 @@ JSON
   jq '.[0].body = " "' "$GH_FIXTURES_DIR/reviews.json" > "$TMP/reviews-next.json"
   mv "$TMP/reviews-next.json" "$GH_FIXTURES_DIR/reviews.json"
   assert_review_is_not_reply_artifact
+}
+
+@test "same-line text preserves issue comments and disqualifies a reply marker" {
+  reply_artifact_fixture false
+  cat > "$GH_FIXTURES_DIR/issue_comments.json" <<'JSON'
+[{"id":30,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-summary --> additional context"}]
+JSON
+  jq 'map(if .id == 20 then .body = "<!-- pr-review-loop-reply --> additional feedback" else . end)' \
+    "$GH_FIXTURES_DIR/review_comments.json" > "$TMP/reviews-next.json"
+  mv "$TMP/reviews-next.json" "$GH_FIXTURES_DIR/review_comments.json"
+  assert_review_is_not_reply_artifact
+  jq -e '[.issue_comments[].id] == ["30"] and [.review_comments[].id] == ["10", "20"] and
+    [.review_threads[].replies[].id] == ["20"]' <<<"$output"
 }
 
 @test "a substantive review body is not annotated as a reply artifact" {
@@ -630,9 +648,10 @@ JSON
 @test "thread output keeps roots regardless of marker or author" {
   cat > "$GH_FIXTURES_DIR/review_comments.json" <<'JSON'
 [
-  {"id":40,"user":{"login":"author"},"body":"<!-- pr-review-loop-reply -->\nfixed","path":"a.ts","line":1,"pull_request_review_id":99,"created_at":"2026-05-16T10:00:00Z"},
+  {"id":40,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nquestion","path":"a.ts","line":1,"pull_request_review_id":99,"created_at":"2026-05-16T10:00:00Z"},
   {"id":41,"user":{"login":"copilot[bot]"},"body":"please fix","path":"a.ts","line":1,"pull_request_review_id":99,"created_at":"2026-05-16T10:00:00Z"},
-  {"id":42,"user":{"login":"author"},"body":"<!-- pr-review-loop-summary -->\nready","path":"a.ts","line":1,"pull_request_review_id":99,"created_at":"2026-05-16T10:00:00Z"}
+  {"id":42,"user":{"login":"author"},"body":"<!-- pr-review-loop-summary -->\nready","path":"a.ts","line":1,"pull_request_review_id":99,"created_at":"2026-05-16T10:00:00Z"},
+  {"id":43,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nreply","path":"a.ts","line":1,"pull_request_review_id":99,"in_reply_to_id":40,"created_at":"2026-05-16T10:01:00Z"}
 ]
 JSON
   run bash "$SCRIPT" owner repo 1 author

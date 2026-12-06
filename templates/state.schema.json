@@ -478,7 +478,7 @@
           },
           "human_comments": {
             "type": "object",
-            "description": "original complete external-comment snapshot reviewed in this iteration. on replying paths it is atomically recorded with fresh inline dispositions. review_threads retains normalized resolved-thread roots and replies even though review_comments omits resolved inline content. marker comments are filtered. incomplete record-only paths omit this field. see docs/comment-handling.md.",
+            "description": "original complete discussion envelope reviewed in this iteration. replying paths record it atomically with fresh inline dispositions. incomplete record-only paths omit this field. see docs/comment-handling.md for filtering rules.",
             "properties": {
               "fetched_at":      { "type": "string", "format": "date-time" },
               "fetch_error":     { "type": ["string", "null"] },

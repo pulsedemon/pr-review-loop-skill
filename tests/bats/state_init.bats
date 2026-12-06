@@ -350,7 +350,7 @@ PYTHON
   jq -e '.suggestion_promotion_threshold == 3' "$state"
 }
 
-@test "initialization and completion use the same lock through publication" {
+@test "initialization waits for local completion to release the state lock" {
   local state=.git/pr-loop/state.json
   mkdir -p .git/pr-loop
   printf '%s\n' '{"owner":"o","repo":"r","pr_number":42,"loop_id":"old","status":"running","history":[]}' > "$state"

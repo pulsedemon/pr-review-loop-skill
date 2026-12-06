@@ -42,8 +42,8 @@ the fetcher applies these rules:
   marker filtering, and contains only that user's reserved-marker replies with
   no roots
 - marker filtering applies to issue comments and inline replies from the
-  authenticated account. review roots and submitted review bodies stay in
-  the envelope regardless of marker text
+  authenticated account when the marker occupies the entire first line.
+  review roots and submitted review bodies stay in the envelope
 - `has_reply` counts raw GraphQL replies before marker filtering
 - an unavailable or failed optional identity lookup preserves the content.
   a discussion-fetch failure still makes the envelope incomplete
@@ -92,7 +92,7 @@ empty `COMMENTED` still triggers review:
   artifact appearance, but has no inline ledger entry
 - a new or edited thread root or reply triggers review and fresh disposition
 - reopening a resolved thread triggers review and fresh disposition
-- ordering, timestamps, line movement, marker comments, and resolution without
+- ordering, timestamps, line movement, and resolution without
   reopening do not trigger review
 - deletion by itself does not trigger review
 

@@ -353,6 +353,22 @@ JSON
   [ "$status" -eq 1 ]
   [ ! -s "$MUTATION_LOG" ]
   cmp "$TMP/before.json" "$REMOTE_COMMENTS"
+  jq '.[0][1].user = {login:""}' "$TMP/before.json" > "$REMOTE_COMMENTS"
+  run bash "$SCRIPT" --print-existing owner repo 1 10
+  [[ "$status" -eq 1 && "$output" == *"marker reply ownership is missing"* ]]
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [[ "$status" -eq 1 && "$output" == *"marker reply ownership is missing"* ]]
+  [ ! -s "$MUTATION_LOG" ]
+}
+
+@test "same-line text does not turn an existing reply into a patch target" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply --> my follow-up question","in_reply_to_id":10}]]
+JSON
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 0 ]
+  jq -es 'length == 1 and .[0].method == "POST"' "$MUTATION_LOG"
+  jq -e 'any(.[][]; .id == 55 and .body == "<!-- pr-review-loop-reply --> my follow-up question")' "$REMOTE_COMMENTS"
 }
 
 @test "authentication failure exits 1 before scanning or mutating" {

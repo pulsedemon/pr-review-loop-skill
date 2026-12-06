@@ -220,8 +220,13 @@ SUMMARY_MARKER='<!-- pr-review-loop-summary -->'
 REPLY_MARKER='<!-- pr-review-loop-reply -->'
 # callers bind the markers and authenticated account as jq variables.
 # shellcheck disable=SC2016
-LOOP_MARKER_DEF='
-  def loop_marker: (.body // "") | startswith($sm) or startswith($rm);
+FIRST_LINE_MARKER_DEF='
+  def marker_on_first_line($marker):
+    (.body // "") | . == $marker or startswith($marker + "\n");
+'
+# shellcheck disable=SC2016
+LOOP_MARKER_DEF="$FIRST_LINE_MARKER_DEF"'
+  def loop_marker: marker_on_first_line($sm) or marker_on_first_line($rm);
   def owned_marker: ($user != "" and .author == $user and loop_marker);
 '
 
@@ -327,7 +332,7 @@ if ! printf '%s\n' "$ALL_RCMT" "$THREADS" | jq -se '
 fi
 if [[ -n "$CURRENT_USER" ]]; then
   if ! REVS=$(printf '%s\n' "$REVS" "$ALL_RCMT" | jq -s \
-    --arg user "$CURRENT_USER" --arg rm "$REPLY_MARKER" '
+    --arg user "$CURRENT_USER" --arg rm "$REPLY_MARKER" "$FIRST_LINE_MARKER_DEF"'
       .[0] as $reviews |
       (.[1] | group_by(.review_id) |
         map({key: .[0].review_id, value: .}) | from_entries) as $groups |
@@ -335,7 +340,7 @@ if [[ -n "$CURRENT_USER" ]]; then
         if .body == "" and .state == "COMMENTED" and .author == $user and
           ($linked | length > 0) and
           all($linked[]; .is_thread_root == false and .in_reply_to_id != null and
-            .author == $user and ((.body // "") | startswith($rm)))
+            .author == $user and marker_on_first_line($rm))
         then . + {loop_reply_artifact: true} else . end]
     '); then
     empty_payload 'comments normalization failed'

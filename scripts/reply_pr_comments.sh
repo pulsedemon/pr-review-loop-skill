@@ -5,15 +5,15 @@
 # posts or updates a single marker-tagged reply to an inline review comment
 # thread. idempotent via a mandatory thread scan: an unchanged reply owned by
 # the authenticated user does nothing and exits 0. The scan uses its own gh
-# fetch (NOT the loop's fetch_pr_comments.sh, which drops marker comments and so
-# cannot see prior replies). This is the sole cross-run guard. state
+# fetch because the feedback envelope omits the authenticated user's marker
+# replies. This is the sole cross-run guard. state
 # (comment_ledger) is ephemeral.
 #
 # --print-existing runs the same scan and checks, writes nothing, and prints the
 # owned marker reply as {id, body, html_url}, or null when there is none.
 #
-# Callers MUST ensure the body file's FIRST LINE is the reply marker so that
-# fetch_pr_comments.sh drops it on the next iteration.
+# callers must put the reply marker alone on the first line so it is recognized
+# as a loop reply.
 #
 # <comment_id> MUST be the thread-ROOT review comment id: GitHub flattens
 # threads so replies carry in_reply_to_id == root id, and the scan keys on
@@ -61,10 +61,7 @@ if ! $PRINT_EXISTING; then
     exit 2
   fi
 
-  # Enforce the self-trigger invariant in-script (symmetric to the body-file
-  # check above): the body's first line MUST be the reply marker so
-  # fetch_pr_comments.sh drops it next iteration. without the marker the loop
-  # re-ingests its own reply and re-replies every iteration until max_iterations.
+  # the marker keeps this account's reply from triggering another iteration.
   BODY=$(cat "$BODY_FILE") || exit 2
   if [[ "${BODY%%$'\n'*}" != "$REPLY_MARKER" ]]; then
     echo "reply_pr_comments: body first line is not the reply marker: $BODY_FILE" >&2
@@ -91,14 +88,14 @@ if ! MARKERS="$(printf '%s' "$SCAN_OUT" | jq -c --arg id "$COMMENT_ID" --arg rm 
         (has("body") | not) or (.body | type != "string" and type != "null"))
     then error("incomplete comment response") else
       [.[][] | select((.in_reply_to_id | tostring) == $id) |
-        select((.body // "") | startswith($rm))]
+        select((.body // "") | . == $rm or startswith($rm + "\n"))]
     end
   ' 2>"$ERR_FILE")"; then
   echo "reply_pr_comments: thread scan jq parse failed: $(head -c 200 "$ERR_FILE")" >&2
   exit 1
 fi
 
-if ! printf '%s' "$MARKERS" | jq -e 'all(.[]; (.user.login | type) == "string")' >/dev/null 2>"$ERR_FILE"; then
+if ! printf '%s' "$MARKERS" | jq -e 'all(.[]; .user.login | type == "string" and length > 0)' >/dev/null 2>"$ERR_FILE"; then
   echo "reply_pr_comments: marker reply ownership is missing: $(head -c 200 "$ERR_FILE")" >&2
   exit 1
 fi

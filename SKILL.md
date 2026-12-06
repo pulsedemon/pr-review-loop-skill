@@ -8,7 +8,7 @@ description: Automates a multi-agent GitHub PR review loop. Use when the user pr
 
 Multi-agent review/fix/push loop for any GitHub PR. Runs a panel of reviewer personas in parallel, synthesizes findings, applies fixes, commits, pushes, waits for CI, and repeats up to `max_iterations` (default 15) or until all reviewers approve and CI is green.
 
-**Operates in-place** in the user's current repo checkout. The skill switches to the PR's head branch if needed and refuses to run if the working tree has uncommitted changes.
+**Operates in-place** in the user's current repo checkout. Fresh setup switches to the PR's head branch if needed.
 
 ## Automation contract (read this first)
 
@@ -352,7 +352,7 @@ The **PR-scope gate** lives in `gates/pr-scope.md` and runs in Step 3.5. See the
 ## Safety rails (non-negotiable)
 
 - Operates in-place in the user's current repo; refuses if `origin` doesn't match the PR's `owner/repo`
-- Refuses to run with any uncommitted or staged changes in the working tree
+- Requires a clean working tree for setup and ordinary iteration resume. Pending-summary recovery applies its own checkout checks.
 - Never push to a protected branch (the Step 1 list; `scripts/safe_push.sh` refuses it)
 - Never force-push, amend, or use `--no-verify`
 - Abort if remote head changed externally between fetch and push
