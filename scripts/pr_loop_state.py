@@ -860,7 +860,7 @@ def append_history_entry(
             reviewed_comments(state),
             current_comments,
             handled,
-            code_changed=entry["head_sha_before"] != entry["head_sha_after"],
+            code_changed=iteration_committed(entry),
         )
         recorded = {receipt["id"] for receipt in comment_updates or []}
         missing = sorted(needed - recorded)
@@ -994,6 +994,11 @@ def _fixed_item(
     return item
 
 
+def iteration_committed(entry: dict[str, Any]) -> bool:
+    """True when the iteration committed; the no-commit paths record equal head SHAs."""
+    return entry.get("head_sha_before") != entry.get("head_sha_after")
+
+
 def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
     """What earlier iterations decided about findings, for the §4b panel prompt's `loop_history`.
 
@@ -1027,7 +1032,7 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
 
         _validate_heads(entry)
         commit = entry["head_sha_after"]
-        if commit == entry["head_sha_before"] or entry.get("tests_regressed") is True:
+        if not iteration_committed(entry) or entry.get("tests_regressed") is True:
             continue
         for f in findings:
             if f.get("severity") == "blocker" and f.get("scope") == "in_scope":

@@ -576,10 +576,10 @@ PY
       "file":"src/a.ts","line":12,"summary":"not a problem",
       "reviewer":"tests","reason":"not_a_problem"
     }],
-    "earlier_demoted": [[{
+    "history": [{"iteration":1,"demoted":[{
       "file":"src/a.ts","line":40.0,"summary":"too broad",
       "reviewer":"correctness","reason":"synthesis_demoted"
-    }], []]
+    }]}, {"iteration":2,"demoted":[]}]
   }'
   run promote "$input"
   [[ "$status" -eq 0 ]]
@@ -620,21 +620,6 @@ PY
   done
 }
 
-@test "an earlier_demoted object instead of a list of lists stops synthesis" {
-  bats_require_minimum_version 1.5.0
-  local input='{
-    "findings": [],
-    "suggestion_promotion_threshold": 0,
-    "adversary_promotion": false,
-    "adversary_solo_promotion": true,
-    "demoted": [],
-    "earlier_demoted": {}
-  }'
-  run --separate-stderr promote "$input"
-  [[ "$status" -eq 2 ]]
-  [[ -z "$output" ]]
-}
-
 @test "§4d.0.5's documented input carries an earlier iteration's objection into the solo gate" {
   # A later panel withholds a settled finding instead of re-raising it, so the
   # objection exists only in history. Runs the filter docs/adversary.md gives.
@@ -651,12 +636,12 @@ PY
   objection='{"file":"src/a.ts","line":40,"summary":"too broad","reviewer":"correctness",
     "reason":"synthesis_demoted"}'
   state_without='{"suggestion_promotion_threshold":0,"adversary_promotion":false,
-    "adversary_solo_promotion":true,"history":[{"demoted":[]},{"iteration":2}]}'
+    "adversary_solo_promotion":true,"history":[{"iteration":1,"demoted":[]},{"iteration":2}]}'
 
   # the objection counts from the first stored list and from a later one
   for state in \
-    "$(jq --argjson o "$objection" '.history = [{demoted:[$o]}, {demoted:[]}]' <<<"$state_without")" \
-    "$(jq --argjson o "$objection" '.history = [{demoted:[]}, {demoted:[$o]}]' <<<"$state_without")"; do
+    "$(jq --argjson o "$objection" '.history = [{iteration:1, demoted:[$o]}, {iteration:2, demoted:[]}]' <<<"$state_without")" \
+    "$(jq --argjson o "$objection" '.history = [{iteration:1, demoted:[]}, {iteration:2, demoted:[$o]}]' <<<"$state_without")"; do
     run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" --arg head "" "$2" <<<"$3" | python3 "$4"' \
       _ "$adv" "$filter" "$state" "${SCRIPTS}/promote_findings.py"
     [[ "$status" -eq 0 ]]
@@ -687,10 +672,10 @@ PY
 
   # a malformed record inside a later stored list stops synthesis and names its place
   run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" --arg head "" "$2" <<<"$3" | python3 "$4"' \
-    _ "$adv" "$filter" "$(jq --argjson o "$objection" '.history = [{demoted:[]}, {demoted:[$o | .line = "40"]}]' <<<"$state_without")" \
+    _ "$adv" "$filter" "$(jq --argjson o "$objection" '.history = [{iteration:1, demoted:[]}, {iteration:2, demoted:[$o | .line = "40"]}]' <<<"$state_without")" \
     "${SCRIPTS}/promote_findings.py"
   [[ "$status" -eq 2 ]]
-  [[ "$output" == *"earlier_demoted[1][0].line"* ]]
+  [[ "$output" == *"history[2].demoted[0].line"* ]]
 
   # a null or object history stops synthesis too, instead of reading as no earlier objections
   for history in null '{}' '[null]'; do
@@ -1317,31 +1302,41 @@ for c in cases:
   [[ "$(jq -r '.blockers | length' <<<"$output")" -eq 0 ]]
 }
 
-# author writes tests/x.bats lines 1-3 and src/a.py lines 1-2; loop commit L1 writes test lines
-# 4-5 and src/a.py line 3; author commit B writes test line 6; loop commit L2 writes test line 7.
+# author commit A1 writes tests/x.bats lines 1-3 and src/a.py lines 1-2; loop commit L1 writes test lines
+# 4-5 and src/a.py line 3; author commit A2 writes test line 6; loop commit L2 writes test line 7.
 loop_fixture() {
   make_tmp_repo
   mkdir -p tests src
   printf 'a1\na2\na3\n' > tests/x.bats
   printf 's1\ns2\n' > src/a.py
   git add . && git commit -qm author
+  A1=$(git rev-parse HEAD)
   printf 'l4\nl5\n' >> tests/x.bats
   printf 's3\n' >> src/a.py
   git commit -qam loop1
   L1=$(git rev-parse HEAD)
   printf 'b6\n' >> tests/x.bats
   git commit -qam author2
+  A2=$(git rev-parse HEAD)
   printf 'l7\n' >> tests/x.bats
   git commit -qam loop2
   L2=$(git rev-parse HEAD)
 }
 
+# loop_history: the fixture's iterations; the second records no commit at the author's push.
+loop_history() {
+  jq -n --arg a1 "$A1" --arg l1 "$L1" --arg a2 "$A2" --arg l2 "$L2" \
+    '[{iteration:1, head_sha_before:$a1, head_sha_after:$l1},
+      {iteration:2, head_sha_before:$a2, head_sha_after:$a2},
+      {iteration:3, head_sha_before:$a2, head_sha_after:$l2}]'
+}
+
 # loop_input <findings-json> [extra-fields-json]
 loop_input() {
-  jq -n --argjson f "$1" --argjson extra "${2:-{\}}" --arg head "$L2" --arg l1 "$L1" --arg l2 "$L2" \
+  jq -n --argjson f "$1" --argjson extra "${2:-{\}}" --arg head "$L2" --argjson history "$(loop_history)" \
     '{findings:$f, suggestion_promotion_threshold:0, adversary_promotion:false,
       adversary_solo_promotion:false, demoted:[], reviewed_head:$head,
-      loop_commits:[$l1, $l2]} + $extra'
+      history:$history} + $extra'
 }
 
 finding() {
@@ -1432,7 +1427,8 @@ validate_history_field("demoted", json.load(sys.stdin), "demoted")' "$SCRIPTS"
   solo='{"reviewer":"adversary","severity":"suggestion","scope":"in_scope","file":"tests/x.bats",
     "line":2,"summary":"fixture never resets","detail":"d","source_reviewers":["adversary"],
     "finding_evidence":{"file":"tests/x.bats","line":2,"symbol":"a2"}}'
-  run promote "$(loop_input "[$solo]" '{"adversary_solo_promotion":true,"earlier_demoted":[[{"file":"tests/x.bats","line":4,"summary":"s","reviewer":"tests","reason":"loop_written_test"}]]}')"
+  run promote "$(loop_input "[$solo]" '{"adversary_solo_promotion":true}' |
+    jq '.history[0].demoted = [{"file":"tests/x.bats","line":4,"summary":"s","reviewer":"tests","reason":"loop_written_test"}]')"
   [[ "$status" -eq 0 ]]
   jq -e '(.addressed | map(.promotion_reason)) == ["evidence_gated_solo_adversary"]' <<<"$output"
 }
@@ -1449,8 +1445,12 @@ validate_history_field("demoted", json.load(sys.stdin), "demoted")' "$SCRIPTS"
 
 @test "loop-written test line: an unresolvable commit or a missing reviewed head exits 2" {
   loop_fixture
-  run promote "$(loop_input '[]' '{"loop_commits":["0123456789abcdef0123456789abcdef01234567"]}')"
+  run promote "$(loop_input '[]' '{"history":[{"head_sha_before":"x","head_sha_after":"0123456789abcdef0123456789abcdef01234567"}]}')"
   [[ "$status" -eq 2 ]]
+  # the label names the entry's iteration, not its rank among committing entries
+  run promote "$(loop_input '[]' '{"history":[{"iteration":1,"head_sha_before":"x","head_sha_after":"x"},
+    {"iteration":2,"head_sha_before":"x","head_sha_after":"42"}]}')"
+  [[ "$status" -eq 2 && "$output" == *"history[2].head_sha_after must be a commit SHA"* ]]
   run promote "$(loop_input '[]' | jq 'del(.reviewed_head)')"
   [[ "$status" -eq 2 ]]
 }
@@ -1510,4 +1510,33 @@ sys.exit(1 if bad else 0)' "$SCRIPTS"
   run promote "$input"
   [[ "$status" -eq 0 ]]
   jq -e '.blockers == [] and (.demoted | length) == 1' <<<"$output"
+}
+
+@test "loop-written test line: a history that is not a list of objects exits 2" {
+  run promote "$(loop_input '[]' '{"history":{}}')"
+  [[ "$status" -eq 2 ]]
+  run promote "$(loop_input '[]' '{"history":["abc"]}')"
+  [[ "$status" -eq 2 ]]
+}
+
+@test "loop-written test line: both synthesis recipes read loop commits from state history" {
+  loop_fixture
+  mkdir -p .git/pr-loop
+  jq -n --argjson history "$(loop_history)" \
+    '{suggestion_promotion_threshold:0, adversary_promotion:false, adversary_solo_promotion:false,
+      history:$history}' > .git/pr-loop/state.json
+  local findings recipe file heading
+  findings="[$(finding blocker tests/x.bats 7),$(finding blocker tests/x.bats 6)]"
+  while IFS='|' read -r file heading; do
+    recipe=$(read_markdown_bash "${REPO_ROOT}/docs/$file" "$heading")
+    run env SKILL_ROOT="$REPO_ROOT" findings="$findings" panel_findings="$findings" \
+      adversary_findings='[]' panel_addressed='[]' demoted='[]' head_sha="$L2" \
+      SYNTHESIS_DIAGNOSTIC="${BATS_TEST_TMPDIR}/synthesis.err" bash -c "$recipe"
+    [[ "$status" -eq 0 ]]
+    jq -e '[.blockers[].line] == [6] and [.suggestions[].line] == [7]
+      and [.demoted[] | [.line, .reason]] == [[7, "loop_written_test"]]' <<<"$output"
+  done <<'RECIPES'
+synthesis.md|## Promotion paths
+adversary.md|## §4d.0.5 Re-synthesize after adversary
+RECIPES
 }

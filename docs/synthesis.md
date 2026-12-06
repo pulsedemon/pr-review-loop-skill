@@ -23,7 +23,7 @@ set -eu
 {
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
   SYNTHESIS_INPUT=$(jq -e --argjson f "$findings" --argjson dem "$demoted" --arg head "$head_sha" \
-    '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, reviewed_head:$head, loop_commits:[.history[] | select(.head_sha_before != .head_sha_after) | .head_sha_after]}' \
+    '{findings:$f, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, reviewed_head:$head, history}' \
     "$LOOP_GIT_DIR/pr-loop/state.json")
   python3 "$SKILL_ROOT/scripts/promote_findings.py" <<<"$SYNTHESIS_INPUT"
 } 2> "$SYNTHESIS_DIAGNOSTIC"
@@ -55,14 +55,14 @@ Both summary templates render open suggestions and nits.
 Step 5 [carries open findings across iterations](step5-summary.md#carrying-open-suggestions-and-nits)
 because a delta-gated panel can leave earlier findings unreviewed.
 
-Multi-source counting is **per-iteration**: `promote_findings.py` counts `source_reviewers` within a single call and never reads `history[]`. A delta-gated partial panel (see [`docs/delta-gate.md`](delta-gate.md)) therefore just feeds fewer findings into one `partition()` call: it does not change the promotion math.
+Multi-source counting is **per-iteration**: `promote_findings.py` counts `source_reviewers` within a single call and never from `history[]`. A delta-gated partial panel (see [`docs/delta-gate.md`](delta-gate.md)) therefore just feeds fewer findings into one `partition()` call: it does not change the promotion math.
 
 ## Loop-written test lines
 
 Before any promotion path, `partition()` holds an in-scope `blocker` or `suggestion` below blocker when all four hold:
 
 - its `file` is a test path inside the repository: a segment equal to `test`, `tests` or `__tests__`, or a basename matching `test_*`, `*_test.*`, `*.test.*`, `*.spec.<js|jsx|ts|tsx|mjs|cjs>`, `*_spec.rb` or `*.bats`;
-- `git blame` at `reviewed_head` attributes its exact `line` to one of `loop_commits`, the `head_sha_after` of each iteration that committed. An author commit made between two loop commits does not count. A line past the end of the file, or a file missing at `reviewed_head`, does not qualify;
+- `git blame` at `reviewed_head` attributes its exact `line` to a loop commit: the `head_sha_after` of a `history` entry whose head SHAs differ, as `iteration_committed()` in `scripts/pr_loop_state.py` decides. An author commit made between two loop commits does not count. A line past the end of the file, or a file missing at `reviewed_head`, does not qualify;
 - it carries no `move_a1_pattern`. A vacuous assertion is the case where a loop fix ships with no working test, so it stays a blocker;
 - no `security` reviewer raised it. A secret or unsafe command in a test file is a defect, not a test-strength gap.
 
