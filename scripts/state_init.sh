@@ -21,6 +21,8 @@
 #   15 bound iteration or checkout changed, or an active writer owns the selection
 
 set -euo pipefail
+# gh renders JSON for a terminal when this is set, which breaks parsing.
+unset GH_FORCE_TTY
 
 if [[ $# -lt 3 ]]; then
   echo "Usage: $0 <owner> <repo> <pr_number> [max_iterations] [dry_run]" >&2

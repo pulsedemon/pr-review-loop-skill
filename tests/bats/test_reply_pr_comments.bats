@@ -197,6 +197,7 @@ JSON
 
   jq -n --slurpfile original "$original" '
     {entry:{head_sha_before:"reviewed-head",head_sha_after:"reviewed-head",
+      review_base:{branch:"main",sha:"1111111111111111111111111111111111111111"},
       findings:[],ci_status:"skipped",
       panel_selection:{mode:"full",ran:["tests"],skipped:[],gate_relevant:[],gate_fail_open:[],open_blocker_carryover:[]},
       reviewers_completed:["tests"],reviewer_errors:[],
@@ -240,7 +241,8 @@ JSON
 
   jq -n --argjson iteration "$iteration" --slurpfile comments "$final" '
     {phase:"completion",iteration:$iteration,comments:$comments[0],
-     current_head:"reviewed-head",remote_head:"reviewed-head"}' > "$TMP/completion-$iteration.json"
+     current_head:"reviewed-head",remote_head:"reviewed-head",
+     remote_base:{branch:"main",sha:"1111111111111111111111111111111111111111"}}' > "$TMP/completion-$iteration.json"
   run python3 "$SCRIPTS/check_exit_conditions.py" --state "$state" < "$TMP/completion-$iteration.json"
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.terminal_status == null and .continue_full_panel == false'

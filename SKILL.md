@@ -147,7 +147,7 @@ LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/check_exit_condition
 #### 4a. Gather context for this iteration
 
 - Current head SHA: `git rev-parse HEAD`
-- Review base: set `BASE_BRANCH` to the base branch retained from Step 2.
+- Review base: set `BASE_BRANCH` to the branch on Step 2's `Base:` line, without its `origin/` prefix.
 
   ```bash
   BASE_SHA=$(git rev-parse --verify "refs/remotes/origin/$BASE_BRANCH^{commit}")

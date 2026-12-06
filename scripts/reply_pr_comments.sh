@@ -27,6 +27,8 @@
 #   7 - gh missing (SETUP_ERROR)
 
 set -euo pipefail
+# gh renders JSON for a terminal when this is set, which breaks parsing.
+unset GH_FORCE_TTY
 
 usage() {
   echo "usage: reply_pr_comments.sh <owner> <repo> <pr_number> <comment_id> <body_file>" >&2

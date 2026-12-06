@@ -225,7 +225,7 @@ For `TESTS_REGRESSED`, use the lead sentence to identify the discarded edit. Und
 
 When the terminal status is `SCOPE_SPLIT_RECOMMENDED`, the needs-attention body's lead sentence is "This PR was paused to split its changes into smaller PRs (\<new_loc_total\> new LOC, configured threshold \<threshold\>)."
 
-Replace the findings sections with the body in `templates/summary_split_addendum.md`. Replace Outstanding blockers, CI status, Iterations completed, Suggestions, Deferred, and Nits because the run ended before the panel.
+Replace the findings sections with the body in `templates/summary_split_addendum.md`. Replace Outstanding blockers, CI status, Iterations completed, Suggestions, Deferred, and Nits.
 
 If the agent returned `verdict: "atomic"` the loop never reaches this status (it continues to Step 4 instead), so this section never renders for atomic verdicts.
 

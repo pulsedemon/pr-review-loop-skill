@@ -44,8 +44,8 @@ from summary_recovery import (
     CI_SENTENCE,
     CI_TIMEOUT,
     Recovery,
+    approval_still_holds,
     observe_recovery,
-    verify_approval_publication,
     with_ci_sentence,
 )
 
@@ -1722,7 +1722,8 @@ def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> Non
     actor = authenticated_user()
     comment = find_summary(target, actor)
     if publication["status"] == "SUCCESS":
-        verify_approval_publication(target, state, body, allow_draft)
+        if not approval_still_holds(target, state, body, allow_draft):
+            raise SummaryNeedsRecovery(state)
     elif "replacement" in pending:
         observed = _recovery_observation(state, allow_draft, final=True)
         expected = {key: value for key, value in publication.items() if key != "body"}

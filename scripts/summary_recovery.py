@@ -108,7 +108,7 @@ def _read_pr(target: Target, include_ci: bool) -> dict[str, Any]:
 
 
 def _totals(rows: Any, buckets: dict[str, str], expected: int) -> dict[str, int]:
-    counts = dict.fromkeys(("pass", "skipping", "fail", "pending"), 0)
+    counts: dict[str, int] = dict.fromkeys(("pass", "skipping", "fail", "pending"), 0)
     if not isinstance(rows, list) or type(expected) is not int or expected < 0:
         raise ValueError("invalid state counts")
     seen = set()
@@ -202,9 +202,15 @@ def _checkout_matches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: 
     )
 
 
+def _terminate(signum: int, _frame: object) -> None:
+    raise SystemExit(128 + signum)
+
+
 def _comments(target: Target, author: str) -> dict[str, Any]:
     script = Path(__file__).resolve().with_name("fetch_pr_comments.sh")
     command = ["bash", str(script), target.owner, target.repo, str(target.number), author]
+    # the fetcher runs in its own session, so SIGTERM must unwind here to stop it.
+    previous_handler = signal.signal(signal.SIGTERM, _terminate)
     try:
         # own the scratch directory because killing the fetcher bypasses its EXIT trap.
         with (
@@ -219,7 +225,7 @@ def _comments(target: Target, author: str) -> dict[str, Any]:
         ):
             try:
                 output, _ = child.communicate(timeout=45)
-            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            except BaseException:
                 try:
                     os.killpg(child.pid, signal.SIGKILL)
                 except ProcessLookupError:
@@ -230,6 +236,8 @@ def _comments(target: Target, author: str) -> dict[str, Any]:
             return json.loads(output)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         raise SummaryError(f"could not refresh review feedback ({exc})") from exc
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
 
 
 def _eligible(pr: dict[str, Any], allow_draft: bool) -> bool:
@@ -251,15 +259,17 @@ def _review_base(pr: dict[str, Any]) -> dict[str, str]:
     return {"branch": pr["baseRefName"], "sha": pr["baseRefOid"]}
 
 
-def verify_approval_publication(
+def approval_still_holds(
     target: Target, state: dict[str, Any], body: str, allow_draft: bool
-) -> None:
+) -> bool:
+    """Report whether fresh evidence still admits this approval body; failed reads raise."""
     entry = state["history"][-1]
     result = observe_recovery(target, state, entry["head_sha_before"], allow_draft, final=True)
-    if result.action != "resume" or result.status != "SUCCESS":
-        raise SummaryError(f"cannot publish approval ({result.reason or 'CI remains unsettled'})")
-    if with_ci_sentence(body, cast(str, result.ci)) != body:
-        raise SummaryError("CI status changed before publishing approval")
+    return (
+        result.action == "resume"
+        and result.status == "SUCCESS"
+        and with_ci_sentence(body, cast(str, result.ci)) == body
+    )
 
 
 def _blocked_ci(state: dict[str, Any], ci: str) -> Recovery | None:
@@ -323,34 +333,30 @@ def observe_recovery(
     blocked = _blocked_ci(state, ci)
     if blocked is not None:
         return blocked
-    comments = None
-    if final:
-        initial_ci = ci
-        comments = _comments(target, state.get("pr_author", ""))
-        pr, ci_error = _approval_pr(target)
-        if not _eligible(pr, allow_draft):
-            return Recovery("hold", reason="the PR is not eligible for review-loop writes")
-        if not _origin_matches(target):
-            return Recovery("hold", reason="checkout origin no longer matches the PR repository")
-        if not _checkout_matches(state, pr, reviewed_head):
-            return Recovery("replace", "EXTERNAL_PUSH", "checkout changed during summary recovery")
-        if _review_base(pr) != reviewed_base:
-            return Recovery("replace", "EXTERNAL_PUSH", "PR base changed during summary recovery")
-        if comment_projection(comments) is None:
-            error = comments.get("fetch_error") if isinstance(comments, dict) else None
-            raise SummaryError(
-                f"could not refresh review feedback ({error or 'incomplete content'})"
-            )
-        if ci_error is not None:
-            return Recovery("replace", "CI_STUCK", ci_error)
-        ci = classify_ci(pr, reviewed_head)
-        blocked = _blocked_ci(state, ci)
-        if blocked is not None:
-            return blocked
-        if ci == "empty" and initial_ci != "empty":
-            return Recovery("wait")
     if not final:
         return Recovery("resume", status, ci=ci)
+    initial_ci = ci
+    comments = _comments(target, state.get("pr_author", ""))
+    pr, ci_error = _approval_pr(target)
+    if not _eligible(pr, allow_draft):
+        return Recovery("hold", reason="the PR is not eligible for review-loop writes")
+    if not _origin_matches(target):
+        return Recovery("hold", reason="checkout origin no longer matches the PR repository")
+    if not _checkout_matches(state, pr, reviewed_head):
+        return Recovery("replace", "EXTERNAL_PUSH", "checkout changed during summary recovery")
+    if _review_base(pr) != reviewed_base:
+        return Recovery("replace", "EXTERNAL_PUSH", "PR base changed during summary recovery")
+    if comment_projection(comments) is None:
+        error = comments.get("fetch_error") if isinstance(comments, dict) else None
+        raise SummaryError(f"could not refresh review feedback ({error or 'incomplete content'})")
+    if ci_error is not None:
+        return Recovery("replace", "CI_STUCK", ci_error)
+    ci = classify_ci(pr, reviewed_head)
+    blocked = _blocked_ci(state, ci)
+    if blocked is not None:
+        return blocked
+    if ci == "empty" and initial_ci != "empty":
+        return Recovery("wait")
     decision = decide(
         {
             "phase": "completion",

@@ -18,13 +18,14 @@ Capture a baseline and its diagnostics:
 ```bash
 LOOP_ACCOUNT=$(gh api user --jq .login)
 LOOP_DIR=$(git rev-parse --git-path pr-loop)
-bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > /tmp/hc.json 2> /tmp/hc.err
+HC=$(mktemp -d)
+bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > "$HC/hc.json" 2> "$HC/hc.err"
 ```
 
 ## Checks
 
 1. **Owned summaries are filtered.** Run checks 1 and 9 with a nonempty
-   `LOOP_ACCOUNT` and no `Retaining marker comments` warning in `/tmp/hc.err`.
+   `LOOP_ACCOUNT` and no `Retaining marker comments` warning in `$HC/hc.err`.
    Capture a new baseline if either identity lookup failed. Account ownership and the
    [complete first-line marker](../../docs/comment-handling.md#fetch-envelope)
    determine which rows are filtered.
@@ -34,24 +35,24 @@ bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > /tmp/hc.
      def marker_line: (.body // "") |
        . == $marker or startswith($marker + "\n") or startswith($marker + "\r\n");
      all(.issue_comments[]; .author != $user or (marker_line | not))
-   ' /tmp/hc.json
+   ' "$HC/hc.json"
    ```
 
 2. **Resolved-thread inline comments are dropped.** Build a list of comment ids in resolved threads and assert none appear in `.review_comments`:
 
    ```bash
-   RESOLVED_IDS=$(jq -r '[.review_threads[] | select(.is_resolved) | .comment_ids[]] | join("\n")' /tmp/hc.json)
+   RESOLVED_IDS=$(jq -r '[.review_threads[] | select(.is_resolved) | .comment_ids[]] | join("\n")' "$HC/hc.json")
    for id in $RESOLVED_IDS; do
-     jq -e ".review_comments | all(.id != \"$id\")" /tmp/hc.json || echo "LEAK: $id present"
+     jq -e ".review_comments | all(.id != \"$id\")" "$HC/hc.json" || echo "LEAK: $id present"
    done
    ```
 
 3. **Ordering: each visible array is ascending by `created_at` / `submitted_at`.**
 
    ```bash
-   jq -e '.issue_comments  == (.issue_comments  | sort_by(.created_at))' /tmp/hc.json
-   jq -e '.review_comments == (.review_comments | sort_by(.created_at))' /tmp/hc.json
-   jq -e '.reviews         == (.reviews         | sort_by(.submitted_at))' /tmp/hc.json
+   jq -e '.issue_comments  == (.issue_comments  | sort_by(.created_at))' "$HC/hc.json"
+   jq -e '.review_comments == (.review_comments | sort_by(.created_at))' "$HC/hc.json"
+   jq -e '.reviews         == (.reviews         | sort_by(.submitted_at))' "$HC/hc.json"
    ```
 
 4. **PR-author tagging.** At least one comment with `is_pr_author: true` is present if the PR author has commented. If not, this check is N/A.
@@ -93,7 +94,7 @@ bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > /tmp/hc.
      any(.reviews[]; .id == $review and .body == $review_body) and
      all(.review_comments[] | select(.is_thread_root == false);
        .author != $user or (marker_line | not))
-   ' /tmp/hc.json
+   ' "$HC/hc.json"
    ```
 
 ## Pass criterion

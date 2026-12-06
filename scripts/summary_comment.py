@@ -45,7 +45,11 @@ def _gh(*args: str, body: str | None = None) -> subprocess.CompletedProcess[str]
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            env={**os.environ, "GH_PROMPT_DISABLED": "1"},
+            # gh renders JSON for a terminal when GH_FORCE_TTY is set, which breaks parsing.
+            env={
+                **{key: value for key, value in os.environ.items() if key != "GH_FORCE_TTY"},
+                "GH_PROMPT_DISABLED": "1",
+            },
         )
     except OSError as exc:
         raise MutationRejected(f"GitHub CLI did not start ({exc})") from exc

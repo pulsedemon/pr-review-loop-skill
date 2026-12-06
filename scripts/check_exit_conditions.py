@@ -209,17 +209,16 @@ def _completion(data: dict, state: dict) -> dict:
     reviewed_head = entry["head_sha_before"]
     if data["current_head"] != reviewed_head or data["remote_head"] != reviewed_head:
         return {"terminal_status": "EXTERNAL_PUSH", "reason": "head changed after review"}
-    if "remote_base" in data and "review_base" not in entry:
+    if "review_base" not in entry:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "missing reviewed PR base"}
-    if "review_base" in entry:
-        remote_base = data.get("remote_base")
-        validate_review_base(remote_base, "remote_base")
-        if remote_base != entry["review_base"]:
-            return {
-                "terminal_status": "EXTERNAL_PUSH",
-                "reason": "PR base changed after review",
-                "base_changed": True,
-            }
+    remote_base = data.get("remote_base")
+    validate_review_base(remote_base, "remote_base")
+    if remote_base != entry["review_base"]:
+        return {
+            "terminal_status": "EXTERNAL_PUSH",
+            "reason": "PR base changed after review",
+            "base_changed": True,
+        }
     current = comment_projection(data.get("comments"))
     if current is None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "incomplete comment content"}

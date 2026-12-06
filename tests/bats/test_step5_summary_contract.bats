@@ -208,10 +208,10 @@ EOF
   grep -Fq 'Pass `--allow-draft` on the initial publication when the invocation permits drafts.' <<<"$summary"
   local recipe
   recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Terminal metric write (mandatory)")
-  grep -Fq 'LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION"' <<<"$recipe"
-  grep -Fq 'LOOP_RESERVATION="${LOOP_RESERVATION:-}" TERMINAL_STATUS=<status>' <<<"$recipe"
-  grep -Fq 'bash "$SKILL_ROOT/scripts/write_terminal_metric.sh"' <<<"$recipe"
-  grep -Fq -- '--summary-body "$SUMMARY_BODY" --summary-state "$SUMMARY_STATE"' <<<"$recipe"
+  [[ "$recipe" == 'LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
+  LOOP_RESERVATION="${LOOP_RESERVATION:-}" TERMINAL_STATUS=<status> \
+  bash "$SKILL_ROOT/scripts/write_terminal_metric.sh" \
+  --summary-body "$SUMMARY_BODY" --summary-state "$SUMMARY_STATE"' ]]
   [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return.' ]]
   grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
   grep -Fq 'If any command fails, pass its exit code and captured stderr to Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"

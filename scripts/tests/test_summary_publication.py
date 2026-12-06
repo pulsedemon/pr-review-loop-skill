@@ -4,6 +4,7 @@ import errno
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -37,6 +38,8 @@ from pathlib import Path
 if sys.argv[1:] == ["--version"]:
     print("gh version 2.106.0")
     sys.exit()
+if "GH_FORCE_TTY" in os.environ:
+    sys.exit("GH_FORCE_TTY reached gh")
 
 args = sys.argv[2:]
 remote = Path(os.environ["FIXTURE_REMOTE"])
@@ -50,6 +53,12 @@ if args[0] == "graphql":
         pr = {"reviewThreads": {"nodes": [], "pageInfo": {"hasNextPage": False}}}
     else:
         include_ci = any("statusCheckRollup" in arg for arg in args)
+        if "pending_during_read" in data:
+            state_path = Path(".git/pr-loop/state.json")
+            state = json.loads(state_path.read_text())
+            state["pending_summary"] = data.pop("pending_during_read")
+            state_path.write_text(json.dumps(state))
+            remote.write_text(json.dumps(data))
         if include_ci and data.get("ci_error"):
             sys.exit("CI lookup failed")
         if include_ci and data.get("rollups"):
@@ -229,6 +238,7 @@ class Checkout:
             "FIXTURE_HEAD": self.head,
             "TMPDIR": str(self.root),
             "GIT_ALLOW_PROTOCOL": "file",
+            "GH_FORCE_TTY": "1",
         }
         if status is None:
             env.pop("TERMINAL_STATUS", None)
@@ -422,8 +432,7 @@ def test_first_approval_publication_rechecks_the_reviewed_base(checkout):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(base_sha="2" * 40, rollup=rollup())
     result = checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1)
-    expect(result, 16)
-    assert "base differs" in result.stderr
+    assert json.loads(expect(result, 17))["action"] == "recover"
     assert checkout.remote_data()["writes"] == 0
     assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
     recovery = json.loads(expect(checkout.recover(iteration=1), 0))
@@ -447,7 +456,7 @@ def test_first_approval_publication_rechecks_ci_and_feedback(checkout, change):
         else:
             checkout.set_remote(feedback=[comment])
     result = checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1)
-    expect(result, 16)
+    assert json.loads(expect(result, 17))["action"] == "recover"
     assert checkout.remote_data()["writes"] == 0
     assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
     assert "completed_at" not in checkout.saved()
@@ -458,8 +467,7 @@ def test_first_publication_holds_an_approval_with_an_outdated_ci_statement(check
     result = checkout.publish(
         snapshot, "All CI checks were skipped.", status="SUCCESS", iteration=1
     )
-    expect(result, 16)
-    assert "CI status changed before publishing approval" in result.stderr
+    assert json.loads(expect(result, 17))["action"] == "recover"
     assert checkout.remote_data()["writes"] == 0
     assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
     expect(checkout.recover(iteration=1), 0)
@@ -481,10 +489,53 @@ def test_recovery_rechecks_feedback_at_the_summary_lookup_boundary(checkout):
             }
         ],
     )
-    expect(checkout.recover(iteration=1), 16)
+    retry = json.loads(expect(checkout.recover(iteration=1), 17))
+    assert retry == {"action": "recover", "identity": ["o", "r", 1, "selected"], "iteration": 1}
     assert checkout.remote_data()["writes"] == 1
     assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
     assert "completed_at" not in checkout.saved()
+
+
+def test_recovery_stops_when_the_summary_intent_changes_while_observing(checkout):
+    checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("old")})
+    newer = {"status": "NO_PROGRESS", "body": summary("newer")}
+    checkout.set_remote(pending_during_read=newer)
+    result = checkout.recover()
+    expect(result, 15)
+    assert "summary intent changed during recovery" in result.stderr
+    assert checkout.saved()["pending_summary"] == newer
+    assert "completed_at" not in checkout.saved()
+    assert checkout.remote_data()["writes"] == 0
+
+
+def test_recovery_returns_the_live_identity_when_a_refreshed_approval_changes(checkout):
+    snapshot = approval_snapshot(checkout, max_iterations=2)
+    checkout.set_remote(mode="rejected", rollup=rollup("SKIPPED"))
+    expect(
+        checkout.publish(snapshot, "All CI checks were skipped.", status="SUCCESS", iteration=1),
+        16,
+    )
+    checkout.set_remote(
+        mode="ok",
+        rollup=rollup(),
+        feedback_during_lookup=[
+            {
+                "id": 27,
+                "body": "New feedback",
+                "user": {"login": "reviewer"},
+                "created_at": "2026-12-05T19:00:00Z",
+            }
+        ],
+    )
+    retry = json.loads(expect(checkout.recover(iteration=1), 17))
+    assert retry["action"] == "recover" and retry["iteration"] == 1
+    assert retry["identity"][-1] != "selected"
+    assert checkout.saved()["pending_summary"]["body"] == summary("CI is green.")
+    assert checkout.remote_data()["writes"] == 1
+    expect(checkout.recover(iteration=1), 15)
+    resumed = checkout.recover(iteration=1, generation=retry["identity"][-1])
+    assert json.loads(expect(resumed, 0))["action"] == "continue"
+    assert checkout.saved()["force_full_panel"]
 
 
 def test_recovery_reports_malformed_discussion_state_without_a_traceback(checkout):
@@ -499,10 +550,8 @@ def test_recovery_reports_malformed_discussion_state_without_a_traceback(checkou
     assert checkout.remote_data()["writes"] == 0
 
 
-@pytest.mark.parametrize("interrupted", [False, True])
-def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(
-    tmp_path, monkeypatch, interrupted
-):
+@pytest.mark.parametrize("stop", ["timeout", "interrupt", "terminate"])
+def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(tmp_path, monkeypatch, stop):
     executable = tmp_path / "gh"
     started = tmp_path / "started"
     executable.write_text(
@@ -519,18 +568,28 @@ def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(
         while not started.exists():
             assert monotonic() < start_deadline, "feedback child did not start"
             sleep(0.02)
-        if interrupted:
+        if stop == "interrupt":
             raise KeyboardInterrupt
+        if stop == "terminate":
+            os.kill(os.getpid(), signal.SIGTERM)
         return communicate(child, timeout=min(timeout, 0.1))
 
-    stopping_error = KeyboardInterrupt if interrupted else SummaryError
+    stopping_error = {
+        "timeout": SummaryError,
+        "interrupt": KeyboardInterrupt,
+        "terminate": SystemExit,
+    }[stop]
+    handler = signal.getsignal(signal.SIGTERM)
     started_at = monotonic()
     with monkeypatch.context() as patch:
         patch.setattr(subprocess.Popen, "communicate", stop_after_start)
         with pytest.raises(stopping_error) as result:
             summary_recovery._comments(summary_recovery.Target("o", "r", 1), "fixture")
-    if not interrupted:
+    if stop == "timeout":
         assert "timed out" in str(result.value)
+    if stop == "terminate":
+        assert result.value.code == 128 + signal.SIGTERM
+        assert signal.getsignal(signal.SIGTERM) is handler
     assert monotonic() - started_at < 8, "feedback stopped only after the child exited naturally"
 
     pid, scratch = started.read_text().splitlines()
