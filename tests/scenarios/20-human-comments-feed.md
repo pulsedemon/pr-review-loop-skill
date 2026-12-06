@@ -81,7 +81,8 @@ arrays, so capture again until this block exits 0.
 
    ```bash
    jq -e --arg loop "$LOOP_ID" --argjson before "$BEFORE" --slurpfile panel "$HC/panel.json" '
-     ($panel | length) == 1 and ($panel[0] | type) == "object" and
+     ($panel | length) == 1 and
+     ($panel[0] | has("fetch_error") and .fetch_error == null and (.issue_comments | length) >= 2) and
      .loop_id == $loop and (.history | length) > $before and
      .history[$before].human_comments == $panel[0]
    ' "$LOOP_DIR/state.json"

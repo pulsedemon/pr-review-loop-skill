@@ -68,6 +68,9 @@ if args[0] == "graphql":
             remote.write_text(json.dumps(data))
         if include_ci and data.get("ci_error") == "per_request":
             sys.exit(f"CI lookup failed (request {os.urandom(4).hex()})")
+        if include_ci and data.get("ci_error") == "graphql_errors":
+            print(json.dumps({"errors": [{"message": "rate limited"}]}))
+            sys.exit()
         if include_ci and data.get("ci_error"):
             sys.exit("CI lookup failed")
         if include_ci and data.get("rollups"):
@@ -1939,7 +1942,8 @@ def test_recovery_cannot_replay_an_approval_after_the_base_changes(
     assert checkout.metrics() == ["EXTERNAL_PUSH"]
 
 
-def test_ci_lookup_error_routes_to_indeterminate_ci_without_publishing(checkout):
+@pytest.mark.parametrize("ci_error", [True, "graphql_errors"])
+def test_ci_lookup_error_routes_to_indeterminate_ci_without_publishing(checkout, ci_error):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
     expect(
@@ -1948,7 +1952,7 @@ def test_ci_lookup_error_routes_to_indeterminate_ci_without_publishing(checkout)
         ),
         16,
     )
-    checkout.set_remote(mode="ok", ci_error=True)
+    checkout.set_remote(mode="ok", ci_error=ci_error)
     result = json.loads(expect(checkout.recover(iteration=1), 0))
     replacement = result["state"]["pending_summary"]["replacement"]
     assert replacement["status"] == "CI_STUCK"

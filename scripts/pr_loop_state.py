@@ -270,7 +270,7 @@ def _validate_summary_body(body: str, status: str) -> None:
 
 def _validate_reviewed_base(state: dict[str, Any]) -> None:
     history = state.get("history")
-    if not isinstance(history, list) or not history or not isinstance(history[-1], dict):
+    if not isinstance(history, list) or not history:
         raise StateValidationError("approval publication requires a completed review")
     entry = history[-1]
     reviewed_head = _resume_head(state, _validated_iteration(state, require_present=True))
@@ -1752,7 +1752,7 @@ def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> Non
             raise SummaryNeedsRecovery(state)
     elif pending.get("base_changed"):
         observed = _recovery_observation(state, allow_draft, final=True)
-        if observed.action != "resume" or observed.status != publication["status"]:
+        if observed.action != "resume":
             raise SummaryNeedsRecovery(state)
     if comment is not None and without_attempt_marker(comment["body"]) == body:
         return

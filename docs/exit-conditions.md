@@ -47,8 +47,9 @@ inputs, outputs, and the different consumers at those two calls are owned by
 send `{"phase":"edit","iteration":N}` before §4e, including when the adversary
 or CI introduced the blockers. iteration N at the limit may finish review and
 approve, but further edits require another review and return `MAX_ITERATIONS`.
-earlier §4d and §4d.1 comparisons keep their existing precedence. the edit
-check is the final boundary before changing files.
+earlier §4d and §4d.1 comparisons keep their existing precedence. after the
+edit check, [reserve the iteration](resume.md#iteration-writes) before changing
+files. exit 15 from either call ends locally.
 
 completion uses `phase:"completion"` with the just-completed iteration number;
 its comment inputs and decisions are owned by [comment handling](comment-handling.md#success-gate-4d1).
@@ -80,9 +81,9 @@ after the final CI wait and comment fetch, observe `current_head` and
 reviewed head; a mismatch returns `EXTERNAL_PUSH`. missing observations or a
 failed observation command are `SETUP_ERROR`. do not reuse iteration-entry SHAs.
 Pass `remote_base` with the branch and SHA from the same PR observation as
-`remote_head`. A missing `review_base` in history returns `REVIEW_INCOMPLETE`.
-When both heads match, a base mismatch returns `EXTERNAL_PUSH` with
-`base_changed: true` for
+`remote_head`. The head comparison comes first. When both heads match, a
+missing `review_base` in history returns `REVIEW_INCOMPLETE`, and a base
+mismatch returns `EXTERNAL_PUSH` with `base_changed: true` for
 [Step 5 publication](step5-summary.md#terminal-metric-write-mandatory).
 the [completion invocation](comment-handling.md#success-gate-4d1) supplies these
 inputs and then applies the existing comment gate.

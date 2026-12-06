@@ -321,8 +321,9 @@ print(json.dumps(feedback))
 PY
   )
   stub_cmd gh '
-    [[ "$1 $2 $3" == "api repos/owner/repo/pulls/7 --jq" && "$4" == *".base.sha"* ]] || exit 99
-    printf "{\"head\":\"%s\",\"base\":{\"branch\":\"main\",\"sha\":\"%s\"}}\n" "$REVIEWED_HEAD" "$BASE_SHA"
+    [[ "$1 $2 $3" == "api repos/owner/repo/pulls/7 --jq" ]] || exit 99
+    printf "{\"head\":{\"ref\":\"topic\",\"sha\":\"%s\"},\"base\":{\"ref\":\"main\",\"sha\":\"%s\"}}\n" \
+      "$REVIEWED_HEAD" "$BASE_SHA" | jq -c "$4"
   '
 
   unset ITERATION
