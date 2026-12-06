@@ -226,6 +226,22 @@ def test_comments_phase_without_legacy_context_redispositions_handled_required_r
     assert result["disposition_root_ids"] == ["1"]
 
 
+@pytest.mark.parametrize(("head_sha_after", "expected"), [("b", ["1"]), ("a", [])])
+def test_reviewed_entry_redispositions_ledgered_root_only_after_a_commit(head_sha_after, expected):
+    snapshot = comments(threads=[thread(replied=True)])
+    state = reviewed_state(baseline=snapshot, ledger=[receipt("1")])
+    entry = {"head_sha_before": "a", "head_sha_after": head_sha_after, "human_comments": snapshot}
+
+    result = decide({"phase": "comments", "entry": entry}, state)
+
+    assert result["disposition_root_ids"] == expected
+
+
+def test_comments_phase_rejects_a_non_object_entry():
+    with pytest.raises(StateValidationError, match="entry must be an object"):
+        decide({"phase": "comments", "entry": []}, reviewed_state(baseline=comments()))
+
+
 def test_comments_phase_refuses_entry_after_the_iteration_budget_is_exhausted():
     state = reviewed_state(iteration=15, baseline=comments())
 

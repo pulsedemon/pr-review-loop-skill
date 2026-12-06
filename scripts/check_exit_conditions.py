@@ -3,7 +3,8 @@
 
 stdin accepts blockers and ci_failed_checks for the existing comparisons.
 phases entry and comments use state.iteration + 1; comments requires a complete
-comment envelope and returns disposition_root_ids plus continue_full_panel.
+comment envelope, as `comments` or inside the reviewed history `entry`, and returns
+disposition_root_ids plus continue_full_panel.
 edit requires the active iteration. See docs/exit-conditions.md for completion
 inputs and the persisted review evidence they match.
 stdout contains a decision with the fields documented in docs/exit-conditions.md.
@@ -269,16 +270,22 @@ def _completion(data: dict, state: dict) -> dict:
 
 
 def _comment_iteration(data: dict, state: dict) -> dict:
-    current = comment_projection(data.get("comments"))
+    if "entry" in data:
+        entry = data["entry"]
+        if not isinstance(entry, dict):
+            raise StateValidationError("entry must be an object")
+        comments = entry.get("human_comments")
+        code_changed = iteration_committed(entry)
+    else:
+        comments = data.get("comments")
+        code_changed = False
+    current = comment_projection(comments)
     if current is None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "incomplete comment content"}
     ledger = state.get("comment_ledger", [])
     validate_comment_ledger(ledger)
-    code_changed = data.get("code_changed", False)
-    if type(code_changed) is not bool:
-        raise StateValidationError("code_changed must be a boolean")
     previous = reviewed_comments(state)
-    handled = {entry["id"] for entry in ledger}
+    handled = {receipt["id"] for receipt in ledger}
     roots = disposition_roots(
         previous,
         current,
