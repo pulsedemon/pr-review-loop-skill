@@ -17,6 +17,9 @@ set -euo pipefail
   PR_AUTHOR=$(jq -r '.pr_author // ""' "$LOOP_GIT_DIR/pr-loop/state.json")
   HUMAN_COMMENTS=$(bash "$SKILL_ROOT/scripts/fetch_pr_comments.sh" "$OWNER" "$REPO" "$PR_NUMBER" "$PR_AUTHOR")
 } 2> "$COMMENT_DIAGNOSTIC"
+if [[ -s "$COMMENT_DIAGNOSTIC" ]]; then
+  cat "$COMMENT_DIAGNOSTIC" >&2
+fi
 ```
 
 a failed Git-directory lookup, failed author-state read, or nonzero fetcher exit routes to `SETUP_ERROR`.

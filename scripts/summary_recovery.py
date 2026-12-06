@@ -5,7 +5,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from comment_context import comment_projection
 from summary_comment import SummaryError, Target, github_json
@@ -237,9 +237,9 @@ def verify_approval_publication(
 ) -> None:
     entry = state["history"][-1]
     result = observe_recovery(target, state, entry["head_sha_before"], allow_draft, final=True)
-    if result.action != "resume" or result.status != "SUCCESS" or result.ci is None:
+    if result.action != "resume" or result.status != "SUCCESS":
         raise SummaryError(f"cannot publish approval ({result.reason or 'CI remains unsettled'})")
-    if with_ci_sentence(body, result.ci) != body:
+    if with_ci_sentence(body, cast(str, result.ci)) != body:
         raise SummaryError("CI status changed before publishing approval")
 
 

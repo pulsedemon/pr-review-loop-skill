@@ -102,7 +102,7 @@ EOF
 @test "SKILL.md Step 5 pins the single marker-tagged summary comment rule" {
   local step5
   step5=$(_step5_section)
-  grep -Fq "The authenticated account's summary starts with" <<<"$step5"
+  grep -Fq 'Put `<!-- pr-review-loop-summary -->` alone on the first line' <<<"$step5"
   grep -Fq '`<!-- pr-review-loop-summary -->`' <<<"$step5"
   grep -Fq "Update that account's existing summary across runs" <<<"$step5"
 }
@@ -485,6 +485,22 @@ EOF
   run env PATH="$bin" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo PR_NUMBER=1 \
     COMMENT_DIAGNOSTIC="$diagnostic" "$bash_path" -c "$recipe"
   [[ "$status" -eq 23 && -z "$output" && "$(cat "$diagnostic")" == "scratch file unavailable" ]]
+}
+
+@test "the comment fetch recipe surfaces diagnostics from a successful fetch" {
+  bats_require_minimum_version 1.5.0
+  local recipe skill_dir="$BATS_TEST_TMPDIR/skill" diagnostic="$BATS_TEST_TMPDIR/comments.err"
+  recipe=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## fetch envelope")
+  make_tmp_repo
+  mkdir -p "$skill_dir/scripts" .git/pr-loop
+  printf '%s\n' '{"pr_author":"owner"}' > .git/pr-loop/state.json
+  cat > "$skill_dir/scripts/fetch_pr_comments.sh" <<'EOF'
+printf '%s\n' '{"fetch_error":null}'
+printf '%s\n' 'fixture identity unavailable' >&2
+EOF
+  run --separate-stderr env SKILL_ROOT="$skill_dir" OWNER=owner REPO=repo PR_NUMBER=1 \
+    COMMENT_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+  [[ "$status" -eq 0 && -z "$output" && "$stderr" == "fixture identity unavailable" ]]
 }
 
 @test "the documented dry-run scope split routes through the terminal helper" {

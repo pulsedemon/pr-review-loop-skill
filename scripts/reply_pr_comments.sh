@@ -61,9 +61,9 @@ if ! $PRINT_EXISTING; then
     exit 2
   fi
 
-  # the fetcher uses the marker when it can verify this account's ownership.
   BODY=$(cat "$BODY_FILE") || exit 2
-  if [[ "${BODY%%$'\n'*}" != "$REPLY_MARKER" ]]; then
+  FIRST_LINE="${BODY%%$'\n'*}"
+  if [[ "$FIRST_LINE" != "$REPLY_MARKER" && "$FIRST_LINE" != "$REPLY_MARKER"$'\r' ]]; then
     echo "reply_pr_comments: body first line is not the reply marker: $BODY_FILE" >&2
     exit 2
   fi
@@ -116,10 +116,19 @@ if $PRINT_EXISTING; then
   exit 0
 fi
 
+if [[ "$OWNED_COUNT" -eq 1 ]] &&
+  printf '%s' "$OWNED" | jq -e --arg body "$BODY" --rawfile original "$BODY_FILE" \
+    '.[0].body == $body or .[0].body == $original' >/dev/null; then
+  exit 0
+fi
+
+# Stored CRLF bodies can be replayed as no-ops. New writes use an LF marker line.
+if [[ "$FIRST_LINE" != "$REPLY_MARKER" ]]; then
+  echo "reply_pr_comments: new or changed reply requires an LF marker line: $BODY_FILE" >&2
+  exit 2
+fi
+
 if [[ "$OWNED_COUNT" -eq 1 ]]; then
-  if printf '%s' "$OWNED" | jq -e --arg body "$BODY" '.[0].body == $body' >/dev/null; then
-    exit 0
-  fi
   if ! EXISTING_ID="$(printf '%s' "$OWNED" | jq -r '.[0].id' 2>"$ERR_FILE")"; then
     echo "reply_pr_comments: owned marker reply parse failed: $(head -c 200 "$ERR_FILE")" >&2
     exit 1

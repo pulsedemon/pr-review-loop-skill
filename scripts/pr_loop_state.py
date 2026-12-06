@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic, sleep
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from append_metric import append_record
@@ -1879,8 +1879,7 @@ def _apply_summary_recovery(
     timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     metric = build_terminal_metric(state=state, terminal_status=status, timestamp=timestamp)
     if status == "SUCCESS":
-        assert result.ci is not None
-        updated_body = with_ci_sentence(pending["body"], result.ci)
+        updated_body = with_ci_sentence(pending["body"], cast(str, result.ci))
         if updated_body != pending["body"]:
             state["loop_id"] = uuid4().hex
             pending["body"] = updated_body

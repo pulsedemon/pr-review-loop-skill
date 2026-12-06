@@ -308,6 +308,21 @@ JSON
   [ "$(wc -l < "$MUTATION_LOG" | tr -d ' ')" -eq 1 ]
 }
 
+@test "an exact stored CRLF reply is reused without a mutation" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\r\nstored reply\r\n","in_reply_to_id":10}]]
+JSON
+  run bash "$SCRIPT" --print-existing owner repo 1 10
+  [[ "$status" -eq 0 ]]
+  jq -j .body <<<"$output" > "$BODY"
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [[ "$status" -eq 0 && ! -s "$MUTATION_LOG" ]]
+
+  printf 'changed text' >> "$BODY"
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [[ "$status" -eq 2 && ! -s "$MUTATION_LOG" ]]
+}
+
 @test "a marker on the root itself is never selected as the PATCH target" {
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [[{"id":10,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nroot text"}]]
