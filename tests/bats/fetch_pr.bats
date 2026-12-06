@@ -206,10 +206,10 @@ prepare_resume() {
   printf '%s refs/heads/topic-\351\n' "$FETCH_TEST_REMOTE" >> .git/packed-refs
   git symbolic-ref HEAD "$(printf 'refs/heads/topic-\351')"
   git branch -D feature
-  : >"$FETCH_TEST_ACTIONS"
+  export FETCH_TEST_TRACE="${BATS_TEST_TMPDIR}/trace"
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 0 && "$output" == *"Switching from 'topic-"$'\xef\xbf\xbd'"' to 'feature'"* ]]
-  [[ "$(cat "$FETCH_TEST_ACTIONS")" == checkout ]]
+  grep -qx 'gh pr checkout 1 --repo owner/repo' "$FETCH_TEST_TRACE"
 }
 
 @test "accepts gh 2.50.0 and resumes a matching recorded head without checkout or pull" {

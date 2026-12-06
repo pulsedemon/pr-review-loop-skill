@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import Any, cast
 
 from comment_context import comment_projection
+from state_errors import StateSchemaError
 from summary_comment import SummaryError, Target, github_json, held_stop_signals
 
 _PROTECTED_BRANCHES = {"main", "master", "develop", "release", "prod", "production"}
@@ -72,6 +73,8 @@ class Recovery:
 
 
 def _read_pr(target: Target, include_ci: bool) -> dict[str, Any]:
+    from pr_loop_state import validate_review_base  # pr_loop_state imports this module.
+
     fields = _PR_FIELDS + (_CI_FIELDS if include_ci else "")
     query = """
         query($owner: String!, $repo: String!, $number: Int!) {
@@ -104,7 +107,11 @@ def _read_pr(target: Target, include_ci: bool) -> dict[str, Any]:
             or type(pr.get("isDraft")) is not bool
         ):
             raise ValueError("missing PR metadata")
+        validate_review_base(_review_base(pr), "PR base")
+        validate_review_base({"branch": pr["headRefName"], "sha": pr["headRefOid"]}, "PR head")
         return pr
+    except StateSchemaError:
+        raise
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise SummaryError(f"could not verify current PR metadata ({exc})") from exc
 
@@ -330,8 +337,6 @@ def observe_recovery(
     final: bool,
 ) -> Recovery:
     from check_exit_conditions import decide
-    from pr_loop_state import validate_review_base
-    from state_errors import StateSchemaError, StateValidationError
 
     if not _origin_matches(target):
         return Recovery("hold", reason="checkout origin no longer matches the PR repository")
@@ -343,16 +348,9 @@ def observe_recovery(
         pr, ci_error = _read_pr(target, include_ci=False), None
     if not _eligible(pr, allow_draft):
         return Recovery("hold", reason="the PR is not eligible for review-loop writes")
-    current_base = _review_base(pr)
-    try:
-        validate_review_base(current_base, "PR base")
-    except StateSchemaError:
-        raise
-    except StateValidationError as exc:
-        raise SummaryError(f"could not verify current PR metadata ({exc})") from exc
     history = state["history"]
     reviewed_base = history[-1].get("review_base") if history else None
-    base_changed = current_base != reviewed_base
+    base_changed = _review_base(pr) != reviewed_base
     recorded_base_mismatch = pending.get("base_changed") and base_changed
     if not _checkout_matches(state, pr, reviewed_head):
         if status == "EXTERNAL_PUSH" and (

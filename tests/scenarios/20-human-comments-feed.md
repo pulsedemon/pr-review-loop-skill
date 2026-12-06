@@ -23,7 +23,7 @@ bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > "$HC/hc.
   jq -se 'length == 1 and (.[0] | has("fetch_error") and .fetch_error == null)' "$HC/hc.json"
 ```
 
-Every check below reads this baseline. A failed discussion fetch returns empty
+Checks 1, 2, 3 and 9 read this baseline. A failed discussion fetch returns empty
 arrays, so capture again until this block exits 0.
 
 ## Checks
@@ -72,16 +72,17 @@ arrays, so capture again until this block exits 0.
 6. **State capture.** After Step 3 initializes the run under test and before
    any reviewer runs, record `LOOP_ID=$(jq -r .loop_id "$LOOP_DIR/state.json")`,
    `BEFORE=$(jq '.history | length' "$LOOP_DIR/state.json")` and
-   `METRIC_LINES=$(wc -l < "$LOOP_DIR/metrics.jsonl")`. Leave the PR's
-   discussion unchanged until the panel starts. Use an iteration that reaches the
-   §4d.1 completion check, and post one issue comment after the panel starts and
-   before that check. Afterwards the loop carries one new entry whose snapshot
-   matches the baseline, so the late comment is absent:
+   `METRIC_LINES=$(wc -l < "$LOOP_DIR/metrics.jsonl")`. Save the
+   `human_comments` envelope a panel reviewer received as `$HC/panel.json`. Use
+   an iteration that reaches the §4d.1 completion check, and post one issue
+   comment after the panel starts and before that check. Afterwards the loop
+   carries one new entry whose snapshot is exactly that envelope, so the late
+   comment is absent:
 
    ```bash
-   jq -e --arg loop "$LOOP_ID" --argjson before "$BEFORE" --slurpfile baseline "$HC/hc.json" '
+   jq -e --arg loop "$LOOP_ID" --argjson before "$BEFORE" --slurpfile panel "$HC/panel.json" '
      .loop_id == $loop and (.history | length) == $before + 1 and
-     (.history[-1].human_comments | del(.fetched_at)) == ($baseline[0] | del(.fetched_at))
+     .history[-1].human_comments == $panel[0]
    ' "$LOOP_DIR/state.json"
    ```
 

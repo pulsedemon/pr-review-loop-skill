@@ -55,6 +55,9 @@ head = os.environ["FIXTURE_HEAD"]
 if args[0] == "graphql":
     if any("reviewThreads" in arg for arg in args):
         pr = {"reviewThreads": {"nodes": [], "pageInfo": {"hasNextPage": False}}}
+        if "base_during_feedback" in data:
+            data["base_sha"] = data.pop("base_during_feedback")
+            remote.write_text(json.dumps(data))
     else:
         include_ci = any("statusCheckRollup" in arg for arg in args)
         if "pending_during_read" in data:
@@ -73,7 +76,7 @@ if args[0] == "graphql":
         pr = {
             "state": "OPEN", "isDraft": data.get("draft", False),
             "headRefName": data.get("head_branch", "topic"),
-            "baseRefName": data.get("base", "main"), "headRefOid": head,
+            "baseRefName": data.get("base", "main"), "headRefOid": data.get("head_sha", head),
             "baseRefOid": data.get("base_sha", "1" * 40),
             "commits": {"nodes": [{"commit": {
                 "oid": head, "statusCheckRollup": data.get("rollup"),
@@ -1831,8 +1834,16 @@ def test_recovery_reports_an_undecodable_origin_diagnostic(checkout):
     assert checkout.remote_data()["writes"] == 1
 
 
-@pytest.mark.parametrize("field,value", [("base", "main..next"), ("base_sha", "not-a-sha")])
-def test_recovery_rejects_malformed_base_metadata(checkout, field, value):
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("base", "main..next"),
+        ("base_sha", "not-a-sha"),
+        ("head_sha", "not-a-sha"),
+        ("base_during_feedback", "not-a-sha"),
+    ],
+)
+def test_recovery_rejects_malformed_ref_metadata(checkout, field, value):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
     expect(
