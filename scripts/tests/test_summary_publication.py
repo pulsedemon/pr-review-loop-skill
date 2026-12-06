@@ -501,12 +501,13 @@ def test_a_needs_attention_summary_can_quote_the_ready_lead(checkout):
     assert checkout.published_body() == summary(text)
 
 
-def test_undecodable_receipt_leaves_the_attempt_unconfirmed(checkout):
+@pytest.mark.parametrize(("text", "receipt"), [("new \ufffd", {}), ("new", {"node_id": "\ufffd"})])
+def test_undecodable_receipt_leaves_the_attempt_unconfirmed(checkout, text, receipt):
     snapshot = checkout.save_state()
-    checkout.set_remote(undecodable_receipt=True)
-    result = checkout.publish(snapshot, "new \ufffd")
+    checkout.set_remote(undecodable_receipt=True, receipt=receipt)
+    result = checkout.publish(snapshot, text)
     expect(result, 16)
-    assert "unexpected summary write receipt" in result.stderr
+    assert "undecodable output" in result.stderr
     assert checkout.saved()["pending_summary"]["attempt"]["comment_id"] is None
     assert "completed_at" not in checkout.saved()
 
@@ -615,14 +616,12 @@ def test_recovery_refreshes_only_the_ready_lead_line(checkout, lead):
     skipped = "All CI checks were skipped."
     if lead.islower():
         skipped = skipped.lower()
-    body = (
-        f"## Ready to merge\n\n{lead} {skipped}\n\n"
-        "- quoted: All review checks pass. No CI checks were found on this PR."
-    )
+    quote = f"- quoted: {lead} {skipped}"
+    body = f"## Ready to merge\n\n{lead} {skipped}\n\n{quote}"
     expect(checkout.publish(snapshot, body, status="SUCCESS", iteration=1), 17)
     expect(checkout.recover(iteration=1), 0)
     green = "ci is green." if lead.islower() else "CI is green."
-    assert checkout.published_body() == summary(body.replace(skipped, green))
+    assert checkout.published_body() == summary(f"## Ready to merge\n\n{lead} {green}\n\n{quote}")
 
 
 def test_the_ready_template_lead_satisfies_the_approval_check():
@@ -1883,7 +1882,15 @@ def test_a_saved_replacement_body_must_be_recovered_before_another_publish(check
     pending = checkout.saved()["pending_summary"]
     assert "body" in pending["replacement"]
     checkout.set_remote(mode="ok")
-    published = checkout.publish_replacement(result, "different text")
+    saved = checkout.root / "saved.json"
+    saved.write_text(json.dumps(checkout.saved()))
+    published = checkout.publish(
+        saved,
+        "different text",
+        generation=result["identity"][-1],
+        iteration=result["iteration"],
+        status="CI_STUCK",
+    )
     expect(published, 15)
     assert "recover the pending summary before publishing" in published.stderr
     assert checkout.saved()["pending_summary"] == pending

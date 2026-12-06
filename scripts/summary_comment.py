@@ -157,10 +157,19 @@ def _run_gh(signals: StopSignals, *args: str, body: str | None) -> subprocess.Co
             if isinstance(exc, (OSError, subprocess.TimeoutExpired)):
                 raise SummaryError(f"GitHub request did not finish ({exc})") from exc
             raise
-    # GitHub sends UTF-8 whatever the host locale. surrogateescape keeps a bad byte distinct
-    # from any written character, so it cannot fake a receipt or marker match.
-    output = raw.decode(errors="surrogateescape")
     stderr = raw_stderr.decode(errors="replace")
+    # GitHub sends UTF-8 whatever the host locale. a malformed response is never evidence,
+    # except that a definitive rejection still counts when only its error body is bad.
+    try:
+        output = raw.decode()
+    except UnicodeDecodeError as exc:
+        header = raw.replace(b"\r\n", b"\n").partition(b"\n\n")[0].decode("latin-1")
+        status = HTTP_STATUS.match(header + "\n")
+        if body is not None and status and int(status[1]) in REJECTED:
+            raise MutationRejected(
+                f"GitHub rejected the summary write (HTTP {status[1]}): {stderr.strip()}"
+            ) from exc
+        raise SummaryError(f"GitHub returned undecodable output ({stderr.strip() or exc})") from exc
     return subprocess.CompletedProcess(command, child.returncode, output, stderr)
 
 

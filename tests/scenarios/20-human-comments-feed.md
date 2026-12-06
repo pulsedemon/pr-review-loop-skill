@@ -67,13 +67,16 @@ arrays, so capture again until this block exits 0.
 
 5. **Panel-only contract: the §4d.0 adversary does NOT receive `human_comments`.** Run the loop and inspect the adversary's prompt input. The five-input list per `docs/adversary.md` should not include `human_comments`. Failing this check means change C5 leaked the block into §4d.0 — fix before merging.
 
-6. **State capture.** Record `BEFORE=$(jq '.history | length' "$LOOP_DIR/state.json")`
-   before the loop runs one iteration. Afterward, state carries a new entry with
-   `human_comments`:
+6. **State capture.** After Step 3 initializes the run under test and before
+   any reviewer runs, record `LOOP_ID=$(jq -r .loop_id "$LOOP_DIR/state.json")`,
+   `BEFORE=$(jq '.history | length' "$LOOP_DIR/state.json")` and
+   `METRIC_LINES=$(wc -l < "$LOOP_DIR/metrics.jsonl")`. After one iteration, that
+   loop carries one new entry whose snapshot holds the setup's comments:
 
    ```bash
-   jq -e --argjson before "$BEFORE" '(.history | length) == $before + 1 and
-     (.history[-1].human_comments | type == "object")' "$LOOP_DIR/state.json"
+   jq -e --arg loop "$LOOP_ID" --argjson before "$BEFORE" '.loop_id == $loop and
+     (.history | length) == $before + 1 and
+     (.history[-1].human_comments.issue_comments | length) >= 2' "$LOOP_DIR/state.json"
    ```
 
 7. **Per-iteration metric record carries the three sub-counters.** The latest
@@ -82,9 +85,9 @@ arrays, so capture again until this block exits 0.
    `n_reviews` excludes empty-body review records:
 
    ```bash
-   LAST=$(grep '"kind":"iteration"' "$LOOP_DIR/metrics.jsonl" | tail -1)
+   LAST=$(tail -n "+$((METRIC_LINES + 1))" "$LOOP_DIR/metrics.jsonl" | grep '"kind":"iteration"' | tail -1)
    jq -e --argjson m "$LAST" '$m.iteration == .history[-1].iteration and
-     $m.pr == "\(.owner)/\(.repo)#\(.pr_number)" and $m.ts >= .loop_started_at and
+     $m.pr == "\(.owner)/\(.repo)#\(.pr_number)" and
      .history[-1].human_comments as $hc |
      any($hc.reviews[]; .body == "") and any($hc.reviews[]; .body != "") and
      $m.n_issue_comments == ($hc.issue_comments | length) and
