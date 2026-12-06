@@ -283,8 +283,8 @@ def approval_change(
 ) -> str | None:
     """Return why fresh evidence no longer admits this approval body, or None.
 
-    A failed CI query reports CI_STUCK unless a higher-priority change such as a moved base
-    is found first. An unusable CI rollup and other failed GitHub or checkout reads raise
+    A failed CI query returns its reason, and recovery observes CI again before choosing a
+    terminal status. An unusable CI rollup and other failed GitHub or checkout reads raise
     SummaryError. An unreadable reviewer schema raises StateValidationError.
     """
     entry = state["history"][-1]

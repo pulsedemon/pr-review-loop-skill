@@ -557,7 +557,15 @@ def test_the_ready_template_lead_satisfies_the_approval_check():
         assert summary_recovery.has_ci_sentence(f"{MARKER}\n\n{prefix} {sentence}\n")
 
 
-@pytest.mark.parametrize("text", ["", "<!-- pr-review-loop-attempt: " + "a" * 32 + " -->"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "<!-- pr-review-loop-attempt: " + "a" * 32 + " -->",
+        "<!--\nnote\n-->",
+        "<!-- unfinished\n## Needs attention",
+    ],
+)
 def test_summary_needs_visible_text_after_its_marker(checkout, text):
     snapshot = checkout.save_state()
     result = checkout.publish(snapshot, text)

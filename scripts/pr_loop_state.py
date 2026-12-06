@@ -256,7 +256,8 @@ def _validate_summary_body(body: str, status: str) -> None:
     marker, _, text = body.partition("\n")
     if marker != MARKER:
         raise StateValidationError("summary body must begin with the summary marker")
-    if not re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL).strip():
+    # an unclosed comment hides the rest of the body on GitHub.
+    if not re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.DOTALL).strip():
         raise StateValidationError("summary body must have visible text after the summary marker")
     if status == "SUCCESS" and not has_ci_sentence(body):
         raise StateValidationError(

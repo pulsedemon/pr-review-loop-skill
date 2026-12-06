@@ -124,7 +124,7 @@ set -eu
 } 2> "$COMMENT_DIAGNOSTIC"
 ```
 
-Exit 15 ends locally if the selected loop, iteration or reservation changed.
+Exit 15 ends locally if the selected loop, iteration or reservation changed, or a summary is pending.
 consume only `disposition_root_ids` here. the panel already reviewed this
 envelope, so this call does not start another panel. the returned roots include
 every required root missing from the ledger. when code changed, they also
