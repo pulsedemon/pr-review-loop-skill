@@ -16,13 +16,51 @@ setup() {
   stub_cmd gh 'echo "[]"'
   run bash "${SCRIPTS}/fetch_ci_log.sh" 42 nope
   [[ "$status" -eq 5 ]]
-  [[ "$output" == *"no check named"* ]]
+  [[ "$output" == *"no failed or cancelled check named 'nope'"* ]]
 }
 
 @test "exits 3 when link unparseable" {
   stub_cmd gh 'echo "[{\"name\":\"build\",\"bucket\":\"fail\",\"link\":\"https://example.com/no-run-id\"}]"'
   run bash "${SCRIPTS}/fetch_ci_log.sh" 42 build
   [[ "$status" -eq 3 ]]
+}
+
+@test "a failed check without a link exits 3 without requesting a log" {
+  stub_cmd gh 'case "$1" in
+    pr) echo "[{\"name\":\"build\",\"bucket\":\"fail\"$LINK_FIELD}]" ;;
+    *) touch "$BATS_TEST_TMPDIR/log-requested"; exit 99 ;;
+  esac'
+  local field
+  for field in ',"link":""' ',"link":null' ''; do
+    LINK_FIELD="$field" run bash "${SCRIPTS}/fetch_ci_log.sh" 42 build
+    [[ "$status" -eq 3 && "$output" == "ERROR: check 'build' failed on PR #42 but has no log link." ]]
+  done
+  [[ ! -e "$BATS_TEST_TMPDIR/log-requested" ]]
+}
+
+@test "a passing check without a link is not a failed match" {
+  stub_cmd gh 'echo "[{\"name\":\"build\",\"bucket\":\"pass\",\"link\":\"\"}]"'
+  run bash "${SCRIPTS}/fetch_ci_log.sh" 42 build
+  [[ "$status" -eq 5 && "$output" == *"no failed or cancelled check named 'build'"* ]]
+}
+
+@test "a failed log truncation is a setup error" {
+  stub_cmd gh 'case "$1" in
+    pr) echo "[{\"name\":\"build\",\"bucket\":\"fail\",\"link\":\"https://github.com/o/r/actions/runs/5/job/9\"}]" ;;
+    run) echo "build failed: boom" ;;
+  esac'
+  stub_cmd tail 'echo "ci log truncation failed" >&2; exit 4'
+  run bash "${SCRIPTS}/fetch_ci_log.sh" 42 build
+  [[ "$status" -eq 1 && "$output" == *"ci log truncation failed"* ]]
+}
+
+@test "a failed log fetch exits 4 with gh's diagnostic" {
+  stub_cmd gh 'case "$1" in
+    pr) echo "[{\"name\":\"build\",\"bucket\":\"fail\",\"link\":\"https://github.com/o/r/actions/runs/5/job/9\"}]" ;;
+    run) echo "HTTP 404: job log expired" >&2; exit 1 ;;
+  esac'
+  run bash "${SCRIPTS}/fetch_ci_log.sh" 42 build
+  [[ "$status" -eq 4 && "$output" == *"HTTP 404: job log expired"* ]]
 }
 
 @test "failing checks (gh exits non-zero with valid JSON) still resolve the link" {
@@ -132,7 +170,7 @@ setup() {
   run bash "${SCRIPTS}/fetch_ci_log.sh" 42 build
 
   [[ "$status" -eq 5 ]]
-  [[ "$output" == *"no check named"* ]]
+  [[ "$output" == *"no failed or cancelled check named 'build'"* ]]
   [[ ! -e "$BATS_TEST_TMPDIR/log-requested" ]]
 }
 
