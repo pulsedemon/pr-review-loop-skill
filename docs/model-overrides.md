@@ -154,7 +154,7 @@ Launch every reviewer, gate and adversary familiar lean: Codex with Witch's `--w
 
 With `N >= 1` selected personas and `R` the number of entries in the result's `routes`, in returned order, launch `max(N, R)` familiars: familiar `k` runs persona `k mod N` on route `k mod R`. `folded` placements already run on an existing route and get no familiar. Every route gets a familiar and every persona runs at least once. The panel's [reviewer budget](reviewer-orchestration.md#reviewer-budget) applies per familiar.
 
-Read each familiar's response with [`scripts/familiar_response.py`](../scripts/familiar_response.py) `<report-file>` and pipe it into the phase's validator. It returns the last JSON object that starts a line and ends the report, apart from Witch's own trailing lines. Leading text is this host's one loosening of the strict-JSON rule, needed because Codex reports carry the familiar's progress messages. A fenced object is malformed, as on every host. Never edit the object.
+Read each familiar's response with [`scripts/familiar_response.py`](../scripts/familiar_response.py) `<report-file>` and pipe it into the phase's validator. It returns the JSON object that ends the report, apart from Witch's own trailing lines, either starting a line or as the only content of the report's last code fence. This host loosens the strict-JSON rule twice: leading text is allowed because Codex reports carry the familiar's progress messages, and the final fence is allowed because Claude familiars wrap the object in one despite the [output addendum](../reviewers/_output_addendum.md). Every other host treats a fenced object as malformed. Never edit the object.
 
 Each response is judged on its own, then several results for one persona combine per phase:
 

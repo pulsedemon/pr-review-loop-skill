@@ -195,7 +195,8 @@ _pin() {
     'A batch with no selected persona is not routed' \
     "The panel's [reviewer budget](reviewer-orchestration.md#reviewer-budget) applies per familiar" \
     '[`scripts/familiar_response.py`](../scripts/familiar_response.py)' \
-    'A fenced object is malformed' \
+    "the only content of the report's last code fence" \
+    'Every other host treats a fenced object as malformed' \
     'relaunched once per phase per iteration' \
     'keep only returned routes on another runtime' \
     'record `model_routing.<phase>.model` as the route models joined by `, ` in route order'
