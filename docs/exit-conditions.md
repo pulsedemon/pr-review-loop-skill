@@ -101,8 +101,9 @@ Compares the current blocker set against `history[-1]` and `history[-2]`, each *
   commit per iteration. But pooling the two entries into one candidate set is also wrong: a current
   `{A,B}` would match a union of `{B}` and `{A}` and fire on a set that repeats neither iteration.
 - **Promoted blockers count.** `promote_findings.py` appends a promoted suggestion to its
-  `blockers[]` partition without rewriting `severity` (the one severity rewrite, the merge-layer
-  adversary-blocker-over-nit override, lands with `severity: "blocker"` and matches the filter), so a `severity == "blocker"` filter alone
+  `blockers[]` partition without rewriting `severity` (the severity rewrites are the merge-layer
+  adversary-blocker-over-nit override, which lands with `severity: "blocker"` and matches the filter, and the
+  `loop_written_test` demotion, which rewrites to `suggestion` and leaves `blockers[]`), so a `severity == "blocker"` filter alone
   drops every promoted blocker from the lookback and an unchanged one would never fire. The
   effective set is reconstructed from `addressed[]`, which records each promotion by file, line and
   summary. Its `fixed_from` records are suggestions and nits §4e fixed, not promotions, and do not

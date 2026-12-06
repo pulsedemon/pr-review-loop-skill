@@ -465,7 +465,7 @@ EOF
       jq_status="$status"
       [[ "$jq_status" -ne 0 && "$output" == *"parse error"* ]]
       run env SKILL_ROOT="$REPO_ROOT" findings='[]' panel_addressed='[]' panel_findings='[]' \
-        adversary_findings='[]' demoted='[]' SYNTHESIS_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+        adversary_findings='[]' demoted='[]' head_sha=HEAD SYNTHESIS_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
       [[ "$status" -eq "$jq_status" && -z "$output" ]]
       grep -Fq "parse error" "$diagnostic"
     done

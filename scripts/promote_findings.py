@@ -7,6 +7,10 @@ Owns all three promotion paths the skill uses:
   - adversary_endorsed             (adversary co-signs a panel suggestion; SKILL.md §4d.0.5)
   - evidence_gated_solo_adversary  (solo adversary finding with verified evidence; §4d.0.5)
 
+Before any promotion path, an in-scope blocker or suggestion on a test line written by one of the
+loop's own commits is held below blocker with a `loop_written_test` demotion record
+(docs/synthesis.md#loop-written-test-lines).
+
 Reads one JSON object on stdin. The findings input has two mutually exclusive shapes:
 
   findings:           list of deduped findings (single-list mode), OR
@@ -25,12 +29,18 @@ Optional:
 
   earlier_demoted:                each earlier history entry's `demoted` list, as stored; the
                                   objection check counts them with `demoted`
+  loop_commits:                   list of commit SHAs the loop's iterations wrote (default []);
+                                  `loop_written_test` demotion is off when empty
+  reviewed_head:                  SHA the panel reviewed; required when `loop_commits` is non-empty
 
 A malformed demoted list or entry exits 2.
 
 Emits a single JSON object on stdout with:
 
-  blockers, suggestions, nits, addressed, deferred
+  blockers, suggestions, nits, addressed, deferred, demoted
+
+`demoted` is the input `demoted` records that are not `loop_written_test`, plus this call's
+`loop_written_test` records. Persist it as the iteration's `demoted[]`.
 
 Exit codes:
   0 - success
@@ -39,6 +49,8 @@ Exit codes:
 
 import json
 import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -56,6 +68,17 @@ from pr_loop_state import (
 # from LLM-produced JSON; without a cap, a multi-GB lockfile or generated asset
 # would read into memory before the line/symbol/snippet checks.
 _MAX_EVIDENCE_FILE_BYTES = 5 * 1024 * 1024
+
+_LOOP_TEST_REASON = "loop_written_test"
+_TEST_DIRS = frozenset({"test", "tests", "spec", "__tests__"})
+_TEST_NAME = re.compile(r"test_.*|.*_test\..*|.*\.test\..*|.*\.spec\..*|.*_spec\..*|.*\.bats")
+_SHA = re.compile(r"[0-9a-fA-F]{7,64}")
+_BLAME_HEADER = re.compile(r"[0-9a-f]{40,64} \d+ (\d+)")
+
+
+def is_test_path(path: str) -> bool:
+    parts = path.split("/")
+    return any(p in _TEST_DIRS for p in parts) or bool(_TEST_NAME.fullmatch(parts[-1]))
 
 
 def _merge_adversary(panel: list, adversary: list) -> list:
@@ -76,6 +99,11 @@ def _merge_adversary(panel: list, adversary: list) -> list:
                 if p.get("reviewer") and p["reviewer"] not in sources:
                     sources.append(p["reviewer"])
                 merged[index] = dict(adv, source_reviewers=sources)
+            if marker := next(
+                (f["move_a1_pattern"] for f in (merged[index], p, adv) if f.get("move_a1_pattern")),
+                None,
+            ):
+                merged[index]["move_a1_pattern"] = marker
             if "adversary" not in merged[index]["source_reviewers"]:
                 merged[index]["source_reviewers"].append("adversary")
             matched = True
@@ -140,13 +168,13 @@ def _coerce_line(value):
 
 
 def _objected(finding_evidence: dict, demoted: list) -> bool:
-    """True iff `demoted[]` contains an entry within ±5 lines on the same file."""
+    """True iff `demoted[]` holds a panelist's entry within ±5 lines on the same file."""
     target_file = finding_evidence["file"]
     target_line = _coerce_line(finding_evidence.get("line"))
     if target_line is None:
         return False
     for d in demoted:
-        if d.get("file") != target_file:
+        if d.get("file") != target_file or d.get("reason") == _LOOP_TEST_REASON:
             continue
         if abs(int(d["line"]) - target_line) <= LINE_WINDOW:
             return True
@@ -241,13 +269,72 @@ def _solo_adversary_eligible(f: dict, solo_promotion: bool, demoted: list) -> bo
     return True
 
 
-def partition(findings, threshold, endorsement_promotion, solo_promotion, demoted):
+def _git(*args: str) -> str:
+    try:
+        done = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    except OSError as e:
+        _die(f"cannot run git: {e}")
+    if done.returncode != 0:
+        _die(f"git {' '.join(args[:2])} failed: {done.stderr.strip()}")
+    return done.stdout
+
+
+def _resolve_commit(sha, label: str) -> str:
+    if not isinstance(sha, str) or not _SHA.fullmatch(sha):
+        _die(f"{label} must be a commit SHA (got {sha!r})")
+    return _git("rev-parse", "--verify", f"{sha}^{{commit}}").strip()
+
+
+def _loop_lines_from_git(loop_commits: list, reviewed_head):
+    """Build `(file, line) -> bool`: true when blame at reviewed_head names a loop commit."""
+    if not loop_commits:
+        return lambda file_, line: False
+    loop = {_resolve_commit(c, f"loop_commits[{i}]") for i, c in enumerate(loop_commits)}
+    head = _resolve_commit(reviewed_head, "reviewed_head")
+    blamed: dict = {}
+
+    def authors(file_: str) -> dict:
+        if file_ not in blamed:
+            # blame exits nonzero for a path missing at head; such a finding is not eligible.
+            object_type = _git("ls-tree", head, "--", file_).split(maxsplit=2)[1:2]
+            by_line: dict = {}
+            if object_type == ["blob"]:
+                for row in _git("blame", "--porcelain", head, "--", file_).splitlines():
+                    if m := _BLAME_HEADER.match(row):
+                        by_line[int(m.group(1))] = row.split(" ", 1)[0]
+            blamed[file_] = by_line
+        return blamed[file_]
+
+    return lambda file_, line: authors(file_).get(line) in loop
+
+
+def _loop_test_demotion(f: dict, loop_lines):
+    """Return the `loop_written_test` record when `f` meets the rule, else None."""
+    if f.get("severity") not in ("blocker", "suggestion") or f.get("move_a1_pattern"):
+        return None
+    file_, line = f.get("file"), _coerce_line(f.get("line"))
+    if not isinstance(file_, str) or line is None or line < 1 or not is_test_path(file_):
+        return None
+    reviewer = f.get("reviewer") or next(iter(f.get("source_reviewers") or []), None)
+    if not reviewer or not loop_lines(file_, line):
+        return None
+    return {
+        "file": file_,
+        "line": line,
+        "summary": f["summary"],
+        "reviewer": reviewer,
+        "reason": _LOOP_TEST_REASON,
+    }
+
+
+def partition(findings, threshold, endorsement_promotion, solo_promotion, demoted, loop_lines):
     out = {
         "blockers": [],
         "suggestions": [],
         "nits": [],
         "addressed": [],
         "deferred": [],
+        "demoted": [],
     }
 
     for f in findings:
@@ -256,6 +343,11 @@ def partition(findings, threshold, endorsement_promotion, solo_promotion, demote
 
         if scope == "out_of_scope":
             out["deferred"].append(_plain_deferred(f))
+            continue
+
+        if record := _loop_test_demotion(f, loop_lines):
+            out["suggestions"].append(dict(f, severity="suggestion"))
+            out["demoted"].append(record)
             continue
 
         if severity == "blocker":
@@ -344,6 +436,12 @@ def main() -> int:
     except StateValidationError as e:
         _die(str(e))
     objections = [d for demoted in earlier for d in demoted] + data["demoted"]
+    loop_commits = data.get("loop_commits", [])
+    if not isinstance(loop_commits, list):
+        _die("'loop_commits' must be list")
+    if loop_commits:
+        _require(data, "reviewed_head", str)
+    loop_lines = _loop_lines_from_git(loop_commits, data.get("reviewed_head"))
 
     if has_split:
         findings = _merge_adversary(
@@ -358,7 +456,10 @@ def main() -> int:
         data["adversary_promotion"],
         data["adversary_solo_promotion"],
         objections,
+        loop_lines,
     )
+    synthesizer_records = [d for d in data["demoted"] if d.get("reason") != _LOOP_TEST_REASON]
+    plan["demoted"] = synthesizer_records + plan["demoted"]
     json.dump(plan, sys.stdout)
     sys.stdout.write("\n")
     return 0

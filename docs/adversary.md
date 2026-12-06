@@ -79,13 +79,15 @@ set -eu
 {
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
   python3 "$SKILL_ROOT/scripts/pr_loop_state.py" validate-addressed <<<"$panel_addressed"
-  SYNTHESIS_INPUT=$(jq -e --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjson dem "$demoted" \
-    '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, earlier_demoted:[.history | if type == "array" then .[] else error("history must be an array") end | if type == "object" then select(has("demoted")) else error("history entry must be an object") end | .demoted]}' \
+  SYNTHESIS_INPUT=$(jq -e --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjson dem "$demoted" --arg head "$head_sha" \
+    '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, reviewed_head:$head, loop_commits:[.history[] | select(.head_sha_before != .head_sha_after) | .head_sha_after], earlier_demoted:[.history | if type == "array" then .[] else error("history must be an array") end | if type == "object" then select(has("demoted")) else error("history entry must be an object") end | .demoted]}' \
     "$LOOP_GIT_DIR/pr-loop/state.json")
   PROMOTED_FINDINGS=$(python3 "$SKILL_ROOT/scripts/promote_findings.py" <<<"$SYNTHESIS_INPUT")
   jq --argjson addressed "$panel_addressed" '.addressed += ($addressed | map(strings))' <<<"$PROMOTED_FINDINGS"
 } 2> "$SYNTHESIS_DIAGNOSTIC"
 ```
+
+Pass the §4c `demoted` output as `demoted` and the head SHA §4a retained as `head_sha`. The result's `demoted` replaces §4c's as this iteration's `demoted[]`. Findings on [loop-written test lines](synthesis.md#loop-written-test-lines) stay below blocker after the merge.
 
 Pass the §4c `addressed` array as `panel_addressed`, including `[]` when empty. Validate the complete array before retaining its string notes alongside the recomputed promotions. If any command fails, pass its exit code and captured stderr to Step 5 and exit `SETUP_ERROR` before using the result.
 
@@ -94,7 +96,7 @@ The script:
 1. **Merges adversary findings into the panel set** using the matcher rule from [`docs/synthesis.md#matcher`](synthesis.md#matcher), only when their scopes agree. Matched panel findings get `adversary` unioned into their `source_reviewers`. Scope disagreements and unmatched adversary findings stay separate, preserving each finding's disposition.
 2. **Applies the three promotion paths** defined in [`docs/synthesis.md#promotion-paths`](synthesis.md#promotion-paths). Precedence and disable knobs are owned by the synthesis doc; do not duplicate them here.
 
-An explicit in-scope adversary blocker matched to a panel suggestion or nit keeps its severity and diagnostic payload. The merge retains the blocker's detail, fix, and evidence and unions reviewer provenance. This does not depend on suggestion-promotion settings and creates no promotion provenance. Scope disagreements remain separate.
+An explicit in-scope adversary blocker matched to a panel suggestion or nit keeps its severity and diagnostic payload. The merge retains the blocker's detail, fix, and evidence and unions reviewer provenance. A `move_a1_pattern` on either finding survives the merge. This does not depend on suggestion-promotion settings and creates no promotion provenance. Scope disagreements remain separate.
 
 ### Evidence-gate verification (evidence-gated solo-adversary path)
 

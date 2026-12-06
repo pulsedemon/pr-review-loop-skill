@@ -5,8 +5,9 @@ Shared by all panel reviewers. Each reviewer file links here from its own `## Lo
 You receive `loop_history` from `scripts/pr_loop_state.py panel-history`. Every item in its four
 lists comes from an earlier iteration and carries that `iteration`.
 
-- `demoted` records include `file`, `line`, `summary`, `reviewer`, and `reason` (`not_a_problem` or
-  `synthesis_demoted`). They may include `note`.
+- `demoted` records include `file`, `line`, `summary`, `reviewer`, and `reason` (`not_a_problem`,
+  `synthesis_demoted` or `loop_written_test`). They may include `note`. A `loop_written_test` record
+  is context only: report the finding at the severity it warrants, with no challenge required.
 - `fixed` records list the in-scope blockers, promotions and required fixes of each earlier
   iteration that committed, with that iteration's `commit`. They include `commit` and `summary` and
   may include `file`, `line`, `reviewers`, `detail`, or `suggested_fix`. A record does not show the
