@@ -149,6 +149,15 @@ elif args[0].endswith("/issues/1/comments"):
             if "base_during_lookup" in data:
                 data["base_sha"] = data.pop("base_during_lookup")
                 remote.write_text(json.dumps(data))
+            if "draft_during_lookup" in data:
+                data["draft"] = data.pop("draft_during_lookup")
+                remote.write_text(json.dumps(data))
+            if "remove_during_lookup" in data:
+                Path(data.pop("remove_during_lookup")).unlink()
+                remote.write_text(json.dumps(data))
+            if "create_during_lookup" in data:
+                Path(data.pop("create_during_lookup")).write_text("concurrent edit")
+                remote.write_text(json.dumps(data))
         else:
             print(json.dumps(pages))
 elif args[0].endswith("/pulls/1/reviews"):
@@ -1203,11 +1212,17 @@ def test_confirmed_rejection_clears_only_the_named_attempt(checkout):
     assert checkout.published_body() == summary("new")
 
 
+def admit_publication(monkeypatch):
+    # the test's launch patches would otherwise fire on the recheck's PR read, not the write.
+    monkeypatch.setattr(pr_loop_state, "still_publishable", lambda *args: True)
+
+
 def test_failed_gh_launch_leaves_summary_retryable(checkout, monkeypatch):
     checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("new")})
     state = checkout.saved()
     monkeypatch.setattr("pr_loop_state.authenticated_user", lambda: "fixture")
     monkeypatch.setattr("pr_loop_state.find_summary", lambda *args: None)
+    admit_publication(monkeypatch)
 
     def fail_launch(*args, **kwargs):
         raise OSError(errno.ENOEXEC, "invalid executable")
@@ -1223,6 +1238,7 @@ def test_a_stop_held_through_a_rejected_write_launch_stops_after_clearing(checko
     state = checkout.saved()
     monkeypatch.setattr("pr_loop_state.authenticated_user", lambda: "fixture")
     monkeypatch.setattr("pr_loop_state.find_summary", lambda *args: None)
+    admit_publication(monkeypatch)
 
     def fail_after_signal(*args, **kwargs):
         os.kill(os.getpid(), signal.SIGTERM)
@@ -1251,6 +1267,7 @@ def test_an_interrupt_after_the_response_still_clears_a_rejected_write(
     checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("new")})
     checkout.set_remote(mode="rejected")
     use_fixture_gh(checkout, monkeypatch)
+    admit_publication(monkeypatch)
     original = getattr(subprocess.Popen, moment)
 
     def interrupt_after_response(child, *args, **kwargs):
@@ -1273,6 +1290,7 @@ def test_an_interrupt_before_the_write_starts_sends_nothing(checkout, monkeypatc
     checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("new")})
     checkout.set_remote()
     use_fixture_gh(checkout, monkeypatch)
+    admit_publication(monkeypatch)
     save = pr_loop_state.write_state_file
     execute_child = subprocess.Popen._execute_child
 
@@ -1340,6 +1358,7 @@ def test_timed_out_summary_write_keeps_its_attempt(checkout, monkeypatch):
     checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("new")})
     monkeypatch.setattr(pr_loop_state, "authenticated_user", lambda: "fixture")
     monkeypatch.setattr(pr_loop_state, "find_summary", lambda *args: None)
+    admit_publication(monkeypatch)
     child = MagicMock()
     child.communicate.side_effect = subprocess.TimeoutExpired("gh api", 30)
     monkeypatch.setattr(summary_comment.subprocess, "Popen", lambda *args, **kwargs: child)
@@ -1359,8 +1378,7 @@ def test_failed_attempt_clear_preserves_the_rejection_diagnostic(checkout, monke
             raise pr_loop_state.StateValidationError("storage is full")
         put_state(path, state)
 
-    monkeypatch.setattr(pr_loop_state, "authenticated_user", lambda: "fixture")
-    monkeypatch.setattr(pr_loop_state, "find_summary", lambda *args: None)
+    use_fixture_gh(checkout, monkeypatch)
     monkeypatch.setattr(pr_loop_state, "write_state_file", fail_clear)
 
     def reject(*args):
@@ -1557,6 +1575,80 @@ def test_a_base_change_summary_is_rechecked_after_marker_lookup(checkout, recove
     resumed = json.loads(expect(checkout.recover(iteration=1), 0))
     assert resumed["action"] == "continue"
     assert checkout.saved()["force_full_panel"]
+
+
+def publish_with_lookup_change(checkout, snapshot, text, recovering, change, **options):
+    """publish with `change` applied during the marker lookup, directly or from recovery."""
+    if recovering:
+        checkout.set_remote(mode="rejected")
+        expect(checkout.publish(snapshot, text, **options), 16)
+        checkout.set_remote(mode="ok")
+    checkout.set_remote(**change)
+    if not recovering:
+        return checkout.publish(snapshot, text, **options)
+    return checkout.recover(*(["--allow-draft"] if options.get("allow_draft") else []))
+
+
+@pytest.mark.parametrize("recovering", [False, True])
+def test_a_cleared_external_push_is_rechecked_after_marker_lookup(checkout, recovering):
+    snapshot = checkout.save_state()
+    untracked = checkout.repo / "untracked"
+    untracked.write_text("existing work")
+    result = publish_with_lookup_change(
+        checkout,
+        snapshot,
+        "working tree is dirty",
+        recovering,
+        {"remove_during_lookup": str(untracked)},
+        status="EXTERNAL_PUSH",
+    )
+    assert json.loads(expect(result, 17))["action"] == "recover"
+    assert "completed_at" not in checkout.saved()
+    assert checkout.remote_data()["writes"] == int(recovering)
+    resumed = json.loads(expect(checkout.recover(), 0))
+    assert resumed["action"] == "continue"
+    assert checkout.saved()["force_full_panel"]
+
+
+@pytest.mark.parametrize("recovering", [False, True])
+def test_a_draft_made_during_marker_lookup_holds_a_needs_attention_summary(checkout, recovering):
+    snapshot = checkout.save_state()
+    result = publish_with_lookup_change(
+        checkout, snapshot, "stuck", recovering, {"draft_during_lookup": True}
+    )
+    assert json.loads(expect(result, 17))["action"] == "recover"
+    assert "completed_at" not in checkout.saved()
+    assert checkout.remote_data()["writes"] == int(recovering)
+    held = checkout.recover()
+    expect(held, 16)
+    assert "not eligible for review-loop writes" in held.stderr
+
+
+@pytest.mark.parametrize("recovering", [False, True])
+def test_the_draft_opt_in_admits_a_needs_attention_summary(checkout, recovering):
+    snapshot = checkout.save_state()
+    result = publish_with_lookup_change(
+        checkout, snapshot, "stuck", recovering, {"draft_during_lookup": True}, allow_draft=True
+    )
+    expect(result, 0)
+    assert checkout.published_body() == summary("stuck")
+    assert checkout.metrics() == ["NO_PROGRESS"]
+
+
+@pytest.mark.parametrize("recovering", [False, True])
+def test_a_regression_summary_publishes_beside_a_concurrent_edit(checkout, recovering):
+    snapshot = checkout.save_state()
+    result = publish_with_lookup_change(
+        checkout,
+        snapshot,
+        "tests regressed",
+        recovering,
+        {"create_during_lookup": str(checkout.repo / "concurrent")},
+        status="TESTS_REGRESSED",
+    )
+    expect(result, 0)
+    assert checkout.published_body() == summary("tests regressed")
+    assert checkout.metrics() == ["TESTS_REGRESSED"]
 
 
 def test_recovery_returns_the_current_selection_when_publication_is_interrupted(checkout):

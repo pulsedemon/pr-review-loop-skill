@@ -47,6 +47,7 @@ from summary_recovery import (
     approval_change,
     has_ci_sentence,
     observe_recovery,
+    still_publishable,
     with_ci_sentence,
 )
 
@@ -1752,6 +1753,12 @@ def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> Non
     elif pending.get("base_changed"):
         observed = _recovery_observation(state, allow_draft, final=True)
         if observed.action != "resume":
+            raise SummaryNeedsRecovery(state)
+    else:
+        head = None
+        if publication["status"] == "EXTERNAL_PUSH":
+            head = _resume_head(state, _validated_iteration(state, require_present=False))
+        if not still_publishable(target, state, head, allow_draft):
             raise SummaryNeedsRecovery(state)
     if comment is not None and without_attempt_marker(comment["body"]) == body:
         return

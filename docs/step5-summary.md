@@ -45,8 +45,11 @@ LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
 ```
 
 The helper holds the state lock through selection validation, marker lookup,
-publication, completion and the metric append. Before writing an approval,
-it checks the reviewed refs, CI and feedback again. With no outstanding attempt, an owned
+publication, completion and the metric append. After the marker lookup it
+checks an approval's reviewed refs, CI and feedback again. Every other summary
+needs a PR that is still eligible for review-loop writes, and an `EXTERNAL_PUSH`
+summary also needs its recorded checkout, head or base mismatch to still hold.
+A changed result exits 17 with `action: "recover"`. With no outstanding attempt, an owned
 comment with the same rendered body confirms publication without a write.
 Exit 15 ends locally for a
 superseded selection, a competing writer or another invocation's pending summary. A superseded local-only invocation

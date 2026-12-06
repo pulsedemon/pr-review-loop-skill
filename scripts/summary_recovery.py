@@ -76,7 +76,7 @@ class _InvalidMetadata(SummaryError):
     """GitHub answered with PR metadata that cannot serve as ref evidence, not a failed CI read."""
 
 
-def _read_pr(target: Target, include_ci: bool) -> dict[str, Any]:
+def _read_pr(target: Target, include_ci: bool, *, check_refs: bool = True) -> dict[str, Any]:
     from pr_loop_state import validate_review_base  # pr_loop_state imports this module.
 
     fields = _PR_FIELDS + (_CI_FIELDS if include_ci else "")
@@ -104,6 +104,12 @@ def _read_pr(target: Target, include_ci: bool) -> dict[str, Any]:
         pr = result["data"]["repository"]["pullRequest"]
         if not isinstance(pr, dict) or type(pr.get("isDraft")) is not bool:
             raise ValueError("missing PR metadata")
+        if not check_refs:
+            if not all(
+                isinstance(pr[key], str) for key in ("headRefName", "baseRefName", "headRefOid")
+            ):
+                raise ValueError("PR refs must be strings")
+            return pr
         validate_review_base(_review_base(pr), "PR base")
         validate_review_base({"branch": pr["headRefName"], "sha": pr["headRefOid"]}, "PR head")
         return pr
@@ -297,6 +303,21 @@ def _approval_pr(target: Target) -> tuple[dict[str, Any], str | None]:
         # recovery compares reasons across observations, so request-specific text goes to stderr.
         print(f"summary_recovery: {exc}", file=sys.stderr)
         return _read_pr(target, include_ci=False), "could not read CI for the reviewed commit"
+
+
+def still_publishable(
+    target: Target, state: dict[str, Any], reviewed_head: str | None, allow_draft: bool
+) -> bool:
+    """recheck a needs-attention summary after the marker lookup.
+
+    false when the PR is no longer eligible or, given the reviewed head of an external
+    change, the checkout matches it again. the read skips the state schema so early exits
+    still finish without one.
+    """
+    pr = _read_pr(target, include_ci=False, check_refs=False)
+    if not _eligible(pr, allow_draft):
+        return False
+    return reviewed_head is None or not _checkout_matches(state, pr, reviewed_head)
 
 
 def _review_base(pr: dict[str, Any]) -> dict[str, str]:
