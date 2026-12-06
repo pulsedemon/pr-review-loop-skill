@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # publish or recover the selected summary and record the terminal result.
 #
-# Env: LOOP_IDENTITY and LOOP_ITERATION. TERMINAL_STATUS is required except with --recover.
-# See docs/step5-summary.md for publication exits and recovery actions.
+# see docs/step5-summary.md for the invocation and recovery actions.
 set -euo pipefail
 
 if [[ "${1:-}" != --recover && -z "${TERMINAL_STATUS:-}" ]]; then

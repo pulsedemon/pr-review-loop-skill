@@ -1,10 +1,13 @@
 """Refresh the evidence that can admit a saved terminal summary."""
 
 import json
+import os
 import re
+import signal
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, cast
 
 from comment_context import comment_projection
@@ -43,6 +46,7 @@ _CONTEXT_BUCKETS = {
     "PENDING": "pending",
 }
 CI_TIMEOUT = "timed out refreshing CI for approval"
+_COMMENTS_TIMEOUT = 45
 _PR_FIELDS = """
     isDraft headRefName baseRefName baseRefOid headRefOid
 """
@@ -193,7 +197,7 @@ def _origin_matches(target: Target) -> bool:
 
 def _checkout_matches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: str) -> bool:
     return (
-        _local_git("rev-parse", "--abbrev-ref", "HEAD") == state["head_branch"] == pr["headRefName"]
+        _local_git("branch", "--show-current") == state["head_branch"] == pr["headRefName"]
         and _local_git("rev-parse", "HEAD") == reviewed_head == pr["headRefOid"]
         and not _local_git("status", "--porcelain", "--untracked-files=all")
     )
@@ -201,14 +205,30 @@ def _checkout_matches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: 
 
 def _comments(target: Target, author: str) -> dict[str, Any]:
     script = Path(__file__).resolve().with_name("fetch_pr_comments.sh")
+    command = ["bash", str(script), target.owner, target.repo, str(target.number), author]
     try:
-        return json.loads(
-            subprocess.check_output(
-                ["bash", str(script), target.owner, target.repo, str(target.number), author],
+        # own the scratch directory because killing the fetcher bypasses its EXIT trap.
+        with (
+            TemporaryDirectory(prefix="pr-loop-comments-") as scratch,
+            subprocess.Popen(
+                command,
+                stdout=subprocess.PIPE,
                 text=True,
-                timeout=45,
-            )
-        )
+                env={**os.environ, "TMPDIR": scratch},
+                start_new_session=True,
+            ) as child,
+        ):
+            try:
+                output, _ = child.communicate(timeout=_COMMENTS_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                raise
+            if child.returncode:
+                raise subprocess.CalledProcessError(child.returncode, command)
+            return json.loads(output)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         raise SummaryError(f"could not refresh review feedback ({exc})") from exc
 

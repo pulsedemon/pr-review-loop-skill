@@ -6,21 +6,30 @@
 
 Pick any open PR with at least: one resolved review thread, one unresolved inline comment, one issue comment, one review with `state: CHANGES_REQUESTED`, and the loop's own prior summary comment (run the loop once first to plant it).
 
-Capture a baseline:
+For the marker-retention check, use a foreign issue comment, an unresolved
+inline root and a submitted review that each have a reserved marker on the
+first line. Set `FOREIGN_ID`, `ROOT_ID` and `REVIEW_ID` to their REST IDs and
+set `FOREIGN_BODY`, `ROOT_BODY` and `REVIEW_BODY` to their full bodies.
+Confirm an owned marker reply exists under an unresolved root before capturing
+the baseline.
+
+Capture a baseline and its diagnostics:
 
 ```bash
-bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > /tmp/hc.json
+LOOP_ACCOUNT=$(gh api user --jq .login)
+LOOP_DIR=$(git rev-parse --git-path pr-loop)
+bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > /tmp/hc.json 2> /tmp/hc.err
 ```
 
 ## Checks
 
-1. **Owned summaries are filtered.** Read the authenticated login. Skip the
-   marker checks if identity lookup fails. Account ownership and the
+1. **Owned summaries are filtered.** Run checks 1 and 9 with a nonempty
+   `LOOP_ACCOUNT` and no `Retaining marker comments` warning in `/tmp/hc.err`.
+   Capture a new baseline if either identity lookup failed. Account ownership and the
    [complete first-line marker](../../docs/comment-handling.md#fetch-envelope)
    determine which rows are filtered.
 
    ```bash
-   LOOP_ACCOUNT=$(gh api user --jq .login)
    jq -e --arg user "$LOOP_ACCOUNT" --arg marker '<!-- pr-review-loop-summary -->' '
      def marker_line: (.body // "") |
        . == $marker or startswith($marker + "\n") or startswith($marker + "\r\n");
@@ -49,29 +58,40 @@ bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > /tmp/hc.
 
 5. **Panel-only contract: the §4d.0 adversary does NOT receive `human_comments`.** Run the loop and inspect the adversary's prompt input. The five-input list per `docs/adversary.md` should not include `human_comments`. Failing this check means change C5 leaked the block into §4d.0 — fix before merging.
 
-6. **State capture.** After the loop runs one iteration, `.git/pr-loop/state.json` carries `human_comments` on `history[-1]`:
+6. **State capture.** After the loop runs one iteration, state carries
+   `human_comments` on `history[-1]`:
 
    ```bash
-   jq -e '.history[-1].human_comments | type == "object"' .git/pr-loop/state.json
+   jq -e '.history[-1].human_comments | type == "object"' "$LOOP_DIR/state.json"
    ```
 
-7. **Per-iteration metric record carries the three sub-counters.** The latest `iteration` line in `.git/pr-loop/metrics.jsonl` has `n_issue_comments`, `n_review_comments`, `n_reviews`. `n_reviews` excludes empty-body review records:
+7. **Per-iteration metric record carries the three sub-counters.** The latest
+   `iteration` record has `n_issue_comments`, `n_review_comments` and
+   `n_reviews`. `n_reviews` excludes empty-body review records:
 
    ```bash
-   LAST=$(grep '"kind":"iteration"' .git/pr-loop/metrics.jsonl | tail -1)
+   LAST=$(grep '"kind":"iteration"' "$LOOP_DIR/metrics.jsonl" | tail -1)
    echo "$LAST" | jq -e 'has("n_issue_comments") and has("n_review_comments") and has("n_reviews")'
    ```
 
-8. **Failure mode: gh failure produces empty payload + `fetch_error`.** With `gh` missing entirely the script exits 7 (SETUP_ERROR). With `gh` present but a failing API it exits 0 with empty arrays and `fetch_error` set. Confirm whichever path applies.
+8. **Failure behavior.** A missing `gh` exits 7. A failed discussion fetch
+   exits 0 with empty arrays and `fetch_error` set. A failed optional identity
+   lookup exits 0 with the discussion intact and a warning on stderr.
 
 9. **Owned replies are filtered.** Other accounts' comments, inline roots,
    and submitted reviews retain their content when they carry marker text.
 
    ```bash
-   jq -e --arg user "$LOOP_ACCOUNT" --arg marker '<!-- pr-review-loop-reply -->' '
+   jq -e --arg user "$LOOP_ACCOUNT" --arg marker '<!-- pr-review-loop-reply -->' \
+     --arg foreign "$FOREIGN_ID" --arg foreign_body "$FOREIGN_BODY" \
+     --arg root "$ROOT_ID" --arg root_body "$ROOT_BODY" \
+     --arg review "$REVIEW_ID" --arg review_body "$REVIEW_BODY" '
      def marker_line: (.body // "") |
        . == $marker or startswith($marker + "\n") or startswith($marker + "\r\n");
-     all(.issue_comments[], (.review_comments[] | select(.is_thread_root == false));
+     any(.issue_comments[]; .id == $foreign and .body == $foreign_body) and
+     any(.review_comments[]; .id == $root and .is_thread_root and .body == $root_body) and
+     any(.reviews[]; .id == $review and .body == $review_body) and
+     all(.review_comments[] | select(.is_thread_root == false);
        .author != $user or (marker_line | not))
    ' /tmp/hc.json
    ```

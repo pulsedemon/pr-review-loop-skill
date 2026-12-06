@@ -132,7 +132,7 @@ fi
 
 if [[ "$RESUMING" == true ]]; then
   # validate before checkout or pull can hide a moved head.
-  if [[ "$(git rev-parse --abbrev-ref HEAD)" != "$RECORDED_BRANCH" ]]; then
+  if [[ "$(git branch --show-current)" != "$RECORDED_BRANCH" ]]; then
     echo "EXTERNAL_PUSH: current branch differs from the recorded head branch" >&2
     exit 12
   fi
@@ -166,7 +166,7 @@ PR_META=$(gh pr view "$PR" --repo "${OWNER}/${REPO}" --json headRefName,baseRefN
 IFS=$'\t' read -r HEAD_BRANCH BASE_BRANCH <<<"$PR_META"
 
 if [[ "$RESUMING" == true ]]; then
-  CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+  CURRENT_BRANCH=$(git branch --show-current)
   if [[ "$CURRENT_BRANCH" != "$HEAD_BRANCH" ]]; then
     echo "EXTERNAL_PUSH: pr head branch differs from the recorded head branch" >&2
     exit 12
@@ -182,7 +182,7 @@ else
     --pr-number "$PR" --head-branch "$HEAD_BRANCH"
 fi
 
-git fetch origin "$BASE_BRANCH:refs/remotes/origin/${BASE_BRANCH}" --quiet
+git fetch origin "refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" --quiet
 
 echo "Ready in: $(git rev-parse --show-toplevel)"
 echo "Head branch: $HEAD_BRANCH"

@@ -44,10 +44,11 @@ the fetcher applies these rules:
   inline group is linked by REST `pull_request_review_id` before resolved or
   marker filtering, and contains only that user's reserved-marker replies with
   no roots
-- marker filtering applies to issue comments and inline replies from the
-  authenticated account when the marker occupies the entire first line.
-  stored LF and CRLF line endings both delimit that line. review roots and
-  submitted review bodies stay in the envelope
+- marker filtering applies to issue comments with either reserved marker and
+  to inline replies with the reply marker, when the authenticated account
+  owns the comment and the marker occupies the entire first line. stored LF
+  and CRLF line endings both delimit that line. review roots and submitted
+  review bodies stay in the envelope
 - `has_reply` counts raw GraphQL replies before marker filtering
 - an unavailable or failed optional identity lookup preserves the content.
   a discussion-fetch failure still makes the envelope incomplete

@@ -11,11 +11,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Event
+from time import monotonic, sleep
 from unittest.mock import MagicMock
 
 import pr_loop_state
 import pytest
 import summary_comment
+import summary_recovery
 from completion_fixtures import comments
 from pr_loop_state import _publish_pending
 from summary_comment import MARKER, SummaryError
@@ -101,6 +103,9 @@ elif args[0].endswith("/issues/1/comments"):
                 )
             if "feedback_during_lookup" in data:
                 data["feedback"] = data.pop("feedback_during_lookup")
+                remote.write_text(json.dumps(data))
+            if "rollup_during_lookup" in data:
+                data["rollup"] = data.pop("rollup_during_lookup")
                 remote.write_text(json.dumps(data))
         else:
             print(json.dumps(pages))
@@ -491,6 +496,33 @@ def test_recovery_reports_malformed_discussion_state_without_a_traceback(checkou
     assert checkout.remote_data()["writes"] == 0
 
 
+def test_feedback_timeout_stops_the_fetch_child_and_cleans_scratch(tmp_path, monkeypatch):
+    executable = tmp_path / "gh"
+    started = tmp_path / "started"
+    executable.write_text('#!/bin/bash\nprintf "%s\\n" "$$" "$TMPDIR" > "$STARTED"\nexec sleep 4\n')
+    executable.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("STARTED", str(started))
+    monkeypatch.setattr(summary_recovery, "_COMMENTS_TIMEOUT", 1)
+
+    with pytest.raises(SummaryError, match="could not refresh review feedback .* timed out"):
+        summary_recovery._comments(summary_recovery.Target("o", "r", 1), "fixture")
+
+    pid, scratch = started.read_text().splitlines()
+    assert not Path(scratch).exists()
+    deadline = monotonic() + 1
+    while True:
+        process = subprocess.run(
+            ["ps", "-o", "stat=", "-p", pid], capture_output=True, text=True, check=False
+        )
+        assert process.returncode in {0, 1} and not process.stderr
+        state = process.stdout.strip()
+        if not state or state.startswith("Z"):
+            break
+        assert monotonic() < deadline, f"feedback process {pid} survived the timeout"
+        sleep(0.02)
+
+
 @pytest.mark.parametrize("field,suffix", [("branch", "\n"), ("branch", "..next"), ("sha", "\n")])
 def test_history_append_rejects_a_malformed_base_ref(checkout, field, suffix):
     checkout.save_state()
@@ -524,6 +556,13 @@ def test_initial_approval_can_publish_with_the_draft_opt_in(checkout):
     )
     assert checkout.published_body() == summary("CI is green.")
     assert checkout.metrics() == ["SUCCESS"]
+
+
+def test_approval_uses_the_checked_out_branch_even_with_a_same_named_tag(checkout):
+    snapshot = approval_snapshot(checkout)
+    checkout.git("tag", "topic")
+    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 0)
+    assert checkout.published_body() == summary("CI is green.")
 
 
 def test_pending_summary_statuses_match_publication_routes():
@@ -1055,20 +1094,30 @@ def test_ci_lookup_error_routes_to_indeterminate_ci_without_publishing(checkout)
     assert checkout.remote_data()["writes"] == 1
 
 
-def test_replacement_cannot_publish_after_its_ci_evidence_changes(checkout):
+@pytest.mark.parametrize("boundary", ["before_rendered_publish", "during_lookup", "during_replay"])
+def test_replacement_cannot_publish_after_its_ci_evidence_changes(checkout, boundary):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
     expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
     checkout.set_remote(mode="ok", rollup=rollup("FAILURE"))
     result = json.loads(expect(checkout.recover(iteration=1), 0))
     assert result["state"]["pending_summary"]["replacement"]["status"] == "MAX_ITERATIONS"
-    checkout.set_remote(rollup=rollup())
-    assert json.loads(expect(checkout.publish_replacement(result, "CI failed"), 17)) == {
-        "action": "recover"
-    }
-    assert checkout.remote_data()["writes"] == 1
+    generation = result["identity"][-1]
+    if boundary == "during_replay":
+        checkout.set_remote(mode="rejected")
+        expect(checkout.publish_replacement(result, "CI failed"), 16)
+        checkout.set_remote(mode="ok", rollup_during_lookup=rollup())
+        publication = checkout.recover(iteration=1, generation=generation)
+        completed_attempts = 2
+    else:
+        key = "rollup_during_lookup" if boundary == "during_lookup" else "rollup"
+        checkout.set_remote(**{key: rollup()})
+        publication = checkout.publish_replacement(result, "CI failed")
+        completed_attempts = 1
+    assert json.loads(expect(publication, 17)) == {"action": "recover"}
+    assert checkout.remote_data()["writes"] == completed_attempts
     assert "completed_at" not in checkout.saved()
-    expect(checkout.recover(iteration=1, generation=result["identity"][-1]), 0)
+    expect(checkout.recover(iteration=1, generation=generation), 0)
     assert checkout.published_body() == summary("CI is green.")
     assert checkout.metrics() == ["SUCCESS"]
 

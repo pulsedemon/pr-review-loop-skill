@@ -88,6 +88,8 @@ LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
 - `action: "continue"` supplies a new identity and the preserved count. Start
   at Step 2 with that selection. Normal resume refreshes the base ref and
   dispatches a full panel.
+- Exit 17 with `action: "recover"` means the replacement evidence changed
+  during publication. Run recovery again with the retained selection.
 
 Recovery checks checkout safety before replaying a terminal decision. For
 `SUCCESS`, the PR's base branch and commit must match `history[-1].review_base`.

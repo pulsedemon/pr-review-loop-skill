@@ -376,12 +376,14 @@ JSON
 [
   {"id":10,"user":{"login":"alice"},"body":"root","path":"a.ts","line":4,"pull_request_review_id":99,"created_at":"2026-05-16T09:20:00Z"},
   {"id":20,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nUpdated in abc123","path":"a.ts","line":4,"pull_request_review_id":99,"in_reply_to_id":10,"created_at":"2026-05-16T09:30:00Z"},
-  {"id":21,"user":{"login":"alice"},"body":"<!-- pr-review-loop-reply -->\nFollow-up question","path":"a.ts","line":4,"pull_request_review_id":99,"in_reply_to_id":10,"created_at":"2026-05-16T09:40:00Z"}
+  {"id":21,"user":{"login":"alice"},"body":"<!-- pr-review-loop-reply -->\nFollow-up question","path":"a.ts","line":4,"pull_request_review_id":99,"in_reply_to_id":10,"created_at":"2026-05-16T09:40:00Z"},
+  {"id":22,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-summary -->\nEdited feedback","path":"a.ts","line":4,"pull_request_review_id":99,"in_reply_to_id":10,"created_at":"2026-05-16T09:50:00Z"}
 ]
 JSON
   run bash "$SCRIPT" owner repo 1 author
-  jq -e '[.review_comments[].id] == ["10", "21"] and
-    [.review_threads[].replies[].id] == ["21"]' <<<"$output"
+  jq -e '[.review_comments[].id] == ["10", "21", "22"] and
+    [.review_threads[].replies[].id] == ["21", "22"] and
+    .review_threads[0].replies[1].body == "<!-- pr-review-loop-summary -->\nEdited feedback"' <<<"$output"
 }
 
 @test "retains and annotates an empty COMMENTED review created by an owned marker reply" {

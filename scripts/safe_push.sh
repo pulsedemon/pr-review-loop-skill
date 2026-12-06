@@ -35,7 +35,7 @@ for p in "${PROTECTED[@]}"; do
   fi
 done
 
-CURRENT=$(git rev-parse --abbrev-ref HEAD)
+CURRENT=$(git branch --show-current)
 if [[ "$CURRENT" != "$HEAD_BRANCH" ]]; then
   echo "REFUSE: currently on '$CURRENT', expected '$HEAD_BRANCH'." >&2
   exit 11
@@ -44,14 +44,13 @@ fi
 LOCAL_HEAD=$(git rev-parse --verify 'HEAD^{commit}')
 
 # refuse when the remote state cannot be verified.
-if ! git fetch origin "$HEAD_BRANCH" --quiet; then
+if ! git fetch origin "+refs/heads/$HEAD_BRANCH:refs/remotes/origin/$HEAD_BRANCH" --quiet; then
   echo "REFUSE: could not fetch origin/'$HEAD_BRANCH'; remote state unknown." >&2
   exit 12
 fi
 
-REMOTE_HEAD=$(git rev-parse "origin/${HEAD_BRANCH}" 2>/dev/null || echo "")
+REMOTE_HEAD=$(git rev-parse --verify "refs/remotes/origin/$HEAD_BRANCH" 2>/dev/null || echo "")
 
-# An absent remote ref means the branch is gone; pushing would recreate it.
 if [[ -z "$REMOTE_HEAD" ]]; then
   echo "REFUSE: remote '$HEAD_BRANCH' has no head; branch deleted or never pushed." >&2
   exit 12

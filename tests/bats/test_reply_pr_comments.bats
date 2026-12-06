@@ -53,6 +53,9 @@ fi
 
 if [[ "$method" == GET && "$endpoint" == "repos/owner/repo/pulls/1/comments" ]]; then
   [[ ! -f "$SCAN_FAIL" ]] || { echo "scan failed" >&2; exit 1; }
+  if [[ -n "${MOVE_REPLY_BODY:-}" ]]; then
+    mv "$MOVE_REPLY_BODY" "$MOVE_REPLY_BODY.moved"
+  fi
   cat "$REMOTE_COMMENTS"
   exit 0
 fi
@@ -321,6 +324,33 @@ JSON
   printf 'changed text' >> "$BODY"
   run bash "$SCRIPT" owner repo 1 10 "$BODY"
   [[ "$status" -eq 2 && ! -s "$MUTATION_LOG" ]]
+}
+
+@test "the exact reply snapshot survives the body file moving during the scan" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nstored reply\n","in_reply_to_id":10}]]
+JSON
+  printf '<!-- pr-review-loop-reply -->\nstored reply\n' > "$BODY"
+  MOVE_REPLY_BODY="$BODY" run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [[ "$status" -eq 0 && -f "$BODY.moved" && ! -s "$MUTATION_LOG" ]]
+}
+
+@test "a reply read or comparison parse failure is reported without writing" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nstored reply","in_reply_to_id":10}]]
+JSON
+  export REAL_REPLY_JQ
+  REAL_REPLY_JQ=$(command -v jq)
+  stub_cmd jq '
+    case "$*" in
+      *"map({id, body, html_url})"*|*".[0].body == "*) echo "fixture parse failed" >&2; exit 4 ;;
+    esac
+    exec "$REAL_REPLY_JQ" "$@"
+  '
+  run bash "$SCRIPT" --print-existing owner repo 1 10
+  [[ "$status" -eq 1 && "$output" == *"owned marker reply parse failed: fixture parse failed"* ]]
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [[ "$status" -eq 1 && "$output" == *"comparison failed: fixture parse failed"* && ! -s "$MUTATION_LOG" ]]
 }
 
 @test "a marker on the root itself is never selected as the PATCH target" {

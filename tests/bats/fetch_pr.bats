@@ -360,7 +360,7 @@ prepare_resume() {
   LOOP_IDENTITY='["owner","repo",1,"successor"]' LOOP_ITERATION=0 \
     run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 0 && "$output" == *"Force full panel: true"* ]]
-  grep -Fxq 'git fetch origin main:refs/remotes/origin/main --quiet' "$FETCH_TEST_TRACE"
+  grep -Fxq 'git fetch origin refs/heads/main:refs/remotes/origin/main --quiet' "$FETCH_TEST_TRACE"
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 
@@ -391,6 +391,21 @@ prepare_resume() {
   LOOP_IDENTITY="$identity" LOOP_ITERATION="$completed" run bash "${SCRIPTS}/state_init.sh" owner repo 1
   [[ "$status" -eq 0 && "$output" == *"Loop iteration: 1"* ]]
   cmp .git/selected .git/pr-loop/state.json
+}
+
+@test "fresh setup and resume identify the checked out branch when a tag shares its name" {
+  prepare_resume
+  git tag feature
+  export FETCH_TEST_TRACE="${BATS_TEST_TMPDIR}/trace"
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 0 && "$output" == *"resuming 'feature'"* ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+
+  rm .git/pr-loop/state.json
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 0 && "$output" == *"Already on 'feature'"* ]]
+  [[ "$(cat "$FETCH_TEST_ACTIONS")" == pull ]]
+  grep -Fxq 'git pull --ff-only origin refs/heads/feature' "$FETCH_TEST_TRACE"
 }
 
 @test "resume accepts the exact pull ref when a suffix match appears first" {

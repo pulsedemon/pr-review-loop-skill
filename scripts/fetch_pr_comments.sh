@@ -226,8 +226,9 @@ FIRST_LINE_MARKER_DEF='
 '
 # shellcheck disable=SC2016
 LOOP_MARKER_DEF="$FIRST_LINE_MARKER_DEF"'
-  def loop_marker: marker_on_first_line($sm) or marker_on_first_line($rm);
-  def owned_marker: ($user != "" and .author == $user and loop_marker);
+  def issue_marker: marker_on_first_line($sm) or marker_on_first_line($rm);
+  def owned_by_account: $user != "" and .author == $user;
+  def owned_reply: owned_by_account and marker_on_first_line($rm);
 '
 
 # input shape is `[[page1...], [page2...]]` from gh api --paginate --slurp;
@@ -273,7 +274,7 @@ fi
 CURRENT_USER=''
 if printf '%s\n' "$ISSUE" "$ALL_RCMT" | jq -se \
   --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" --arg user '' "$LOOP_MARKER_DEF"'
-    any(.[0][]; loop_marker) or any(.[1][]; .in_reply_to_id != null and loop_marker)
+    any(.[0][]; issue_marker) or any(.[1][]; .in_reply_to_id != null and marker_on_first_line($rm))
   ' >/dev/null; then
   if ! CURRENT_USER=$(
     gh api user \
@@ -286,13 +287,13 @@ if printf '%s\n' "$ISSUE" "$ALL_RCMT" | jq -se \
   fi
 fi
 ISSUE=$(printf '%s' "$ISSUE" | jq --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" \
-  --arg user "$CURRENT_USER" "$LOOP_MARKER_DEF"'map(select(owned_marker | not))')
+  --arg user "$CURRENT_USER" "$LOOP_MARKER_DEF"'map(select((owned_by_account and issue_marker) | not))')
 RCMT=$(printf '%s\n' "$ALL_RCMT" "$RESOLVED_MAP" | jq -s \
   --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" --arg user "$CURRENT_USER" "$LOOP_MARKER_DEF"'
   .[0] as $comments |
   .[1] as $resolved |
   [$comments[] | select(($resolved[.id] // false) | not) |
-    select(.is_thread_root or (owned_marker | not))]
+    select(.is_thread_root or (owned_reply | not))]
 ')
 if ! printf '%s\n' "$THREADS_RAW" "$ALL_RCMT" | jq -se '
   .[0] as $threads |
@@ -311,7 +312,7 @@ THREADS=$(printf '%s\n' "$THREADS_RAW" "$ALL_RCMT" | jq -s \
   [$threads[] |
     (.comments.nodes[0].databaseId | tostring) as $root |
     ([.comments.nodes[1:][] | .databaseId | tostring] |
-      map($by_id[.] | select(owned_marker | not))) as $replies |
+      map($by_id[.] | select(owned_reply | not))) as $replies |
     {thread_id: .id, is_resolved: .isResolved,
      comment_ids: [.comments.nodes[].databaseId | tostring],
      root_comment_id: $root, root_comment: $by_id[$root],

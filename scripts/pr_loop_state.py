@@ -1567,9 +1567,9 @@ def _print_loop_identity(state: dict[str, Any]) -> int:
 
 
 def _current_branch() -> str:
-    return subprocess.check_output(
-        ["git", "rev-parse", "--abbrev-ref", "HEAD"], text=True
-    ).removesuffix("\n")
+    return subprocess.check_output(["git", "branch", "--show-current"], text=True).removesuffix(
+        "\n"
+    )
 
 
 def _require_checkout(branch: str, expected_head: str) -> None:
@@ -1593,7 +1593,7 @@ def _checkout_fresh_loop(args: argparse.Namespace) -> int:
             command = ["gh", "pr", "checkout", str(args.pr_number), "--repo", args.repository]
         else:
             print(f"Already on '{branch}'; fast-forwarding from origin...", flush=True)
-            command = ["git", "pull", "--ff-only", "origin", args.head_branch]
+            command = ["git", "pull", "--ff-only", "origin", f"refs/heads/{args.head_branch}"]
         return subprocess.call(command)
 
 
@@ -1666,10 +1666,6 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
     if replacement is not None:
         if "body" in replacement or replacement["status"] != status:
             raise LoopConflict("the rendered replacement summary changed")
-        observed = _recovery_observation(state, args.allow_draft, final=True)
-        if _replacement_facts(observed) != replacement:
-            print_json({"action": "recover"})
-            return 17
         replacement["body"] = body
     else:
         state["pending_summary"] = {"status": status, "body": body}
@@ -1711,6 +1707,10 @@ def _reconcile_pending(path: str, state: dict[str, Any]) -> None:
     write_state_file(path, state)
 
 
+class SummaryNeedsRecovery(Exception):
+    pass
+
+
 def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> None:
     target = _summary_target(state)
     pending = state["pending_summary"]
@@ -1720,6 +1720,11 @@ def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> Non
     comment = find_summary(target, actor)
     if publication["status"] == "SUCCESS":
         verify_approval_publication(target, state, body, allow_draft)
+    elif "replacement" in pending:
+        observed = _recovery_observation(state, allow_draft, final=True)
+        expected = {key: value for key, value in publication.items() if key != "body"}
+        if _replacement_facts(observed) != expected:
+            raise SummaryNeedsRecovery
     if comment is not None and without_attempt_marker(comment["body"]) == body:
         return
     identifier = comment["id"] if comment is not None else None
@@ -2110,6 +2115,9 @@ def _main(argv: list[str] | None = None) -> int:
             if args.command == "start-loop":
                 return 5
         return 2
+    except SummaryNeedsRecovery:
+        print_json({"action": "recover"})
+        return 17
     except SummaryError as exc:
         print(f"pr_summary: {exc}", file=sys.stderr)
         return 16
