@@ -61,6 +61,8 @@ if args[0] == "graphql":
             state["pending_summary"] = data.pop("pending_during_read")
             state_path.write_text(json.dumps(state))
             remote.write_text(json.dumps(data))
+        if include_ci and data.get("ci_error") == "per_request":
+            sys.exit(f"CI lookup failed (request {os.urandom(4).hex()})")
         if include_ci and data.get("ci_error"):
             sys.exit("CI lookup failed")
         if include_ci and data.get("rollups"):
@@ -1745,6 +1747,30 @@ def test_ci_lookup_error_routes_to_indeterminate_ci_without_publishing(checkout)
     assert replacement["status"] == "CI_STUCK"
     assert replacement["ci"] == "indeterminate"
     assert checkout.remote_data()["writes"] == 1
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_a_request_specific_ci_error_still_publishes_its_replacement(checkout, retry):
+    snapshot = approval_snapshot(checkout)
+    checkout.set_remote(mode="rejected", rollup=rollup())
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
+    checkout.set_remote(mode="ok", ci_error="per_request")
+    result = json.loads(expect(checkout.recover(iteration=1), 0))
+    assert result["state"]["pending_summary"]["replacement"]["status"] == "CI_STUCK"
+    if retry:
+        checkout.set_remote(mode="rejected")
+        expect(checkout.publish_replacement(result, "CI could not be read"), 16)
+        checkout.set_remote(mode="ok")
+        expect(checkout.recover(iteration=1, generation=result["identity"][-1]), 0)
+    else:
+        expect(checkout.publish_replacement(result, "CI could not be read"), 0)
+    assert checkout.published_body() == summary("CI could not be read")
+    assert checkout.metrics() == ["CI_STUCK"]
 
 
 @pytest.mark.parametrize("boundary", ["before_rendered_publish", "during_lookup", "during_replay"])

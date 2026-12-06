@@ -76,7 +76,8 @@ set -eu
 } 2> "$COMMENT_DIAGNOSTIC"
 ```
 
-Exit 15 ends locally if the selected loop or iteration changed.
+Exit 15 ends locally if the selected loop or iteration changed, another invocation holds the
+iteration reservation, or a summary is pending.
 
 consume `continue_full_panel` before panel dispatch. when true, skip delta
 selection and run the full panel for the current iteration.

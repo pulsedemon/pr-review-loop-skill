@@ -5,6 +5,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -271,7 +272,9 @@ def _approval_pr(target: Target) -> tuple[dict[str, Any], str | None]:
     try:
         return _read_pr(target, include_ci=True), None
     except SummaryError as exc:
-        return _read_pr(target, include_ci=False), str(exc)
+        # recovery compares reasons across observations, so request-specific text goes to stderr.
+        print(f"summary_recovery: {exc}", file=sys.stderr)
+        return _read_pr(target, include_ci=False), "could not read CI for the reviewed commit"
 
 
 def _review_base(pr: dict[str, Any]) -> dict[str, str]:
@@ -283,9 +286,10 @@ def approval_change(
 ) -> str | None:
     """Return why fresh evidence no longer admits this approval body, or None.
 
-    A failed CI query returns its reason, and recovery observes CI again before choosing a
-    terminal status. An unusable CI rollup and other failed GitHub or checkout reads raise
-    SummaryError. An unreadable reviewer schema raises StateValidationError.
+    A failed CI query returns its reason when the PR metadata still reads, unless a
+    higher-priority change such as a moved base is found first. Recovery observes CI again
+    before choosing a terminal status. An unusable CI rollup and other failed GitHub or checkout
+    reads raise SummaryError. An unreadable reviewer schema raises StateValidationError.
     """
     entry = state["history"][-1]
     result = observe_recovery(target, state, entry["head_sha_before"], allow_draft, final=True)
