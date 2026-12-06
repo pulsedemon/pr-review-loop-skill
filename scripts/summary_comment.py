@@ -46,31 +46,56 @@ def _stop_for(signum: int) -> None:
     raise SystemExit(128 + signum)
 
 
-@contextmanager
-def held_stop_signals() -> Iterator[Callable[[], None]]:
-    """Hold SIGINT and SIGTERM until the yielded arm() runs inside the child's cleanup.
+class StopSignals:
+    """SIGINT and SIGTERM handling that cannot strand a child process.
 
-    Each held or later signal then raises KeyboardInterrupt or SystemExit, so the caller
-    can stop its child before unwinding. A no-op off the main thread, where signals never land.
+    Signals are held until arm(kill) runs. After that, the first one kills the child,
+    holds any later ones and raises KeyboardInterrupt or SystemExit.
+    """
+
+    def __init__(self, active: bool) -> None:
+        self.active = active
+        self.received: list[int] = []
+
+    def hold(self) -> None:
+        if self.active:
+            for signum in _STOP_SIGNALS:
+                signal.signal(signum, lambda n, _: self.received.append(n))
+
+    def arm(self, kill: Callable[[], None]) -> None:
+        def stop(signum: int, _frame: object) -> None:
+            self.hold()
+            kill()
+            _stop_for(signum)
+
+        if self.active:
+            for signum in _STOP_SIGNALS:
+                signal.signal(signum, stop)
+            if self.received:
+                stop(self.received[0], None)
+
+
+_STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
+
+
+@contextmanager
+def held_stop_signals() -> Iterator[StopSignals]:
+    """Hold stop signals for a child's lifetime; signals only reach the main thread.
+
+    A signal held through a failed launch still stops the caller, except a definitive
+    MutationRejected, which the caller must see to clear its saved write attempt.
     """
     if threading.current_thread() is not threading.main_thread():
-        yield lambda: None
+        yield StopSignals(active=False)
         return
-    received: list[int] = []
-    stops = (signal.SIGINT, signal.SIGTERM)
-    previous = {signum: signal.signal(signum, lambda n, _: received.append(n)) for signum in stops}
-
-    def arm() -> None:
-        for signum in stops:
-            signal.signal(signum, lambda n, _: _stop_for(n))
-        if received:
-            _stop_for(received[0])
-
+    previous = {signum: signal.getsignal(signum) for signum in _STOP_SIGNALS}
+    signals = StopSignals(active=True)
+    signals.hold()
     try:
-        yield arm
-    except Exception:
-        if received:
-            _stop_for(received[0])
+        yield signals
+    except Exception as exc:
+        if signals.received and not isinstance(exc, MutationRejected):
+            _stop_for(signals.received[0])
         raise
     finally:
         for signum, handler in previous.items():
@@ -78,13 +103,11 @@ def held_stop_signals() -> Iterator[Callable[[], None]]:
 
 
 def _gh(*args: str, body: str | None = None) -> subprocess.CompletedProcess[str]:
-    with held_stop_signals() as arm:
-        return _run_gh(arm, *args, body=body)
+    with held_stop_signals() as signals:
+        return _run_gh(signals, *args, body=body)
 
 
-def _run_gh(
-    arm: Callable[[], None], *args: str, body: str | None
-) -> subprocess.CompletedProcess[str]:
+def _run_gh(signals: StopSignals, *args: str, body: str | None) -> subprocess.CompletedProcess[str]:
     command = ["gh", "api", *args]
     try:
         child = subprocess.Popen(
@@ -107,13 +130,13 @@ def _run_gh(
         raise MutationRejected(f"GitHub CLI did not start ({exc})") from exc
     with child:
         try:
-            arm()
+            signals.arm(child.kill)
             output, error = child.communicate(body, timeout=30)
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except BaseException as exc:
+            signals.hold()
             child.kill()
-            raise SummaryError(f"GitHub request did not finish ({exc})") from exc
-        except BaseException:
-            child.kill()
+            if isinstance(exc, (OSError, subprocess.TimeoutExpired)):
+                raise SummaryError(f"GitHub request did not finish ({exc})") from exc
             raise
     return subprocess.CompletedProcess(command, child.returncode, output, error)
 

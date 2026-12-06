@@ -554,7 +554,15 @@ def test_recovery_reports_malformed_discussion_state_without_a_traceback(checkou
 
 
 @pytest.mark.parametrize(
-    "stop", ["timeout", "interrupt", "terminate", "terminate_on_launch", "interrupt_on_launch"]
+    "stop",
+    [
+        "timeout",
+        "interrupt",
+        "terminate",
+        "terminate_on_launch",
+        "interrupt_on_launch",
+        "interrupt_during_cleanup",
+    ],
 )
 def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(tmp_path, monkeypatch, stop):
     executable = tmp_path / "gh"
@@ -568,6 +576,7 @@ def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(tmp_path, mo
     monkeypatch.setenv("STARTED", str(started))
     communicate = subprocess.Popen.communicate
     execute_child = subprocess.Popen._execute_child
+    killpg = os.killpg
 
     def wait_for_start():
         start_deadline = monotonic() + 4
@@ -584,9 +593,13 @@ def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(tmp_path, mo
         wait_for_start()
         if stop == "interrupt":
             raise KeyboardInterrupt
-        if stop == "terminate":
+        if stop in {"terminate", "interrupt_during_cleanup"}:
             os.kill(os.getpid(), signal.SIGTERM)
         return communicate(child, timeout=min(timeout, 0.1))
+
+    def interrupt_then_killpg(pid, signum):
+        os.kill(os.getpid(), signal.SIGINT)
+        return killpg(pid, signum)
 
     stopping_error = {
         "timeout": SummaryError,
@@ -594,6 +607,7 @@ def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(tmp_path, mo
         "terminate": SystemExit,
         "terminate_on_launch": SystemExit,
         "interrupt_on_launch": KeyboardInterrupt,
+        "interrupt_during_cleanup": SystemExit,
     }[stop]
     handler = signal.getsignal(signal.SIGTERM)
     started_at = monotonic()
@@ -601,11 +615,13 @@ def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(tmp_path, mo
         patch.setattr(subprocess.Popen, "communicate", stop_after_start)
         if stop.endswith("_on_launch"):
             patch.setattr(subprocess.Popen, "_execute_child", signal_on_launch)
+        if stop == "interrupt_during_cleanup":
+            patch.setattr(summary_recovery.os, "killpg", interrupt_then_killpg)
         with pytest.raises(stopping_error) as result:
             summary_recovery._comments(summary_recovery.Target("o", "r", 1), "fixture")
     if stop == "timeout":
         assert "timed out" in str(result.value)
-    if stop.startswith("terminate"):
+    if stopping_error is SystemExit:
         assert result.value.code == 128 + signal.SIGTERM
         assert signal.getsignal(signal.SIGTERM) is handler
     assert monotonic() - started_at < 8, "feedback stopped only after the child exited naturally"
@@ -625,8 +641,18 @@ def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(tmp_path, mo
         sleep(0.02)
 
 
-@pytest.mark.parametrize("stop", ["interrupt", "interrupt_on_launch", "terminate_on_launch"])
-def test_stopping_a_github_request_stops_its_child(tmp_path, monkeypatch, stop):
+@pytest.mark.parametrize(
+    ("stop", "expected"),
+    [
+        ("interrupt", KeyboardInterrupt),
+        ("interrupt_on_launch", KeyboardInterrupt),
+        ("terminate_on_launch", SystemExit),
+        ("interrupt_while_running", KeyboardInterrupt),
+        ("terminate_while_running", SystemExit),
+        ("interrupt_during_cleanup", SystemExit),
+    ],
+)
+def test_stopping_a_github_request_stops_its_child(tmp_path, monkeypatch, stop, expected):
     started = tmp_path / "started"
     executable = tmp_path / "gh"
     executable.write_text('#!/bin/bash\necho "$$" > "$STARTED"\nexec sleep 12\n')
@@ -635,6 +661,8 @@ def test_stopping_a_github_request_stops_its_child(tmp_path, monkeypatch, stop):
     monkeypatch.setenv("STARTED", str(started))
 
     execute_child = subprocess.Popen._execute_child
+    communicate = subprocess.Popen.communicate
+    kill = subprocess.Popen.kill
 
     def wait_for_start():
         deadline = monotonic() + 4
@@ -651,12 +679,26 @@ def test_stopping_a_github_request_stops_its_child(tmp_path, monkeypatch, stop):
         wait_for_start()
         os.kill(os.getpid(), signal.SIGTERM if stop == "terminate_on_launch" else signal.SIGINT)
 
+    def signal_while_running(child, *args, **kwargs):
+        wait_for_start()
+        running = signal.SIGINT if stop == "interrupt_while_running" else signal.SIGTERM
+        os.kill(os.getpid(), running)
+        return communicate(child, *args, **kwargs)
+
+    def interrupt_then_kill(child):
+        os.kill(os.getpid(), signal.SIGINT)
+        return kill(child)
+
     with monkeypatch.context() as patch:
         if stop == "interrupt":
             patch.setattr(subprocess.Popen, "communicate", interrupt_after_start)
-        else:
+        elif stop.endswith("_on_launch"):
             patch.setattr(subprocess.Popen, "_execute_child", signal_on_launch)
-        with pytest.raises(SystemExit if stop == "terminate_on_launch" else KeyboardInterrupt):
+        else:
+            patch.setattr(subprocess.Popen, "communicate", signal_while_running)
+            if stop == "interrupt_during_cleanup":
+                patch.setattr(subprocess.Popen, "kill", interrupt_then_kill)
+        with pytest.raises(expected):
             summary_comment.github_json("user")
     process = subprocess.run(
         ["ps", "-o", "stat=", "-p", started.read_text().strip()],
@@ -665,6 +707,34 @@ def test_stopping_a_github_request_stops_its_child(tmp_path, monkeypatch, stop):
         check=False,
     )
     assert process.stdout.strip() in {"", "Z"}, "GitHub CLI survived the interrupt"
+
+
+def test_an_armed_stop_signal_kills_first_and_holds_a_second_signal():
+    kills = []
+
+    def kill():
+        kills.append("kill")
+        os.kill(os.getpid(), signal.SIGINT)
+
+    with pytest.raises(SystemExit) as result, summary_comment.held_stop_signals() as signals:
+        signals.arm(kill)
+        os.kill(os.getpid(), signal.SIGTERM)
+        sleep(1)
+    assert result.value.code == 128 + signal.SIGTERM
+    assert kills == ["kill"]
+
+
+def test_a_held_stop_signal_keeps_a_rejected_write_launch_clearable(monkeypatch):
+    def fail_after_signal(child, *args, **kwargs):
+        os.kill(os.getpid(), signal.SIGTERM)
+        raise OSError(errno.EAGAIN, "no processes")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess.Popen, "_execute_child", fail_after_signal)
+        with pytest.raises(summary_comment.MutationRejected):
+            summary_comment.write_summary(
+                summary_recovery.Target("o", "r", 1), "fixture", None, summary("body")
+            )
 
 
 def test_a_stop_signal_held_through_a_failed_launch_still_stops(monkeypatch):

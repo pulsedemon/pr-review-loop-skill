@@ -208,10 +208,25 @@ EOF
   grep -Fq 'Pass `--allow-draft` on the initial publication when the invocation permits drafts.' <<<"$summary"
   local recipe
   recipe=$(read_markdown_bash "$SUMMARY_DOC" "## Terminal metric write (mandatory)")
-  [[ "$recipe" == 'LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
-  LOOP_RESERVATION="${LOOP_RESERVATION:-}" TERMINAL_STATUS=<status> \
-  bash "$SKILL_ROOT/scripts/write_terminal_metric.sh" \
-  --summary-body "$SUMMARY_BODY" --summary-state "$SUMMARY_STATE"' ]]
+  local stub_root="${BATS_TEST_TMPDIR}/recipe-root" received="${BATS_TEST_TMPDIR}/recipe-received"
+  mkdir -p "${stub_root}/scripts"
+  cat >"${stub_root}/scripts/write_terminal_metric.sh" <<'STUB'
+printf '%s\n' "$LOOP_IDENTITY" "$LOOP_ITERATION" "$LOOP_RESERVATION" "$TERMINAL_STATUS" "$@" >"$RECEIVED"
+STUB
+  # unexported, so only the recipe's own assignments can hand these to the helper.
+  run env -i PATH="$PATH" RECEIVED="$received" SKILL_ROOT="$stub_root" bash -c '
+    LOOP_IDENTITY="[\"o\",\"r\",1,\"gen\"]" LOOP_ITERATION=4 LOOP_RESERVATION=token
+    SUMMARY_BODY=/body.md SUMMARY_STATE=/state.json
+    eval "$1"' _ "${recipe//<status>/NO_PROGRESS}"
+  [[ "$status" -eq 0 ]]
+  [[ "$(cat "$received")" == '["o","r",1,"gen"]
+4
+token
+NO_PROGRESS
+--summary-body
+/body.md
+--summary-state
+/state.json' ]]
   [[ "$routing" == 'No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return.' ]]
   grep -Fxq -- '- **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.' <<<"$validation"
   grep -Fq 'If any command fails, pass its exit code and captured stderr to Step 5 and exit `SETUP_ERROR` before using the result.' <<<"$resynthesis"

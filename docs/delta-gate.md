@@ -21,6 +21,9 @@ the only LLM work added is the gate pre-pass subagents.
 
 ## §4a.1: delta-gate pre-pass (iterations ≥ 2, `delta_gate=true`)
 
+Skip the pre-pass and run the full panel for the iteration Step 2 reports with
+`Force full panel: true`.
+
 1. **Compute the delta.** `git diff <prev.head_sha_before>..<prev.head_sha_after>`
    where `prev` is the guarded `.previous_entry` from [§4a](../SKILL.md#4a-gather-context-for-this-iteration). SKILL.md §4g commits exactly once per
    iteration and `safe_push.sh` refuses force-pushes, so the two SHAs bracket

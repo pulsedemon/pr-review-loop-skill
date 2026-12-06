@@ -205,8 +205,8 @@ def _checkout_matches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: 
 def _comments(target: Target, author: str) -> dict[str, Any]:
     script = Path(__file__).resolve().with_name("fetch_pr_comments.sh")
     command = ["bash", str(script), target.owner, target.repo, str(target.number), author]
-    # the fetcher runs in its own session, so a stop signal must unwind here to kill it.
-    with held_stop_signals() as arm:
+    # the fetcher runs in its own session, so a stop signal must kill its group here.
+    with held_stop_signals() as signals:
         try:
             # own the scratch directory because killing the fetcher bypasses its EXIT trap.
             with (
@@ -219,14 +219,20 @@ def _comments(target: Target, author: str) -> dict[str, Any]:
                     start_new_session=True,
                 ) as child,
             ):
-                try:
-                    arm()
-                    output, _ = child.communicate(timeout=45)
-                except BaseException:
+
+                def kill() -> None:
+                    # macOS reports EPERM for a group whose members have all exited.
                     try:
                         os.killpg(child.pid, signal.SIGKILL)
-                    except ProcessLookupError:
+                    except (ProcessLookupError, PermissionError):
                         pass
+
+                try:
+                    signals.arm(kill)
+                    output, _ = child.communicate(timeout=45)
+                except BaseException:
+                    signals.hold()
+                    kill()
                     raise
                 if child.returncode:
                     raise subprocess.CalledProcessError(child.returncode, command)
@@ -259,7 +265,8 @@ def approval_change(
 ) -> str | None:
     """Return why fresh evidence no longer admits this approval body, or None.
 
-    A failed CI read is a change (CI_STUCK). Other failed reads raise SummaryError.
+    A failed CI query is a change (CI_STUCK). An unusable CI rollup and other failed reads
+    raise SummaryError.
     """
     entry = state["history"][-1]
     result = observe_recovery(target, state, entry["head_sha_before"], allow_draft, final=True)
