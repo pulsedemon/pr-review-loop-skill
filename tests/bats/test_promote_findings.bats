@@ -1465,15 +1465,49 @@ validate_history_field("demoted", json.load(sys.stdin), "demoted")' "$SCRIPTS"
   jq -e '(.demoted | map(.reason) | sort) == ["loop_written_test", "not_a_problem"]' <<<"$output"
 }
 
-@test "test-path classifier matches test directories and names, not substrings or specs dirs" {
+@test "test-path classifier matches test directories and code names, not substrings or contracts" {
   run python3 -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 from promote_findings import is_test_path
-hits = ["tests/scenarios/a.md", "scripts/tests/test_a.py", "src/a.test.ts", "a.bats", "spec/a_spec.rb"]
-misses = ["latest/a.py", "src/contest.py", "docs/specs/a.md"]
+hits = ["tests/scenarios/a.md", "scripts/tests/test_a.py", "src/a.test.ts", "a.bats",
+        "spec/models/user_spec.rb", "src/a.spec.ts"]
+misses = ["latest/a.py", "src/contest.py", "docs/specs/a.md", "api/openapi.spec.yaml",
+          "spec/protocol.md"]
 bad = [p for p in hits if not is_test_path(p)] + [p for p in misses if is_test_path(p)]
 print(bad)
 sys.exit(1 if bad else 0)' "$SCRIPTS"
   [[ "$status" -eq 0 ]]
+}
+
+@test "loop-written test line: a security finding stays a blocker" {
+  loop_fixture
+  run promote "$(loop_input "[$(finding blocker tests/x.bats 4 | jq '.reviewer="security" | .source_reviewers=["security"]')]")"
+  [[ "$status" -eq 0 ]]
+  jq -e '(.blockers | length) == 1 and .demoted == []' <<<"$output"
+}
+
+@test "loop-written test line: a path outside the repository stays a blocker without exiting" {
+  loop_fixture
+  run promote "$(loop_input "[$(finding blocker ../other/tests/a_test.go 1), $(finding blocker /etc/tests/a.py 1)]")"
+  [[ "$status" -eq 0 ]]
+  jq -e '(.blockers | length) == 2 and .demoted == []' <<<"$output"
+}
+
+@test "loop-written test line: a global blame ignore-revs file the repo lacks does not stop synthesis" {
+  loop_fixture
+  printf '[blame]\n\tignoreRevsFile = .git-blame-ignore-revs\n' > "${BATS_TEST_TMPDIR}/gitconfig"
+  GIT_CONFIG_GLOBAL="${BATS_TEST_TMPDIR}/gitconfig" run promote "$(loop_input "[$(finding blocker tests/x.bats 4)]")"
+  [[ "$status" -eq 0 ]]
+  jq -e '.blockers == [] and (.demoted | length) == 1' <<<"$output"
+}
+
+@test "loop-written test line: paths resolve from the repository root, not the working directory" {
+  loop_fixture
+  local input
+  input=$(loop_input "[$(finding blocker tests/x.bats 4)]")
+  cd src
+  run promote "$input"
+  [[ "$status" -eq 0 ]]
+  jq -e '.blockers == [] and (.demoted | length) == 1' <<<"$output"
 }

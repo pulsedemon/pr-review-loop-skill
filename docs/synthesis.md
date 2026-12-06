@@ -59,11 +59,12 @@ Multi-source counting is **per-iteration**: `promote_findings.py` counts `source
 
 ## Loop-written test lines
 
-Before any promotion path, `partition()` holds an in-scope `blocker` or `suggestion` below blocker when all three hold:
+Before any promotion path, `partition()` holds an in-scope `blocker` or `suggestion` below blocker when all four hold:
 
-- its `file` is a test path: a segment equal to `test`, `tests`, `spec` or `__tests__`, or a basename matching `test_*`, `*_test.*`, `*.test.*`, `*.spec.*`, `*_spec.*` or `*.bats`;
+- its `file` is a test path inside the repository: a segment equal to `test`, `tests` or `__tests__`, or a basename matching `test_*`, `*_test.*`, `*.test.*`, `*.spec.<js|jsx|ts|tsx|mjs|cjs>`, `*_spec.rb` or `*.bats`;
 - `git blame` at `reviewed_head` attributes its exact `line` to one of `loop_commits`, the `head_sha_after` of each iteration that committed. An author commit made between two loop commits does not count. A line past the end of the file, or a file missing at `reviewed_head`, does not qualify;
-- it carries no `move_a1_pattern`. A vacuous assertion is the case where a loop fix ships with no working test, so it stays a blocker.
+- it carries no `move_a1_pattern`. A vacuous assertion is the case where a loop fix ships with no working test, so it stays a blocker;
+- no `security` reviewer raised it. A secret or unsafe command in a test file is a defect, not a test-strength gap.
 
 A finding needs a `reviewer` or a `source_reviewers` entry to qualify. A demoted blocker moves to `suggestions[]` with `severity: "suggestion"`. A suggestion stays a suggestion and skips every promotion path. Each gets one `demoted` record with `reason: "loop_written_test"`. Later panels see it as context only, and the rule re-decides the partition every iteration.
 

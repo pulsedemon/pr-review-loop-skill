@@ -70,8 +70,11 @@ from pr_loop_state import (
 _MAX_EVIDENCE_FILE_BYTES = 5 * 1024 * 1024
 
 _LOOP_TEST_REASON = "loop_written_test"
-_TEST_DIRS = frozenset({"test", "tests", "spec", "__tests__"})
-_TEST_NAME = re.compile(r"test_.*|.*_test\..*|.*\.test\..*|.*\.spec\..*|.*_spec\..*|.*\.bats")
+_TEST_DIRS = frozenset({"test", "tests", "__tests__"})
+# `.spec.` and `_spec.` only as test code; `openapi.spec.yaml` or `spec/protocol.md` are contracts.
+_TEST_NAME = re.compile(
+    r"test_.*|.*_test\..*|.*\.test\..*|.*\.spec\.(js|jsx|ts|tsx|mjs|cjs)|.*_spec\.rb|.*\.bats"
+)
 _SHA = re.compile(r"[0-9a-fA-F]{7,64}")
 _BLAME_HEADER = re.compile(r"[0-9a-f]{40,64} \d+ (\d+)")
 
@@ -269,9 +272,9 @@ def _solo_adversary_eligible(f: dict, solo_promotion: bool, demoted: list) -> bo
     return True
 
 
-def _git(*args: str) -> str:
+def _git(*args: str, env=None) -> str:
     try:
-        done = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+        done = subprocess.run(["git", *args], capture_output=True, text=True, check=False, env=env)
     except OSError as e:
         _die(f"cannot run git: {e}")
     if done.returncode != 0:
@@ -286,20 +289,27 @@ def _resolve_commit(sha, label: str) -> str:
 
 
 def _loop_lines_from_git(loop_commits: list, reviewed_head):
-    """Build `(file, line) -> bool`: true when blame at reviewed_head names a loop commit."""
+    """build `(file, line) -> bool`: true when blame at reviewed_head names a loop commit."""
     if not loop_commits:
         return lambda file_, line: False
     loop = {_resolve_commit(c, f"loop_commits[{i}]") for i, c in enumerate(loop_commits)}
     head = _resolve_commit(reviewed_head, "reviewed_head")
+    top = _git("rev-parse", "--show-toplevel").strip()
+    git = ("-C", top, "--literal-pathspecs")
+    # a global blame.ignoreRevsFile naming a file this repo lacks makes blame exit 128, and no
+    # flag clears it; safe.directory restores the trust the dropped global config granted.
+    blame_env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    blame = (*git, "-c", f"safe.directory={top}", "blame", "--porcelain", head, "--")
     blamed: dict = {}
 
     def authors(file_: str) -> dict:
         if file_ not in blamed:
-            # blame exits nonzero for a path missing at head; such a finding is not eligible.
-            object_type = _git("ls-tree", head, "--", file_).split(maxsplit=2)[1:2]
             by_line: dict = {}
-            if object_type == ["blob"]:
-                for row in _git("blame", "--porcelain", head, "--", file_).splitlines():
+            # reviewer paths are untrusted; one outside the repo or missing at head is not eligible.
+            inside = not os.path.isabs(file_) and os.path.normpath(file_).split(os.sep)[0] != ".."
+            listing = _git(*git, "ls-tree", head, "--", file_) if inside else ""
+            if listing.split(maxsplit=2)[1:2] == ["blob"]:
+                for row in _git(*blame, file_, env=blame_env).splitlines():
                     if m := _BLAME_HEADER.match(row):
                         by_line[int(m.group(1))] = row.split(" ", 1)[0]
             blamed[file_] = by_line
@@ -309,8 +319,10 @@ def _loop_lines_from_git(loop_commits: list, reviewed_head):
 
 
 def _loop_test_demotion(f: dict, loop_lines):
-    """Return the `loop_written_test` record when `f` meets the rule, else None."""
+    """return the `loop_written_test` record when `f` meets the rule, else None."""
     if f.get("severity") not in ("blocker", "suggestion") or f.get("move_a1_pattern"):
+        return None
+    if "security" in {f.get("reviewer"), *(f.get("source_reviewers") or [])}:
         return None
     file_, line = f.get("file"), _coerce_line(f.get("line"))
     if not isinstance(file_, str) or line is None or line < 1 or not is_test_path(file_):
