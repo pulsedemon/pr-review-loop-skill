@@ -55,7 +55,7 @@ the saved intent. Exit 17 supplies current state in `.state` when the saved
 scope decision changed. Apply the live abort or continue decision, rerender a
 split from that state when applicable, and preserve checkout-safety precedence.
 If exit 17 returns `action: "recover"`, discard the rendered candidate and
-repeat the recovery command with the retained selection.
+repeat recovery with the returned `.identity` and `.iteration`.
 Other failures report locally. A metric append failure after completion does
 not roll back a confirmed publication.
 
@@ -88,8 +88,9 @@ LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
 - `action: "continue"` supplies a new identity and the preserved count. Start
   at Step 2 with that selection. Normal resume refreshes the base ref and
   dispatches a full panel.
-- Exit 17 with `action: "recover"` means the replacement evidence changed
-  during publication. Run recovery again with the retained selection.
+- Exit 17 with `action: "recover"` means the terminal evidence changed
+  during publication. Run recovery again with the returned `.identity`
+  and `.iteration`.
 
 Recovery checks checkout safety before replaying a terminal decision. For
 `SUCCESS`, the PR's base branch and commit must match `history[-1].review_base`.

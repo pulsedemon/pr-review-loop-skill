@@ -46,7 +46,6 @@ _CONTEXT_BUCKETS = {
     "PENDING": "pending",
 }
 CI_TIMEOUT = "timed out refreshing CI for approval"
-_COMMENTS_TIMEOUT = 45
 _PR_FIELDS = """
     isDraft headRefName baseRefName baseRefOid headRefOid
 """
@@ -219,8 +218,8 @@ def _comments(target: Target, author: str) -> dict[str, Any]:
             ) as child,
         ):
             try:
-                output, _ = child.communicate(timeout=_COMMENTS_TIMEOUT)
-            except subprocess.TimeoutExpired:
+                output, _ = child.communicate(timeout=45)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
                 try:
                     os.killpg(child.pid, signal.SIGKILL)
                 except ProcessLookupError:

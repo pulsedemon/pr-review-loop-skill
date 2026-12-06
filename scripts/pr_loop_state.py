@@ -1708,7 +1708,10 @@ def _reconcile_pending(path: str, state: dict[str, Any]) -> None:
 
 
 class SummaryNeedsRecovery(Exception):
-    pass
+    def __init__(self, state: dict[str, Any]) -> None:
+        super().__init__("summary evidence changed during publication")
+        self.identity = loop_identity(state)
+        self.iteration = _validated_iteration(state, require_present=False)
 
 
 def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> None:
@@ -1724,7 +1727,11 @@ def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> Non
         observed = _recovery_observation(state, allow_draft, final=True)
         expected = {key: value for key, value in publication.items() if key != "body"}
         if _replacement_facts(observed) != expected:
-            raise SummaryNeedsRecovery
+            raise SummaryNeedsRecovery(state)
+    elif pending.get("base_changed"):
+        observed = _recovery_observation(state, allow_draft, final=True)
+        if observed.action != "resume" or observed.status != publication["status"]:
+            raise SummaryNeedsRecovery(state)
     if comment is not None and without_attempt_marker(comment["body"]) == body:
         return
     identifier = comment["id"] if comment is not None else None
@@ -2115,8 +2122,8 @@ def _main(argv: list[str] | None = None) -> int:
             if args.command == "start-loop":
                 return 5
         return 2
-    except SummaryNeedsRecovery:
-        print_json({"action": "recover"})
+    except SummaryNeedsRecovery as exc:
+        print_json({"action": "recover", "identity": exc.identity, "iteration": exc.iteration})
         return 17
     except SummaryError as exc:
         print(f"pr_summary: {exc}", file=sys.stderr)

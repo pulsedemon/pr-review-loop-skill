@@ -4,14 +4,11 @@ load test_helper
 
 setup() {
   make_tmp_repo
-  # build a fake "origin" with a base branch so the script's BASE_REF logic resolves.
   git checkout -q -b feature
   echo "first" > a.txt
   git add a.txt
   git commit -q -m "first"
-  # Simulate origin/main pointing at a parent commit
-  git update-ref refs/remotes/origin/main "$(git rev-parse HEAD~0 2>/dev/null || git rev-parse HEAD)"
-  # add lines on feature
+  git update-ref refs/remotes/origin/main HEAD
   printf 'line1\nline2\nline3\n' > a.txt
   echo "lockcontent" > package-lock.json
   echo "src1" > src.js
@@ -56,6 +53,13 @@ setup() {
   echo "$rows" | grep -qF $'\tcafé.ts'
   run grep -q '\\303' <<<"$rows"
   [[ "$status" -ne 0 ]]
+}
+
+@test "the fetched base branch determines the count when a tag shares its short name" {
+  git tag origin/main HEAD
+  run bash -c "${SCRIPTS}/count_new_loc.sh main 2>${BATS_TEST_TMPDIR}/err"
+  [[ "$status" -eq 0 ]]
+  [[ "$output" == $'4\n3\t1\ta.txt\n1\t0\tsrc.js' ]]
 }
 
 @test "usage error returns exit 1" {

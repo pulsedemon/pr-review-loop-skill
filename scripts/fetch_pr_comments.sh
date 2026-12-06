@@ -273,7 +273,7 @@ if ! ISSUE=$(echo "$ISSUE_RAW" | normalize_issue) ||
 fi
 CURRENT_USER=''
 if printf '%s\n' "$ISSUE" "$ALL_RCMT" | jq -se \
-  --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" --arg user '' "$LOOP_MARKER_DEF"'
+  --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" "$LOOP_MARKER_DEF"'
     any(.[0][]; issue_marker) or any(.[1][]; .in_reply_to_id != null and marker_on_first_line($rm))
   ' >/dev/null; then
   if ! CURRENT_USER=$(
@@ -289,7 +289,7 @@ fi
 ISSUE=$(printf '%s' "$ISSUE" | jq --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" \
   --arg user "$CURRENT_USER" "$LOOP_MARKER_DEF"'map(select((owned_by_account and issue_marker) | not))')
 RCMT=$(printf '%s\n' "$ALL_RCMT" "$RESOLVED_MAP" | jq -s \
-  --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" --arg user "$CURRENT_USER" "$LOOP_MARKER_DEF"'
+  --arg rm "$REPLY_MARKER" --arg user "$CURRENT_USER" "$LOOP_MARKER_DEF"'
   .[0] as $comments |
   .[1] as $resolved |
   [$comments[] | select(($resolved[.id] // false) | not) |
@@ -305,7 +305,7 @@ if ! printf '%s\n' "$THREADS_RAW" "$ALL_RCMT" | jq -se '
   exit 0
 fi
 THREADS=$(printf '%s\n' "$THREADS_RAW" "$ALL_RCMT" | jq -s \
-  --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" --arg user "$CURRENT_USER" "$LOOP_MARKER_DEF"'
+  --arg rm "$REPLY_MARKER" --arg user "$CURRENT_USER" "$LOOP_MARKER_DEF"'
   .[0] as $threads |
   .[1] as $comments |
   ($comments | map({key: .id, value: .}) | from_entries) as $by_id |

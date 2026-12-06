@@ -147,7 +147,13 @@ LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/check_exit_condition
 #### 4a. Gather context for this iteration
 
 - Current head SHA: `git rev-parse HEAD`
-- Review base: retain the base branch from Step 2 and its `git rev-parse origin/<base>` SHA as `review_base: {branch, sha}`.
+- Review base: set `BASE_BRANCH` to the base branch retained from Step 2.
+
+  ```bash
+  BASE_SHA=$(git rev-parse --verify "refs/remotes/origin/$BASE_BRANCH^{commit}")
+  ```
+
+  Retain the branch and SHA as `review_base: {branch, sha}`.
 - Diff and changed files: use `git diff <base-sha>...<head-sha>` with both retained SHAs, adding `--name-only` for the file list.
 - Full PR body + linked tickets (parse URLs/keys from body: JIRA like `ABC-123`, GitHub issues like `#45`)
 - PR comments for the panel: fetch the complete envelope and run its comments-phase entry decision before selection. Use the [fetch exit rules](docs/comment-handling.md#fetch-envelope) for failures. `continue_full_panel` overrides delta selection. Persist the original reviewed envelope only through §4i. Canonical fetch, comparison, disposition, reply, append, and completion mechanics: [`docs/comment-handling.md`](docs/comment-handling.md). The §4d.0 adversary does not receive `human_comments`.

@@ -107,6 +107,9 @@ elif args[0].endswith("/issues/1/comments"):
             if "rollup_during_lookup" in data:
                 data["rollup"] = data.pop("rollup_during_lookup")
                 remote.write_text(json.dumps(data))
+            if "base_during_lookup" in data:
+                data["base_sha"] = data.pop("base_during_lookup")
+                remote.write_text(json.dumps(data))
         else:
             print(json.dumps(pages))
 elif args[0].endswith("/pulls/1/reviews"):
@@ -496,17 +499,39 @@ def test_recovery_reports_malformed_discussion_state_without_a_traceback(checkou
     assert checkout.remote_data()["writes"] == 0
 
 
-def test_feedback_timeout_stops_the_fetch_child_and_cleans_scratch(tmp_path, monkeypatch):
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(
+    tmp_path, monkeypatch, interrupted
+):
     executable = tmp_path / "gh"
     started = tmp_path / "started"
-    executable.write_text('#!/bin/bash\nprintf "%s\\n" "$$" "$TMPDIR" > "$STARTED"\nexec sleep 4\n')
+    executable.write_text(
+        '#!/bin/bash\nprintf "%s\\n" "$$" "$TMPDIR" > "$STARTED.tmp"\n'
+        'mv "$STARTED.tmp" "$STARTED"\nexec sleep 12\n'
+    )
     executable.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     monkeypatch.setenv("STARTED", str(started))
-    monkeypatch.setattr(summary_recovery, "_COMMENTS_TIMEOUT", 1)
+    communicate = subprocess.Popen.communicate
 
-    with pytest.raises(SummaryError, match="could not refresh review feedback .* timed out"):
-        summary_recovery._comments(summary_recovery.Target("o", "r", 1), "fixture")
+    def stop_after_start(child, *, timeout):
+        start_deadline = monotonic() + 4
+        while not started.exists():
+            assert monotonic() < start_deadline, "feedback child did not start"
+            sleep(0.02)
+        if interrupted:
+            raise KeyboardInterrupt
+        return communicate(child, timeout=min(timeout, 0.1))
+
+    stopping_error = KeyboardInterrupt if interrupted else SummaryError
+    started_at = monotonic()
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess.Popen, "communicate", stop_after_start)
+        with pytest.raises(stopping_error) as result:
+            summary_recovery._comments(summary_recovery.Target("o", "r", 1), "fixture")
+    if not interrupted:
+        assert "timed out" in str(result.value)
+    assert monotonic() - started_at < 8, "feedback stopped only after the child exited naturally"
 
     pid, scratch = started.read_text().splitlines()
     assert not Path(scratch).exists()
@@ -850,6 +875,66 @@ def test_existing_base_change_summary_rechecks_its_cause(checkout, base_restored
     assert checkout.metrics() == ["EXTERNAL_PUSH"]
 
 
+@pytest.mark.parametrize("recovering", [False, True])
+def test_a_base_change_summary_is_rechecked_after_marker_lookup(checkout, recovering):
+    snapshot = approval_snapshot(checkout, max_iterations=2)
+    checkout.set_remote(base_sha="2" * 40)
+    expected_writes = 0
+    if recovering:
+        checkout.set_remote(mode="rejected")
+        expect(
+            checkout.publish(
+                snapshot, "PR base changed", status="EXTERNAL_PUSH", iteration=1, base_changed=True
+            ),
+            16,
+        )
+        expected_writes = 1
+    checkout.set_remote(mode="ok", base_during_lookup="1" * 40)
+    if recovering:
+        result = checkout.recover(iteration=1)
+    else:
+        result = checkout.publish(
+            snapshot, "PR base changed", status="EXTERNAL_PUSH", iteration=1, base_changed=True
+        )
+    retry = json.loads(expect(result, 17))
+    assert retry == {
+        "action": "recover",
+        "identity": ["o", "r", 1, checkout.generation],
+        "iteration": 1,
+    }
+    assert "completed_at" not in checkout.saved()
+    assert checkout.remote_data()["writes"] == expected_writes
+    resumed = json.loads(expect(checkout.recover(iteration=1), 0))
+    assert resumed["action"] == "continue"
+    assert checkout.saved()["force_full_panel"]
+
+
+def test_recovery_returns_the_current_selection_when_publication_is_interrupted(checkout):
+    snapshot = approval_snapshot(checkout)
+    checkout.set_remote(mode="rejected", base_sha="2" * 40)
+    expect(
+        checkout.publish(
+            snapshot, "PR base changed", status="EXTERNAL_PUSH", iteration=1, base_changed=True
+        ),
+        16,
+    )
+    checkout.set_remote(mode="ok", base_sha="1" * 40)
+    replacement = json.loads(expect(checkout.recover(iteration=1), 0))
+    assert replacement["state"]["pending_summary"]["replacement"]["status"] == "MAX_ITERATIONS"
+    previous = replacement["identity"][-1]
+
+    checkout.set_remote(base_sha="2" * 40, base_during_lookup="1" * 40)
+    retry = json.loads(expect(checkout.recover(iteration=1, generation=previous), 17))
+    assert retry["action"] == "recover"
+    assert retry["identity"][-1] != previous
+    assert checkout.remote_data()["writes"] == 1
+    assert "completed_at" not in checkout.saved()
+    expect(checkout.recover(iteration=1, generation=previous), 15)
+
+    resumed = checkout.recover(iteration=retry["iteration"], generation=retry["identity"][-1])
+    assert json.loads(expect(resumed, 0))["action"] == "render"
+
+
 def test_restored_base_and_dirty_checkout_replace_the_saved_reason(checkout):
     snapshot = approval_snapshot(checkout, max_iterations=2)
     checkout.set_remote(mode="rejected", base_sha="2" * 40)
@@ -1114,7 +1199,11 @@ def test_replacement_cannot_publish_after_its_ci_evidence_changes(checkout, boun
         checkout.set_remote(**{key: rollup()})
         publication = checkout.publish_replacement(result, "CI failed")
         completed_attempts = 1
-    assert json.loads(expect(publication, 17)) == {"action": "recover"}
+    assert json.loads(expect(publication, 17)) == {
+        "action": "recover",
+        "identity": result["identity"],
+        "iteration": 1,
+    }
     assert checkout.remote_data()["writes"] == completed_attempts
     assert "completed_at" not in checkout.saved()
     expect(checkout.recover(iteration=1, generation=generation), 0)

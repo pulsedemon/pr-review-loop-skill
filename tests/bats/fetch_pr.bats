@@ -58,7 +58,12 @@ prepare_resume() {
         else
           printf "%s\t%s\n" "$FETCH_TEST_REMOTE" refs/pull/1/head
         fi ;;
-      fetch) echo base-ref > .git/FETCH_HEAD ;;
+      fetch)
+        if [[ -n "${FETCH_TEST_LOCAL_REMOTE:-}" ]]; then
+          shift 2
+          exec "$FETCH_TEST_GIT" fetch "$FETCH_TEST_LOCAL_REMOTE" "$@"
+        fi
+        echo base-ref > .git/FETCH_HEAD ;;
       pull) echo pull >> "$FETCH_TEST_ACTIONS" ;;
       *) exec "$FETCH_TEST_GIT" "$@" ;;
     esac'
@@ -354,13 +359,18 @@ prepare_resume() {
 
 @test "summary supersession refreshes the base and reports the full-panel signal" {
   prepare_resume
-  export FETCH_TEST_TRACE="${BATS_TEST_TMPDIR}/trace"
+  local base
+  export FETCH_TEST_LOCAL_REMOTE="${BATS_TEST_TMPDIR}/base.git"
+  git init -q --bare "$FETCH_TEST_LOCAL_REMOTE"
+  git update-ref refs/remotes/origin/main HEAD
+  base=$(git commit-tree 'HEAD^{tree}' -p HEAD -m "advance base")
+  git push -q "$FETCH_TEST_LOCAL_REMOTE" "$base:refs/heads/main"
   jq '.loop_id = "successor" | .force_full_panel = true' .git/pr-loop/state.json > successor.json
   mv successor.json .git/pr-loop/state.json
   LOOP_IDENTITY='["owner","repo",1,"successor"]' LOOP_ITERATION=0 \
     run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 0 && "$output" == *"Force full panel: true"* ]]
-  grep -Fxq 'git fetch origin refs/heads/main:refs/remotes/origin/main --quiet' "$FETCH_TEST_TRACE"
+  [[ "$(git rev-parse refs/remotes/origin/main)" == "$base" ]]
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 

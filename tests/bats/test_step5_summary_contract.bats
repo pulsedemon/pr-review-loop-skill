@@ -46,6 +46,20 @@ _summary_routing_instruction() {
   [[ "$fallback" == *'](../docs/ci-conversion.md#fetch-helper-exit-convention) to every fetch, including the log fallback below.'* ]]
 }
 
+@test "the review base recipe uses the fetched branch even when a tag shadows it" {
+  make_tmp_repo
+  local base recipe
+  base=$(git rev-parse HEAD)
+  git update-ref refs/remotes/origin/main "$base"
+  git commit -q --allow-empty -m "unrelated tag"
+  git tag origin/main HEAD
+
+  recipe=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "#### 4a. Gather context for this iteration")
+  [[ -n "$recipe" ]]
+  BASE_BRANCH=main run bash -euc "$recipe"$'\nprintf "%s\\n" "$BASE_SHA"'
+  [[ "$status" -eq 0 && "$output" == "$base" ]]
+}
+
 @test "terminal routing rejects a formatted duplicate status in a grouped row" {
   local fixture="${BATS_TEST_TMPDIR}/routing.md"
   cat >"$fixture" <<'EOF'
