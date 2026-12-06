@@ -47,32 +47,29 @@ def stop_for(signum: int) -> None:
 
 
 class StopSignals:
-    """SIGINT and SIGTERM handling that cannot strand a child process.
+    """Records SIGINT and SIGTERM and kills the armed child, without raising.
 
-    Signals are held until arm(kill) runs. After that, the first one kills the child,
-    holds any later ones and raises KeyboardInterrupt or SystemExit.
+    The outermost held_stop_signals scope raises the first recorded signal when it exits.
     """
 
-    def __init__(self, active: bool) -> None:
-        self.active = active
+    def __init__(self) -> None:
         self.received: list[int] = []
+        self._kill: Callable[[], None] | None = None
+
+    def record(self, signum: int, _frame: object) -> None:
+        self.received.append(signum)
+        kill, self._kill = self._kill, None
+        if kill is not None:
+            kill()
 
     def hold(self) -> None:
-        if self.active:
-            for signum in _STOP_SIGNALS:
-                signal.signal(signum, lambda n, _: self.received.append(n))
+        self._kill = None
 
     def arm(self, kill: Callable[[], None]) -> None:
-        def stop(signum: int, _frame: object) -> None:
+        self._kill = kill
+        if self.received:
             self.hold()
             kill()
-            stop_for(signum)
-
-        if self.active:
-            for signum in _STOP_SIGNALS:
-                signal.signal(signum, stop)
-            if self.received:
-                stop(self.received[0], None)
 
 
 _STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
@@ -81,43 +78,42 @@ _outermost: StopSignals | None = None
 
 @contextmanager
 def held_stop_signals() -> Iterator[StopSignals]:
-    """Run child calls under StopSignals, then restore the caller's handlers.
+    """Record stop signals during child calls, then restore the caller's handlers and raise.
 
     Nested scopes share the outermost one, so a caller can finish cleanup, such as clearing a
-    rejected write attempt, before a held signal stops it. Signals only reach the main thread.
+    rejected write attempt, before a recorded signal stops it. Signals only reach the main thread.
     """
     global _outermost
     if threading.current_thread() is not threading.main_thread():
-        yield StopSignals(active=False)
+        yield StopSignals()
         return
     if (shared := _outermost) is not None:
-        try:
-            yield shared
-        finally:
-            shared.hold()
+        yield shared
         return
-    previous = {signum: signal.getsignal(signum) for signum in _STOP_SIGNALS}
-    signals = _outermost = StopSignals(active=True)
+    signals = _outermost = StopSignals()
+    previous = {signum: signal.signal(signum, signals.record) for signum in _STOP_SIGNALS}
 
-    def restore() -> int | None:
+    def restore() -> None:
         global _outermost
         _outermost = None
-        # check only after restoring, so no signal lands in a holder nobody reads.
-        for signum, handler in previous.items():
-            signal.signal(signum, handler)
-        return signals.received[0] if signals.received else None
+        # a signal arriving midway would otherwise leave a handler pointing at this scope.
+        blocked = signal.pthread_sigmask(signal.SIG_BLOCK, _STOP_SIGNALS)
+        try:
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
 
-    signals.hold()
     try:
         yield signals
     except BaseException as exc:
-        held = restore()
-        if held is not None and isinstance(exc, Exception):
-            stop_for(held)
+        restore()
+        if signals.received and isinstance(exc, Exception):
+            stop_for(signals.received[0])
         raise
-    held = restore()
-    if held is not None:
-        stop_for(held)
+    restore()
+    if signals.received:
+        stop_for(signals.received[0])
 
 
 def _gh(*args: str, body: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -129,8 +125,6 @@ def _run_gh(signals: StopSignals, *args: str, body: str | None) -> subprocess.Co
     command = ["gh", "api", *args]
     # only a write needs to know the request never left, to clear its saved attempt.
     error = MutationRejected if body is not None else SummaryError
-    if signals.received:
-        raise error("a stop signal arrived before the GitHub CLI started")
     try:
         child = subprocess.Popen(
             command,
@@ -153,14 +147,17 @@ def _run_gh(signals: StopSignals, *args: str, body: str | None) -> subprocess.Co
     with child:
         try:
             signals.arm(child.kill)
+            # a write's body goes out only through communicate, so an earlier stop sent nothing.
+            if signals.received:
+                raise error("a stop signal arrived before the request was sent")
             output, stderr = child.communicate(body, timeout=30)
-            signals.hold()
         except BaseException as exc:
-            signals.hold()
             child.kill()
             if isinstance(exc, (OSError, subprocess.TimeoutExpired)):
                 raise SummaryError(f"GitHub request did not finish ({exc})") from exc
             raise
+        finally:
+            signals.hold()
     return subprocess.CompletedProcess(command, child.returncode, output, stderr)
 
 
