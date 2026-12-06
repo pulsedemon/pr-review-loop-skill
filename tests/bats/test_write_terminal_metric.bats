@@ -64,8 +64,9 @@ EOF
 @test "write_terminal_metric records failed runs without the schema" {
   copy_skill_tree
   mv "${BATS_TEST_TMPDIR}/skill/templates/state.schema.json" "${BATS_TEST_TMPDIR}/disabled-schema.json"
+  # the recorded branch and head differ from this checkout, so an EXTERNAL_PUSH still holds.
   cat > "${BATS_TEST_TMPDIR}/initial-state.json" <<'EOF'
-{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"status":"running","history":[]}
+{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"status":"running","history":[],"head_branch":"topic","initial_head_sha":"0000000000000000000000000000000000000000"}
 EOF
   local body="${BATS_TEST_TMPDIR}/summary.md"
   printf '%s\n' '<!-- pr-review-loop-summary -->' 'stopped' > "$body"
@@ -74,6 +75,10 @@ EOF
       user) printf "%s\n" "{\"login\":\"owner\"}" ;;
       repos/o/r/issues/9/comments)
         printf "%s\n" "[{\"id\":1,\"body\":\"<!-- pr-review-loop-summary -->\\nstopped\\n\",\"user\":{\"login\":\"owner\"}}]"
+        ;;
+      graphql)
+        echo read >>"${BATS_TEST_TMPDIR}/pr-reads"
+        printf "%s\n" "{\"data\":{\"repository\":{\"pullRequest\":{\"isDraft\":false,\"headRefName\":\"topic\",\"baseRefName\":\"main\",\"headRefOid\":\"0000000000000000000000000000000000000000\",\"baseRefOid\":\"1111111111111111111111111111111111111111\"}}}}"
         ;;
       *) exit 99 ;;
     esac
@@ -89,8 +94,12 @@ EOF
     if [[ "$terminal" != SETUP_ERROR && "$terminal" != REVIEW_INCOMPLETE ]]; then
       args=(--summary-body "$body" --summary-state .git/pr-loop/state.json)
     fi
+    rm -f "${BATS_TEST_TMPDIR}/pr-reads"
     TERMINAL_STATUS="$terminal" run bash "${BATS_TEST_TMPDIR}/skill/scripts/write_terminal_metric.sh" "${args[@]}"
     [[ "$status" -eq 0 ]]
+    if ((${#args[@]})); then
+      [[ "$(cat "${BATS_TEST_TMPDIR}/pr-reads")" == read ]]
+    fi
     jq -es --arg expected "$terminal" 'length == 1 and .[0].status == ($expected | ascii_downcase)' .git/pr-loop/state.json
     jq -e '.completed_at | fromdateiso8601' .git/pr-loop/state.json
     count=$((count + 1))
