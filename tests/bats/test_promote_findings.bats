@@ -657,36 +657,36 @@ PY
   for state in \
     "$(jq --argjson o "$objection" '.history = [{demoted:[$o]}, {demoted:[]}]' <<<"$state_without")" \
     "$(jq --argjson o "$objection" '.history = [{demoted:[]}, {demoted:[$o]}]' <<<"$state_without")"; do
-    run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+    run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" --arg head "" "$2" <<<"$3" | python3 "$4"' \
       _ "$adv" "$filter" "$state" "${SCRIPTS}/promote_findings.py"
     [[ "$status" -eq 0 ]]
     [[ "$(jq '.blockers | length' <<<"$output")" -eq 0 ]]
     [[ "$(jq '.suggestions | length' <<<"$output")" -eq 1 ]]
   done
 
-  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" --arg head "" "$2" <<<"$3" | python3 "$4"' \
     _ "$adv" "$filter" "$state_without" "${SCRIPTS}/promote_findings.py"
   [[ "$status" -eq 0 ]]
   [[ "$(jq '.blockers | length' <<<"$output")" -eq 1 ]]
 
   # this iteration's objection still counts when history holds none
-  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "$5" "$2" <<<"$3" | python3 "$4"' \
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "$5" --arg head "" "$2" <<<"$3" | python3 "$4"' \
     _ "$adv" "$filter" "$state_without" "${SCRIPTS}/promote_findings.py" \
     '[{"file":"src/a.ts","line":44,"summary":"not a problem","reviewer":"tests","reason":"not_a_problem"}]'
   [[ "$status" -eq 0 ]]
   [[ "$(jq '.blockers | length' <<<"$output")" -eq 0 ]]
 
   # a null current list, or a stored null history list, stops synthesis instead of reading as none
-  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem null "$2" <<<"$3" | python3 "$4"' \
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem null --arg head "" "$2" <<<"$3" | python3 "$4"' \
     _ "$adv" "$filter" "$state_without" "${SCRIPTS}/promote_findings.py"
   [[ "$status" -eq 2 ]]
-  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" --arg head "" "$2" <<<"$3" | python3 "$4"' \
     _ "$adv" "$filter" '{"suggestion_promotion_threshold":0,"adversary_promotion":false,
     "adversary_solo_promotion":true,"history":[{"demoted":null}]}' "${SCRIPTS}/promote_findings.py"
   [[ "$status" -eq 2 ]]
 
   # a malformed record inside a later stored list stops synthesis and names its place
-  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+  run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" --arg head "" "$2" <<<"$3" | python3 "$4"' \
     _ "$adv" "$filter" "$(jq --argjson o "$objection" '.history = [{demoted:[]}, {demoted:[$o | .line = "40"]}]' <<<"$state_without")" \
     "${SCRIPTS}/promote_findings.py"
   [[ "$status" -eq 2 ]]
@@ -694,7 +694,7 @@ PY
 
   # a null or object history stops synthesis too, instead of reading as no earlier objections
   for history in null '{}' '[null]'; do
-    run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" "$2" <<<"$3" | python3 "$4"' \
+    run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" --arg head "" "$2" <<<"$3" | python3 "$4"' \
       _ "$adv" "$filter" "$(jq --argjson h "$history" '.history = $h' <<<"$state_without")" \
       "${SCRIPTS}/promote_findings.py"
     [[ "$status" -eq 2 ]]
@@ -708,7 +708,7 @@ PY
   echo '{"history":[],"adversary_promotion":true,"adversary_solo_promotion":false,"suggestion_promotion_threshold":0}' > .git/pr-loop/state.json
   local command
   command=$(read_markdown_bash "${REPO_ROOT}/docs/adversary.md" "## §4d.0.5 Re-synthesize after adversary")
-  export SKILL_ROOT="$REPO_ROOT" demoted='[]' SYNTHESIS_DIAGNOSTIC="${BATS_TEST_TMPDIR}/synthesis.err"
+  export SKILL_ROOT="$REPO_ROOT" head_sha=HEAD demoted='[]' SYNTHESIS_DIAGNOSTIC="${BATS_TEST_TMPDIR}/synthesis.err"
   export panel_addressed='["declined: no location: verified",{"file":"b.py","line":8,"summary":"old promotion","promoted_from":"suggestion","promoted_by":"multi-persona","source_reviewers":["tests","correctness"]}]'
   export panel_findings='[{"file":"a.py","line":7,"severity":"suggestion","scope":"in_scope","summary":"wrong result","detail":"returns zero","source_reviewers":["tests"]}]'
   export adversary_findings
@@ -1315,4 +1315,199 @@ for c in cases:
   [[ "$status" -eq 0 ]]
   [[ "$(jq -r '.nits | length' <<<"$output")" -eq 1 ]]
   [[ "$(jq -r '.blockers | length' <<<"$output")" -eq 0 ]]
+}
+
+# author writes tests/x.bats lines 1-3 and src/a.py lines 1-2; loop commit L1 writes test lines
+# 4-5 and src/a.py line 3; author commit B writes test line 6; loop commit L2 writes test line 7.
+loop_fixture() {
+  make_tmp_repo
+  mkdir -p tests src
+  printf 'a1\na2\na3\n' > tests/x.bats
+  printf 's1\ns2\n' > src/a.py
+  git add . && git commit -qm author
+  printf 'l4\nl5\n' >> tests/x.bats
+  printf 's3\n' >> src/a.py
+  git commit -qam loop1
+  L1=$(git rev-parse HEAD)
+  printf 'b6\n' >> tests/x.bats
+  git commit -qam author2
+  printf 'l7\n' >> tests/x.bats
+  git commit -qam loop2
+  L2=$(git rev-parse HEAD)
+}
+
+# loop_input <findings-json> [extra-fields-json]
+loop_input() {
+  jq -n --argjson f "$1" --argjson extra "${2:-{\}}" --arg head "$L2" --arg l1 "$L1" --arg l2 "$L2" \
+    '{findings:$f, suggestion_promotion_threshold:0, adversary_promotion:false,
+      adversary_solo_promotion:false, demoted:[], reviewed_head:$head,
+      loop_commits:[$l1, $l2]} + $extra'
+}
+
+finding() {
+  jq -n --arg sev "$1" --arg file "$2" --argjson line "$3" \
+    '{reviewer:"tests",severity:$sev,scope:"in_scope",file:$file,line:$line,
+      summary:"assertion passes when the guard is removed",detail:"d",source_reviewers:["tests"]}'
+}
+
+@test "loop-written test line: a blocker becomes a suggestion with one valid demotion record" {
+  loop_fixture
+  run promote "$(loop_input "[$(finding blocker tests/x.bats 4)]")"
+  [[ "$status" -eq 0 ]]
+  jq -e '.blockers == [] and (.suggestions | map(.severity)) == ["suggestion"] and
+    (.demoted | map([.file, .line, .reason])) == [["tests/x.bats", 4, "loop_written_test"]]' <<<"$output"
+  jq '.demoted' <<<"$output" | python3 -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from pr_loop_state import validate_history_field
+validate_history_field("demoted", json.load(sys.stdin), "demoted")' "$SCRIPTS"
+}
+
+@test "loop-written test line: a Move A.1 vacuity finding stays a blocker" {
+  loop_fixture
+  run promote "$(loop_input "[$(finding blocker tests/x.bats 4 | jq '.move_a1_pattern="missing_state_assertion"')]")"
+  [[ "$status" -eq 0 ]]
+  jq -e '(.blockers | length) == 1 and .demoted == []' <<<"$output"
+}
+
+@test "loop-written test line: a loop-written line outside a test path stays a blocker" {
+  loop_fixture
+  run promote "$(loop_input "[$(finding blocker src/a.py 3)]")"
+  [[ "$status" -eq 0 ]]
+  jq -e '(.blockers | length) == 1 and .demoted == []' <<<"$output"
+}
+
+@test "loop-written test line: an author line in a test file the loop edited stays a blocker" {
+  loop_fixture
+  run promote "$(loop_input "[$(finding blocker tests/x.bats 2)]")"
+  [[ "$status" -eq 0 ]]
+  jq -e '(.blockers | length) == 1 and .demoted == []' <<<"$output"
+}
+
+@test "loop-written test line: an author commit between two loop commits is not the loop's" {
+  loop_fixture
+  run promote "$(loop_input "[$(finding blocker tests/x.bats 6)]")"
+  [[ "$status" -eq 0 ]]
+  jq -e '(.blockers | length) == 1 and .demoted == []' <<<"$output"
+}
+
+@test "loop-written test line: a test file missing at the reviewed head is not eligible" {
+  loop_fixture
+  run promote "$(loop_input "[$(finding blocker tests/gone.bats 1)]")"
+  [[ "$status" -eq 0 ]]
+  jq -e '(.blockers | length) == 1 and .demoted == []' <<<"$output"
+}
+
+@test "loop-written test line: agreement does not promote a held suggestion" {
+  loop_fixture
+  local f
+  f=$(finding suggestion tests/x.bats 4 | jq '.source_reviewers = ["tests", "blind_spots"]')
+  run promote "$(loop_input "[$f]" '{"suggestion_promotion_threshold":2}')"
+  [[ "$status" -eq 0 ]]
+  jq -e '.blockers == [] and .addressed == [] and (.suggestions | length) == 1 and
+    (.demoted | map(.reason)) == ["loop_written_test"]' <<<"$output"
+}
+
+@test "loop-written test line: the adversary merge keeps a Move A.1 marker from either side" {
+  loop_fixture
+  local panel adv input
+  panel=$(finding blocker tests/x.bats 4)
+  adv=$(finding blocker tests/x.bats 4 | jq '.reviewer="adversary" | .source_reviewers=["adversary"] | .move_a1_pattern="cross_fixture"')
+  input=$(loop_input '[]' "$(jq -n --argjson p "[$panel]" --argjson a "[$adv]" '{panel_findings:$p, adversary_findings:$a}')" | jq 'del(.findings)')
+  run promote "$input"
+  [[ "$status" -eq 0 ]]
+  jq -e '(.blockers | map(.move_a1_pattern)) == ["cross_fixture"]' <<<"$output"
+
+  panel=$(finding suggestion tests/x.bats 4 | jq '.move_a1_pattern="cross_fixture"')
+  adv=$(finding blocker tests/x.bats 4 | jq '.reviewer="adversary" | .source_reviewers=["adversary"]')
+  input=$(loop_input '[]' "$(jq -n --argjson p "[$panel]" --argjson a "[$adv]" '{panel_findings:$p, adversary_findings:$a}')" | jq 'del(.findings)')
+  run promote "$input"
+  [[ "$status" -eq 0 ]]
+  jq -e '(.blockers | map(.move_a1_pattern)) == ["cross_fixture"]' <<<"$output"
+}
+
+@test "loop-written test line: its records are not panelist objections to a solo promotion" {
+  loop_fixture
+  local solo
+  solo='{"reviewer":"adversary","severity":"suggestion","scope":"in_scope","file":"tests/x.bats",
+    "line":2,"summary":"fixture never resets","detail":"d","source_reviewers":["adversary"],
+    "finding_evidence":{"file":"tests/x.bats","line":2,"symbol":"a2"}}'
+  run promote "$(loop_input "[$solo]" '{"adversary_solo_promotion":true,"earlier_demoted":[[{"file":"tests/x.bats","line":4,"summary":"s","reviewer":"tests","reason":"loop_written_test"}]]}')"
+  [[ "$status" -eq 0 ]]
+  jq -e '(.addressed | map(.promotion_reason)) == ["evidence_gated_solo_adversary"]' <<<"$output"
+}
+
+@test "loop-written test line: blame reads the reviewed head, not a later HEAD" {
+  loop_fixture
+  { printf 'n1\nn2\n'; cat tests/x.bats; } > tests/x.tmp && mv tests/x.tmp tests/x.bats
+  git commit -qam later
+  # at HEAD line 4 is the author's a2; at the reviewed head it is the loop's l4.
+  run promote "$(loop_input "[$(finding blocker tests/x.bats 4)]")"
+  [[ "$status" -eq 0 ]]
+  jq -e '.blockers == [] and (.demoted | length) == 1' <<<"$output"
+}
+
+@test "loop-written test line: an unresolvable commit or a missing reviewed head exits 2" {
+  loop_fixture
+  run promote "$(loop_input '[]' '{"loop_commits":["0123456789abcdef0123456789abcdef01234567"]}')"
+  [[ "$status" -eq 2 ]]
+  run promote "$(loop_input '[]' | jq 'del(.reviewed_head)')"
+  [[ "$status" -eq 2 ]]
+}
+
+@test "loop-written test line: output replaces earlier loop records and keeps the synthesizer's" {
+  loop_fixture
+  local prior
+  prior='[{"file":"tests/x.bats","line":4,"summary":"assertion passes when the guard is removed","reviewer":"tests","reason":"loop_written_test"},
+    {"file":"src/a.py","line":1,"summary":"unused import","reviewer":"readability","reason":"not_a_problem"}]'
+  run promote "$(loop_input "[$(finding blocker tests/x.bats 4)]" "{\"demoted\":$prior}")"
+  [[ "$status" -eq 0 ]]
+  jq -e '(.demoted | map(.reason) | sort) == ["loop_written_test", "not_a_problem"]' <<<"$output"
+}
+
+@test "test-path classifier matches test directories and code names, not substrings or contracts" {
+  run python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from promote_findings import is_test_path
+hits = ["tests/scenarios/a.md", "scripts/tests/test_a.py", "src/a.test.ts", "a.bats",
+        "spec/models/user_spec.rb", "src/a.spec.ts"]
+misses = ["latest/a.py", "src/contest.py", "docs/specs/a.md", "api/openapi.spec.yaml",
+          "spec/protocol.md"]
+bad = [p for p in hits if not is_test_path(p)] + [p for p in misses if is_test_path(p)]
+print(bad)
+sys.exit(1 if bad else 0)' "$SCRIPTS"
+  [[ "$status" -eq 0 ]]
+}
+
+@test "loop-written test line: a security finding stays a blocker" {
+  loop_fixture
+  run promote "$(loop_input "[$(finding blocker tests/x.bats 4 | jq '.reviewer="security" | .source_reviewers=["security"]')]")"
+  [[ "$status" -eq 0 ]]
+  jq -e '(.blockers | length) == 1 and .demoted == []' <<<"$output"
+}
+
+@test "loop-written test line: a path outside the repository stays a blocker without exiting" {
+  loop_fixture
+  run promote "$(loop_input "[$(finding blocker ../other/tests/a_test.go 1), $(finding blocker /etc/tests/a.py 1)]")"
+  [[ "$status" -eq 0 ]]
+  jq -e '(.blockers | length) == 2 and .demoted == []' <<<"$output"
+}
+
+@test "loop-written test line: a global blame ignore-revs file the repo lacks does not stop synthesis" {
+  loop_fixture
+  printf '[blame]\n\tignoreRevsFile = .git-blame-ignore-revs\n' > "${BATS_TEST_TMPDIR}/gitconfig"
+  GIT_CONFIG_GLOBAL="${BATS_TEST_TMPDIR}/gitconfig" run promote "$(loop_input "[$(finding blocker tests/x.bats 4)]")"
+  [[ "$status" -eq 0 ]]
+  jq -e '.blockers == [] and (.demoted | length) == 1' <<<"$output"
+}
+
+@test "loop-written test line: paths resolve from the repository root, not the working directory" {
+  loop_fixture
+  local input
+  input=$(loop_input "[$(finding blocker tests/x.bats 4)]")
+  cd src
+  run promote "$input"
+  [[ "$status" -eq 0 ]]
+  jq -e '.blockers == [] and (.demoted | length) == 1' <<<"$output"
 }

@@ -448,8 +448,8 @@
                 "reviewer": { "type": "string", "minLength": 1 },
                 "reason":   {
                   "type": "string",
-                  "enum": ["not_a_problem", "synthesis_demoted"],
-                  "description": "`not_a_problem`: finding was dropped entirely. `synthesis_demoted`: blocker was downgraded to suggestion OR to nit. The §4d.0.5 evidence-gated solo-adversary gate treats either as an objection within ±5 lines."
+                  "enum": ["not_a_problem", "synthesis_demoted", "loop_written_test"],
+                  "description": "`not_a_problem`: finding was dropped entirely. `synthesis_demoted`: blocker was downgraded to suggestion OR to nit. The §4d.0.5 evidence-gated solo-adversary gate treats either as an objection within ±5 lines. `loop_written_test`: written by promote_findings.py to mark a finding its rule held below blocker on a test line a loop commit wrote, whether it arrived as a blocker or a suggestion. The objection check skips it."
                 },
                 "note":     { "type": "string" }
               }
