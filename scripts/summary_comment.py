@@ -131,8 +131,10 @@ def _run_gh(signals: StopSignals, *args: str, body: str | None) -> subprocess.Co
             stdin=subprocess.PIPE if body is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            # GitHub sends UTF-8 whatever the host locale.
+            # GitHub sends UTF-8 whatever the host locale. a bad byte must not hide the status
+            # line; a replaced receipt body fails the receipt check and stays unconfirmed.
             encoding="utf-8",
+            errors="replace",
             # gh formats JSON for a terminal when either is set, which breaks parsing.
             env={
                 **{

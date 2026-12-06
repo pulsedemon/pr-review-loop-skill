@@ -99,6 +99,8 @@ elif "--method" in args:
         time.sleep(10)
     if mode == "rejected":
         print("HTTP/2.0 422 Unprocessable Entity\n\n{}")
+        if data.get("undecodable_stderr"):
+            sys.stderr.buffer.write(b"\xff\n")
         sys.exit(1)
     if mode == "bad_gateway":
         print("HTTP/2.0 502 Bad Gateway\n\n{}")
@@ -477,13 +479,30 @@ def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout, text):
     assert checkout.requests() == []
 
 
-def test_a_needs_attention_summary_cannot_lead_with_the_approval_statement(checkout):
+@pytest.mark.parametrize(
+    "text",
+    [
+        "## Ready to merge\n\nAll review checks pass. CI is green.",
+        "## Ready to merge\n\nAll review checks pass. CI is green.\nSee the checks above.",
+        "## Ready to merge\nAll review checks pass. CI is green.\n## Review results",
+    ],
+)
+def test_a_needs_attention_summary_cannot_lead_with_the_approval_statement(checkout, text):
     snapshot = checkout.save_state()
-    result = checkout.publish(snapshot, "## Ready to merge\n\nAll review checks pass. CI is green.")
+    result = checkout.publish(snapshot, text)
     expect(result, 2)
     assert "cannot lead with the approval statement" in result.stderr
     assert "pending_summary" not in checkout.saved()
     assert checkout.requests() == []
+
+
+def test_rejection_survives_an_undecodable_diagnostic(checkout):
+    snapshot = checkout.save_state()
+    checkout.set_remote(mode="rejected", undecodable_stderr=True)
+    result = checkout.publish(snapshot, "new")
+    expect(result, 16)
+    assert "rejected the summary write (HTTP 422)" in result.stderr
+    assert "attempt" not in checkout.saved()["pending_summary"]
 
 
 def test_publication_reads_utf8_receipts_in_an_ascii_locale(checkout):

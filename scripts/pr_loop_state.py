@@ -46,6 +46,7 @@ from summary_recovery import (
     Recovery,
     approval_change,
     has_ci_sentence,
+    leads_with_approval,
     observe_recovery,
     with_ci_sentence,
 )
@@ -263,7 +264,7 @@ def _validate_summary_body(body: str, status: str) -> None:
         raise StateValidationError(
             'approval summary must lead with "All review checks pass." and its CI statement'
         )
-    if status != "SUCCESS" and has_ci_sentence(body):
+    if status != "SUCCESS" and leads_with_approval(body):
         raise StateValidationError(f"{status} summary cannot lead with the approval statement")
 
 
@@ -1579,9 +1580,9 @@ def _print_loop_identity(state: dict[str, Any]) -> int:
 
 
 def _current_branch() -> str:
-    return subprocess.check_output(["git", "branch", "--show-current"], text=True).removesuffix(
-        "\n"
-    )
+    return subprocess.check_output(
+        ["git", "branch", "--show-current"], encoding="utf-8"
+    ).removesuffix("\n")
 
 
 def _require_checkout(branch: str, expected_head: str) -> None:
@@ -1601,7 +1602,10 @@ def _checkout_fresh_loop(args: argparse.Namespace) -> int:
             raise LoopConflict("an unfinished loop appeared before checkout")
         branch = _current_branch()
         if branch != args.head_branch:
-            print(f"Switching from '{branch}' to '{args.head_branch}'...", flush=True)
+            print(
+                f"Switching from '{branch or '(detached HEAD)'}' to '{args.head_branch}'...",
+                flush=True,
+            )
             command = ["gh", "pr", "checkout", str(args.pr_number), "--repo", args.repository]
         else:
             print(f"Already on '{branch}'; fast-forwarding from origin...", flush=True)

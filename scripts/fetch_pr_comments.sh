@@ -339,7 +339,7 @@ if ! printf '%s\n' "$ALL_RCMT" "$THREADS" | jq -se '
 fi
 if [[ -n "$CURRENT_USER" ]]; then
   if ! REVS=$(printf '%s\n' "$REVS" "$ALL_RCMT" | jq -s \
-    --arg user "$CURRENT_USER" --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" "$LOOP_MARKER_DEF"'
+    --arg user "$CURRENT_USER" --arg rm "$REPLY_MARKER" "$LOOP_MARKER_DEF"'
       .[0] as $reviews |
       (.[1] | group_by(.review_id) |
         map({key: .[0].review_id, value: .}) | from_entries) as $groups |

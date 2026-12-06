@@ -307,6 +307,13 @@ JSON'
   done
 }
 
+@test "init reads UTF-8 PR metadata in an ASCII locale" {
+  stub_cmd gh 'printf "{\"number\":42,\"title\":\"caf\xc3\xa9\",\"url\":\"https://github.com/o/r/pull/42\",\"headRefName\":\"feature\",\"baseRefName\":\"main\",\"headRefOid\":\"%s\",\"body\":\"\",\"isDraft\":false}\n" "$FIXTURE_PR_HEAD"'
+  LC_ALL=C PYTHONUTF8=0 run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 0 ]]
+  jq -e '.title == "café"' .git/pr-loop/state.json
+}
+
 @test "init refuses to adopt an unselected unfinished loop" {
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 && "$output" == *"Loop identity:"* ]]

@@ -59,10 +59,11 @@ _summary_routing_instruction() {
   BASE_BRANCH=main run bash -euc "$recipe"$'\nprintf "%s\\n" "$BASE_SHA"'
   [[ "$status" -eq 0 && "$output" == "$base" ]]
 
+  # the recipe must stop on its own; plain bash adds no errexit.
   git update-ref -d refs/remotes/origin/main
   git tag refs/remotes/origin/main HEAD
-  BASE_BRANCH=main run bash -euc "$recipe"$'\nprintf "%s\\n" "$BASE_SHA"'
-  [[ "$status" -ne 0 && "$output" != *"$(git rev-parse HEAD)"* ]]
+  BASE_BRANCH=main run bash -c "$recipe"$'\nprintf "%s\\n" "$BASE_SHA"'
+  [[ "$status" -ne 0 && "$output" == *"not a valid ref"* && "$output" != *"$(git rev-parse HEAD)"* ]]
 }
 
 @test "terminal routing rejects a formatted duplicate status in a grouped row" {

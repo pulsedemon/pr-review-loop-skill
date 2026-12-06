@@ -150,6 +150,7 @@ LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/check_exit_condition
 - Review base: set `BASE_BRANCH` to the branch on Step 2's `Base:` line, without its `origin/` prefix.
 
   ```bash
+  set -euo pipefail
   BASE_SHA=$(git show-ref --verify --hash "refs/remotes/origin/$BASE_BRANCH")
   ```
 

@@ -25,6 +25,7 @@ _READY_LEAD = re.compile(
     re.IGNORECASE,
 )
 _HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
+_APPROVAL = re.compile(r"\s*All review checks pass\.", re.IGNORECASE)
 _RUN_BUCKETS = {
     "SUCCESS": "pass",
     "SKIPPED": "skipping",
@@ -153,19 +154,19 @@ def classify_ci(pr: dict[str, Any], reviewed_head: str) -> str:
     return next((key for key in ("fail", "pending", "pass", "skipping") if counts[key]), "empty")
 
 
-def _lead_line(body: str) -> tuple[int, int]:
-    """Span of the first line after the marker that is neither blank nor a heading.
+def _lead_line(body: str, *, standalone: bool = True) -> tuple[int, int]:
+    """Span of the first line after the marker that is neither blank nor an ATX heading.
 
     The ready template's lead line, "All review checks pass." followed by the CI sentence,
-    belongs there. A nonblank next line could make it a Setext heading or join it to more
-    text, so the span is empty unless the lead stands alone.
+    belongs there. With `standalone`, a nonblank next line empties the span, since it could
+    make the lead a Setext heading or join it to more text.
     """
     start = body.find("\n") + 1
     # split at LF only: splitlines also breaks at U+2028, which Markdown keeps in one line.
     lines = re.findall(r"[^\n]*\n|[^\n]+$", body[start:])
     for index, line in enumerate(lines):
         if line.strip() and not _HEADING.match(line):
-            if index + 1 < len(lines) and lines[index + 1].strip():
+            if standalone and index + 1 < len(lines) and lines[index + 1].strip():
                 return start, start
             return start, start + len(line)
         start += len(line)
@@ -174,6 +175,11 @@ def _lead_line(body: str) -> tuple[int, int]:
 
 def has_ci_sentence(body: str) -> bool:
     return _READY_LEAD.fullmatch(body, *_lead_line(body)) is not None
+
+
+def leads_with_approval(body: str) -> bool:
+    """Whether the first paragraph opens with the approval statement, in any layout."""
+    return _APPROVAL.match(body, *_lead_line(body, standalone=False)) is not None
 
 
 def with_ci_sentence(body: str, ci: str) -> str:
@@ -189,11 +195,11 @@ def with_ci_sentence(body: str, ci: str) -> str:
 def _local_git(*args: str) -> str:
     try:
         return subprocess.check_output(
-            ["git", *args], text=True, stderr=subprocess.PIPE, timeout=15
+            ["git", *args], encoding="utf-8", stderr=subprocess.PIPE, timeout=15
         ).removesuffix("\n")
     except subprocess.CalledProcessError as exc:
         raise SummaryError(f"cannot verify checkout ({exc.stderr.strip() or exc})") from exc
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as exc:
         raise SummaryError(f"cannot verify checkout ({exc})") from exc
 
 
