@@ -230,6 +230,7 @@ def _comments(target: Target, author: str) -> dict[str, Any]:
                 try:
                     signals.arm(kill)
                     output, _ = child.communicate(timeout=45)
+                    signals.hold()
                 except BaseException:
                     signals.hold()
                     kill()

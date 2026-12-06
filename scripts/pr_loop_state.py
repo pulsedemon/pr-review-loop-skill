@@ -1816,6 +1816,8 @@ def _recover_summary(args: argparse.Namespace) -> int:
 
 
 def _recovery_observation(state: dict[str, Any], allow_draft: bool, *, final: bool) -> Recovery:
+    # older saved loops omit a zero iteration count.
+    state = {**state, "iteration": _validated_iteration(state, require_present=False)}
     head = _resume_head(state, state["iteration"])
     result = observe_recovery(_summary_target(state), state, head, allow_draft, final=final)
     pending = state["pending_summary"]

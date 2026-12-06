@@ -80,10 +80,11 @@ _STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 
 @contextmanager
 def held_stop_signals() -> Iterator[StopSignals]:
-    """Hold stop signals for a child's lifetime; signals only reach the main thread.
+    """Run a child call under StopSignals, then restore the caller's handlers.
 
-    A signal held through a failed launch still stops the caller, except a definitive
-    MutationRejected, which the caller must see to clear its saved write attempt.
+    A signal still held when the call ends stops the caller, except after a definitive
+    MutationRejected, which the caller must see to clear its saved write attempt. Signals
+    only reach the main thread.
     """
     if threading.current_thread() is not threading.main_thread():
         yield StopSignals(active=False)
@@ -97,6 +98,9 @@ def held_stop_signals() -> Iterator[StopSignals]:
         if signals.received and not isinstance(exc, MutationRejected):
             _stop_for(signals.received[0])
         raise
+    else:
+        if signals.received:
+            _stop_for(signals.received[0])
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
@@ -127,13 +131,14 @@ def _run_gh(signals: StopSignals, *args: str, body: str | None) -> subprocess.Co
             },
         )
     except OSError as exc:
-        raise MutationRejected(f"GitHub CLI did not start ({exc})") from exc
+        # only a write needs to know the request never left, to clear its saved attempt.
+        error = MutationRejected if body is not None else SummaryError
+        raise error(f"GitHub CLI did not start ({exc})") from exc
     with child:
         try:
             signals.arm(child.kill)
             output, error = child.communicate(body, timeout=30)
         except BaseException as exc:
-            signals.hold()
             child.kill()
             if isinstance(exc, (OSError, subprocess.TimeoutExpired)):
                 raise SummaryError(f"GitHub request did not finish ({exc})") from exc

@@ -412,6 +412,20 @@ def test_recovery_rejects_intent_without_the_body_to_publish(checkout, pending):
     assert checkout.requests() == []
 
 
+def test_recovery_rejects_an_approval_as_a_replacement(checkout):
+    checkout.save_state(
+        pending_summary={
+            "status": "NO_PROGRESS",
+            "body": summary("old"),
+            "replacement": {"status": "SUCCESS", "reason": "approved", "body": summary("new")},
+        }
+    )
+    result = checkout.recover()
+    expect(result, 2)
+    assert "SUCCESS" in result.stderr
+    assert checkout.requests() == []
+
+
 def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout):
     snapshot = approval_snapshot(checkout)
     result = checkout.publish(snapshot, "checks cleared", status="SUCCESS", iteration=1)
@@ -499,6 +513,17 @@ def test_recovery_rechecks_feedback_at_the_summary_lookup_boundary(checkout):
     assert "completed_at" not in checkout.saved()
 
 
+def test_recovery_completes_a_saved_loop_without_an_iteration_count(checkout):
+    checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("old")})
+    state = checkout.saved()
+    del state["iteration"]
+    checkout.state.write_text(json.dumps(state))
+    result = json.loads(expect(checkout.recover(), 0))
+    assert result["action"] == "complete" and result["terminal_status"] == "NO_PROGRESS"
+    assert checkout.published_body() == summary("old")
+    assert checkout.saved()["status"] == "no_progress"
+
+
 def test_recovery_stops_when_the_summary_intent_changes_while_observing(checkout):
     checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("old")})
     newer = {"status": "NO_PROGRESS", "body": summary("newer")}
@@ -562,6 +587,8 @@ def test_recovery_reports_malformed_discussion_state_without_a_traceback(checkou
         "terminate_on_launch",
         "interrupt_on_launch",
         "interrupt_during_cleanup",
+        "interrupt_after_timeout",
+        "terminate_with_exited_group",
     ],
 )
 def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(tmp_path, monkeypatch, stop):
@@ -593,13 +620,17 @@ def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(tmp_path, mo
         wait_for_start()
         if stop == "interrupt":
             raise KeyboardInterrupt
-        if stop in {"terminate", "interrupt_during_cleanup"}:
+        if stop in {"terminate", "interrupt_during_cleanup", "terminate_with_exited_group"}:
             os.kill(os.getpid(), signal.SIGTERM)
         return communicate(child, timeout=min(timeout, 0.1))
 
     def interrupt_then_killpg(pid, signum):
         os.kill(os.getpid(), signal.SIGINT)
         return killpg(pid, signum)
+
+    def kill_then_report_exited_group(pid, signum):
+        killpg(pid, signum)
+        raise PermissionError(errno.EPERM, "group members have exited")
 
     stopping_error = {
         "timeout": SummaryError,
@@ -608,6 +639,8 @@ def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(tmp_path, mo
         "terminate_on_launch": SystemExit,
         "interrupt_on_launch": KeyboardInterrupt,
         "interrupt_during_cleanup": SystemExit,
+        "interrupt_after_timeout": KeyboardInterrupt,
+        "terminate_with_exited_group": SystemExit,
     }[stop]
     handler = signal.getsignal(signal.SIGTERM)
     started_at = monotonic()
@@ -615,8 +648,10 @@ def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(tmp_path, mo
         patch.setattr(subprocess.Popen, "communicate", stop_after_start)
         if stop.endswith("_on_launch"):
             patch.setattr(subprocess.Popen, "_execute_child", signal_on_launch)
-        if stop == "interrupt_during_cleanup":
+        if stop in {"interrupt_during_cleanup", "interrupt_after_timeout"}:
             patch.setattr(summary_recovery.os, "killpg", interrupt_then_killpg)
+        if stop == "terminate_with_exited_group":
+            patch.setattr(summary_recovery.os, "killpg", kill_then_report_exited_group)
         with pytest.raises(stopping_error) as result:
             summary_recovery._comments(summary_recovery.Target("o", "r", 1), "fixture")
     if stop == "timeout":
@@ -650,6 +685,7 @@ def test_stopping_feedback_kills_the_fetch_child_and_cleans_scratch(tmp_path, mo
         ("interrupt_while_running", KeyboardInterrupt),
         ("terminate_while_running", SystemExit),
         ("interrupt_during_cleanup", SystemExit),
+        ("interrupt_after_timeout", KeyboardInterrupt),
     ],
 )
 def test_stopping_a_github_request_stops_its_child(tmp_path, monkeypatch, stop, expected):
@@ -689,11 +725,18 @@ def test_stopping_a_github_request_stops_its_child(tmp_path, monkeypatch, stop, 
         os.kill(os.getpid(), signal.SIGINT)
         return kill(child)
 
+    def time_out_after_start(child, *args, **kwargs):
+        wait_for_start()
+        raise subprocess.TimeoutExpired(child.args, 30)
+
     with monkeypatch.context() as patch:
         if stop == "interrupt":
             patch.setattr(subprocess.Popen, "communicate", interrupt_after_start)
         elif stop.endswith("_on_launch"):
             patch.setattr(subprocess.Popen, "_execute_child", signal_on_launch)
+        elif stop == "interrupt_after_timeout":
+            patch.setattr(subprocess.Popen, "communicate", time_out_after_start)
+            patch.setattr(subprocess.Popen, "kill", interrupt_then_kill)
         else:
             patch.setattr(subprocess.Popen, "communicate", signal_while_running)
             if stop == "interrupt_during_cleanup":
@@ -722,6 +765,45 @@ def test_an_armed_stop_signal_kills_first_and_holds_a_second_signal():
         sleep(1)
     assert result.value.code == 128 + signal.SIGTERM
     assert kills == ["kill"]
+
+
+def test_a_held_stop_signal_stops_a_failed_read_launch(monkeypatch):
+    def fail_after_signal(child, *args, **kwargs):
+        os.kill(os.getpid(), signal.SIGTERM)
+        raise OSError(errno.EAGAIN, "no processes")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess.Popen, "_execute_child", fail_after_signal)
+        with pytest.raises(SystemExit):
+            summary_comment.github_json("user")
+
+
+@pytest.mark.parametrize("ending", ["fetch_failed", "timeout"])
+def test_a_stop_signal_during_scratch_cleanup_waits_for_the_cleanup(tmp_path, monkeypatch, ending):
+    executable = tmp_path / "gh"
+    executable.write_text("#!/bin/bash\nexit 1\n")
+    executable.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    scratches = []
+    rmtree = summary_recovery.TemporaryDirectory._rmtree
+
+    def interrupt_then_remove(cls, name, *args, **kwargs):
+        scratches.append(name)
+        os.kill(os.getpid(), signal.SIGINT)
+        return rmtree(name, *args, **kwargs)
+
+    def time_out(child, *args, **kwargs):
+        raise subprocess.TimeoutExpired(child.args, 45)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            summary_recovery.TemporaryDirectory, "_rmtree", classmethod(interrupt_then_remove)
+        )
+        if ending == "timeout":
+            patch.setattr(subprocess.Popen, "communicate", time_out)
+        with pytest.raises(KeyboardInterrupt):
+            summary_recovery._comments(summary_recovery.Target("o", "r", 1), "fixture")
+    assert scratches and not Path(scratches[0]).exists()
 
 
 def test_a_held_stop_signal_keeps_a_rejected_write_launch_clearable(monkeypatch):

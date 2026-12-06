@@ -95,7 +95,7 @@ if ! MARKERS="$(printf '%s' "$SCAN_OUT" | jq -c --arg id "$COMMENT_ID" --arg rm 
       [.[][] | select((.in_reply_to_id | tostring) == $id) |
         select((.body // "") | . == $rm or startswith($rm + "\n") or startswith($rm + "\r\n"))]
     end
-  ' 2>"$ERR_FILE")"; then
+  ' 2>"$ERR_FILE")" || [[ -z "$MARKERS" ]]; then
   echo "reply_pr_comments: thread scan jq parse failed: $(head -c 200 "$ERR_FILE")" >&2
   exit 1
 fi

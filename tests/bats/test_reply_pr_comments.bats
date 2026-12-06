@@ -543,6 +543,16 @@ EOF
   [ ! -s "$MUTATION_LOG" ]
 }
 
+@test "a blank comment scan stops both modes without posting" {
+  : > "$REMOTE_COMMENTS"
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 1 ]
+  [ ! -s "$MUTATION_LOG" ]
+  run bash "$SCRIPT" --print-existing owner repo 1 10
+  [ "$status" -eq 1 ]
+  [ -z "$output" ] || [[ "$output" == *"jq parse failed"* ]]
+}
+
 @test "print-existing returns the owned marker reply without writing" {
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [
