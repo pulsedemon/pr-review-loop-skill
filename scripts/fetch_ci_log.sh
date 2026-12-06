@@ -89,8 +89,13 @@ fi
 # `link` values look like:
 #   https://github.com/owner/repo/actions/runs/<run_id>/job/<job_id>
 #   https://github.com/owner/repo/actions/runs/<run_id>
-RUN_ID=$(echo "$LINK" | sed -nE 's|.*/runs/([0-9]+)([/?#].*)?$|\1|p')
-JOB_ID=$(echo "$LINK" | sed -nE 's|.*/runs/[0-9]+/job/([0-9]+)([/?#].*)?$|\1|p')
+RUN_ID="" JOB_ID=""
+if [[ "$LINK" =~ ^.*/runs/([0-9]+)([/?#].*)?$ ]]; then
+  RUN_ID=${BASH_REMATCH[1]}
+fi
+if [[ "$LINK" =~ ^.*/runs/[0-9]+/job/([0-9]+)([/?#].*)?$ ]]; then
+  JOB_ID=${BASH_REMATCH[1]}
+fi
 
 if [[ -z "$RUN_ID" ]]; then
   echo "ERROR: could not extract run ID from link: $LINK" >&2
@@ -108,4 +113,7 @@ if ! LOG=$(gh run view "${LOG_ARGS[@]}" 2>"$GH_ERR"); then
   cat "$GH_ERR" >&2 || exit 1
   exit 4
 fi
-printf '%s\n' "$LOG" | tail -n "$LINES"
+if ! printf '%s\n' "$LOG" | tail -n "$LINES"; then
+  echo "ERROR: could not write the last $LINES log lines for '$CHECK_NAME'." >&2
+  exit 1
+fi

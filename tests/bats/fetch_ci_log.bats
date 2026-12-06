@@ -44,6 +44,25 @@ setup() {
   [[ "$status" -eq 5 && "$output" == *"no failed or cancelled check named 'build'"* ]]
 }
 
+@test "a failed log truncation is a setup error" {
+  stub_cmd gh 'case "$1" in
+    pr) echo "[{\"name\":\"build\",\"bucket\":\"fail\",\"link\":\"https://github.com/o/r/actions/runs/5/job/9\"}]" ;;
+    run) echo "build failed: boom" ;;
+  esac'
+  stub_cmd tail 'echo "ci log truncation failed" >&2; exit 4'
+  run bash "${SCRIPTS}/fetch_ci_log.sh" 42 build
+  [[ "$status" -eq 1 && "$output" == *"ci log truncation failed"* ]]
+}
+
+@test "a failed log fetch exits 4 with gh's diagnostic" {
+  stub_cmd gh 'case "$1" in
+    pr) echo "[{\"name\":\"build\",\"bucket\":\"fail\",\"link\":\"https://github.com/o/r/actions/runs/5/job/9\"}]" ;;
+    run) echo "HTTP 404: job log expired" >&2; exit 1 ;;
+  esac'
+  run bash "${SCRIPTS}/fetch_ci_log.sh" 42 build
+  [[ "$status" -eq 4 && "$output" == *"HTTP 404: job log expired"* ]]
+}
+
 @test "failing checks (gh exits non-zero with valid JSON) still resolve the link" {
   stub_cmd gh 'case "$1" in
     "pr")
