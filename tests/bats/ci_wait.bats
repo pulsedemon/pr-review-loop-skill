@@ -163,7 +163,7 @@ JSON'
 @test "failed-check formatting errors use the setup exit" {
   export CI_REAL_JQ
   CI_REAL_JQ=$(command -v jq)
-  stub_cmd gh 'echo "[{\"name\":\"build\",\"bucket\":\"fail\",\"link\":\"https://x\"}]"; exit 1'
+  stub_cmd gh 'echo "[{\"name\":\"build\",\"bucket\":\"fail\",\"link\":\"https://x\"}]"; echo "ci lookup interrupted" >&2; exit 1'
   stub_cmd jq '
     if [[ "$1" == -r ]]; then
       echo "ci failed-check formatting failed" >&2
@@ -173,7 +173,7 @@ JSON'
   '
   run bash "${SCRIPTS}/ci_wait.sh" 42 5 1
   [[ "$status" -eq 3 && "$output" == *"total=1 pending=0 failed=1"* ]]
-  [[ "$output" == *"ci failed-check formatting failed"* ]]
+  [[ "$output" == *"ci failed-check formatting failed"* && "$output" == *"ci lookup interrupted"* ]]
 }
 
 @test "failed check alongside a pending check returns 1 (not a timeout)" {
@@ -205,6 +205,14 @@ JSON'
   run bash "${SCRIPTS}/ci_wait.sh" 42 30 0
   [[ "$status" -eq 4 && "$output" == *"no checks registered after 5 consecutive polls"* ]]
   jq -e '.status == "no_checks"' .git/pr-loop/last_ci_status.json
+}
+
+@test "blank output from a successful lookup is a setup error, not the no-checks route" {
+  bats_require_minimum_version 1.5.0
+  stub_cmd gh 'printf " \t\n"; echo "ci lookup warning" >&2'
+  run --separate-stderr bash "${SCRIPTS}/ci_wait.sh" 42 30 0
+  [[ "$status" -eq 3 && "$stderr" == *"printed no check list"* && "$stderr" == *"ci lookup warning"* ]]
+  [[ ! -e .git/pr-loop/last_ci_status.json ]]
 }
 
 @test "a failed gh-error summary build returns a setup error without writing a snapshot" {

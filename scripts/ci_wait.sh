@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ci_wait.sh — poll `gh pr checks` until checks conclude. Concludes as soon as
+# ci_wait.sh: poll `gh pr checks` until checks conclude. Concludes as soon as
 # any check fails (exit 1) so a failure is surfaced even while other checks are
 # still pending; otherwise waits until no checks are pending (exit 0).
 #
@@ -9,12 +9,12 @@
 # If --repo is omitted, `gh` derives it from the current repo's `origin`.
 #
 # Exit codes:
-#   0 — all checks passed (or only skipped)
-#   1 — at least one check in bucket 'fail' or 'cancel'
-#   2 — timed out waiting for checks to conclude
-#   3 — local setup error, including an unwritable CI snapshot
-#   4 — no checks ever registered (5 consecutive empty polls)
-#   5 — `gh` call failed (non-empty stderr); see message on stderr
+#   0: all checks passed (or only skipped)
+#   1: at least one check in bucket 'fail' or 'cancel'
+#   2: timed out waiting for checks to conclude
+#   3: local setup error, including an unwritable CI snapshot or unusable check output
+#   4: no checks ever registered (5 consecutive empty polls)
+#   5: `gh` call failed (non-empty stderr); see message on stderr
 #
 # Writes JSON of the final check list (or error summary) to
 # CI_SNAPSHOT when set, otherwise <git-dir>/pr-loop/last_ci_status.json in a repo.
@@ -77,7 +77,14 @@ while true; do
   fi
 
   # process check output even when gh reports a nonzero status.
-  if ! RAW=$(gh pr checks "$PR" ${REPO_FLAG[@]+"${REPO_FLAG[@]}"} --json name,state,bucket,link 2>"$COMMAND_ERR") && [[ "$RAW" != *[![:space:]]* ]]; then
+  if RAW=$(gh pr checks "$PR" ${REPO_FLAG[@]+"${REPO_FLAG[@]}"} --json name,state,bucket,link 2>"$COMMAND_ERR"); then
+    # blank output is not a check list, so it must not count toward the no-checks exit.
+    if [[ "$RAW" != *[![:space:]]* ]]; then
+      echo "ERROR: gh pr checks succeeded but printed no check list." >&2
+      cat "$COMMAND_ERR" >&2 || true
+      exit 3
+    fi
+  elif [[ "$RAW" != *[![:space:]]* ]]; then
     ERR_TEXT=$(cat "$COMMAND_ERR") || exit 3
     # gh reports an empty check list on stderr.
     if ! printf '%s' "$ERR_TEXT" | grep -qi 'no checks reported'; then
@@ -87,9 +94,8 @@ while true; do
       write_summary "$GH_ERROR_SUMMARY"
       exit 5
     fi
+    RAW='[]'
   fi
-
-  [[ "$RAW" == *[![:space:]]* ]] || RAW='[]'
   COUNTS=$(jq -sr '
     if length == 1 and (.[0] | type) == "array" then .[0]
     else error("expected one check array")
@@ -133,7 +139,10 @@ while true; do
   if ((FAILED > 0)); then
     write_summary "$RAW"
     echo "CI concluded with $FAILED failed checks:"
-    jq -r '.[] | select(.bucket=="fail" or .bucket=="cancel") | "  - \(.name) [\(.bucket)] \(.link)"' <<<"$RAW" >&2 || exit 3
+    jq -r '.[] | select(.bucket=="fail" or .bucket=="cancel") | "  - \(.name) [\(.bucket)] \(.link)"' <<<"$RAW" >&2 || {
+      cat "$COMMAND_ERR" >&2 || true
+      exit 3
+    }
     exit 1
   fi
 
