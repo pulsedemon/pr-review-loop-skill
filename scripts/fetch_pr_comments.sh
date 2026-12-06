@@ -339,15 +339,14 @@ if ! printf '%s\n' "$ALL_RCMT" "$THREADS" | jq -se '
 fi
 if [[ -n "$CURRENT_USER" ]]; then
   if ! REVS=$(printf '%s\n' "$REVS" "$ALL_RCMT" | jq -s \
-    --arg user "$CURRENT_USER" --arg rm "$REPLY_MARKER" "$FIRST_LINE_MARKER_DEF"'
+    --arg user "$CURRENT_USER" --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" "$LOOP_MARKER_DEF"'
       .[0] as $reviews |
       (.[1] | group_by(.review_id) |
         map({key: .[0].review_id, value: .}) | from_entries) as $groups |
       [$reviews[] | ($groups[.id] // []) as $linked |
-        if .body == "" and .state == "COMMENTED" and .author == $user and
+        if .body == "" and .state == "COMMENTED" and owned_by_account and
           ($linked | length > 0) and
-          all($linked[]; .is_thread_root == false and .in_reply_to_id != null and
-            .author == $user and marker_on_first_line($rm))
+          all($linked[]; .in_reply_to_id != null and owned_reply)
         then . + {loop_reply_artifact: true} else . end]
     '); then
     empty_payload 'comments normalization failed'
