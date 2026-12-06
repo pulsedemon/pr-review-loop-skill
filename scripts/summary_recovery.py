@@ -25,7 +25,10 @@ _READY_LEAD = re.compile(
     re.IGNORECASE,
 )
 _HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
-_APPROVAL = re.compile(r"\s*All review checks pass\.", re.IGNORECASE)
+_APPROVAL = re.compile(
+    rf"All review checks pass\. ({'|'.join(map(re.escape, _CI_SENTENCES.values()))})",
+    re.IGNORECASE,
+)
 _RUN_BUCKETS = {
     "SUCCESS": "pass",
     "SKIPPED": "skipping",
@@ -154,19 +157,19 @@ def classify_ci(pr: dict[str, Any], reviewed_head: str) -> str:
     return next((key for key in ("fail", "pending", "pass", "skipping") if counts[key]), "empty")
 
 
-def _lead_line(body: str, *, standalone: bool = True) -> tuple[int, int]:
+def _lead_line(body: str) -> tuple[int, int]:
     """Span of the first line after the marker that is neither blank nor an ATX heading.
 
     The ready template's lead line, "All review checks pass." followed by the CI sentence,
-    belongs there. With `standalone`, a nonblank next line empties the span, since it could
-    make the lead a Setext heading or join it to more text.
+    belongs there. A nonblank next line empties the span, since it could make the lead a
+    Setext heading or join it to more text.
     """
     start = body.find("\n") + 1
     # split at LF only: splitlines also breaks at U+2028, which Markdown keeps in one line.
     lines = re.findall(r"[^\n]*\n|[^\n]+$", body[start:])
     for index, line in enumerate(lines):
         if line.strip() and not _HEADING.match(line):
-            if standalone and index + 1 < len(lines) and lines[index + 1].strip():
+            if index + 1 < len(lines) and lines[index + 1].strip():
                 return start, start
             return start, start + len(line)
         start += len(line)
@@ -177,9 +180,14 @@ def has_ci_sentence(body: str) -> bool:
     return _READY_LEAD.fullmatch(body, *_lead_line(body)) is not None
 
 
-def leads_with_approval(body: str) -> bool:
-    """Whether the first paragraph opens with the approval statement, in any layout."""
-    return _APPROVAL.match(body, *_lead_line(body, standalone=False)) is not None
+def states_approval(body: str) -> bool:
+    """Whether the body anywhere states the approval with its CI sentence.
+
+    Link targets, emphasis, code, quote and link markers and line breaks are ignored, so
+    Markdown layout cannot hide the statement.
+    """
+    text = re.sub(r"[*_>`\[\]]", "", re.sub(r"\]\([^)]*\)", "", body))
+    return _APPROVAL.search(" ".join(text.split())) is not None
 
 
 def with_ci_sentence(body: str, ci: str) -> str:

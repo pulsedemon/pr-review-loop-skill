@@ -131,10 +131,6 @@ def _run_gh(signals: StopSignals, *args: str, body: str | None) -> subprocess.Co
             stdin=subprocess.PIPE if body is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            # GitHub sends UTF-8 whatever the host locale. a bad byte must not hide the status
-            # line; a replaced receipt body fails the receipt check and stays unconfirmed.
-            encoding="utf-8",
-            errors="replace",
             # gh formats JSON for a terminal when either is set, which breaks parsing.
             env={
                 **{
@@ -153,12 +149,21 @@ def _run_gh(signals: StopSignals, *args: str, body: str | None) -> subprocess.Co
             # a write's body goes out only through communicate, so an earlier stop sent nothing.
             if signals.received:
                 raise error("a stop signal arrived before the request was sent")
-            output, stderr = child.communicate(body, timeout=30)
+            raw, raw_stderr = child.communicate(
+                body.encode() if body is not None else None, timeout=30
+            )
         except BaseException as exc:
             child.kill()
             if isinstance(exc, (OSError, subprocess.TimeoutExpired)):
                 raise SummaryError(f"GitHub request did not finish ({exc})") from exc
             raise
+    # GitHub sends UTF-8 whatever the host locale. only the diagnostic may be lossy: a
+    # replaced character could make a receipt or marker match what was never written.
+    stderr = raw_stderr.decode(errors="replace")
+    try:
+        output = raw.decode()
+    except UnicodeDecodeError as exc:
+        raise SummaryError(f"GitHub returned undecodable output ({stderr.strip() or exc})") from exc
     return subprocess.CompletedProcess(command, child.returncode, output, stderr)
 
 

@@ -81,7 +81,8 @@ arrays, so capture again until this block exits 0.
 
    ```bash
    LAST=$(grep '"kind":"iteration"' "$LOOP_DIR/metrics.jsonl" | tail -1)
-   jq -e --argjson m "$LAST" '.history[-1].human_comments as $hc |
+   jq -e --argjson m "$LAST" '$m.iteration == .history[-1].iteration and
+     .history[-1].human_comments as $hc |
      any($hc.reviews[]; .body == "") and any($hc.reviews[]; .body != "") and
      $m.n_issue_comments == ($hc.issue_comments | length) and
      $m.n_review_comments == ($hc.review_comments | length) and
@@ -106,7 +107,8 @@ arrays, so capture again until this block exits 0.
      any(.review_comments[]; .id == $root and .is_thread_root and .body == $root_body) and
      any(.reviews[]; .id == $review and .body == $review_body) and
      all(.review_comments[] | select(.is_thread_root == false);
-       .author != $user or (marker_line | not))
+       .author != $user or (marker_line | not)) and
+     all(.review_threads[].replies[]; .author != $user or (marker_line | not))
    ' "$HC/hc.json"
    ```
 

@@ -109,9 +109,10 @@ elif "--method" in args:
         sys.exit(1)
     receipt = {**result, "id": data.get("receipt_id", 11), **data.get("receipt", {})}
     # GitHub sends raw UTF-8, which an ASCII locale cannot decode.
-    sys.stdout.buffer.write(
-        ("HTTP/2.0 200 OK\n\n" + json.dumps(receipt, ensure_ascii=False)).encode()
-    )
+    raw = ("HTTP/2.0 200 OK\n\n" + json.dumps(receipt, ensure_ascii=False)).encode()
+    if data.get("undecodable_receipt"):
+        raw = raw.replace("\ufffd".encode(), b"\xff")
+    sys.stdout.buffer.write(raw)
 elif args[0].endswith("/issues/1/comments"):
     if data.get("incomplete") or (data.get("incomplete_feedback") and "--slurp" in args):
         if "--slurp" in args:
@@ -485,6 +486,10 @@ def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout, text):
         "## Ready to merge\n\nAll review checks pass. CI is green.",
         "## Ready to merge\n\nAll review checks pass. CI is green.\nSee the checks above.",
         "## Ready to merge\nAll review checks pass. CI is green.\n## Review results",
+        "## Ready to merge\n\n<!-- note -->\n\nAll review checks pass. CI is green.",
+        "**All review checks pass.** CI is green.",
+        "> All review checks pass.\n> CI is green.",
+        "[All review checks pass.](https://example.test) `CI is green.`",
     ],
 )
 def test_a_needs_attention_summary_cannot_lead_with_the_approval_statement(checkout, text):
@@ -494,6 +499,23 @@ def test_a_needs_attention_summary_cannot_lead_with_the_approval_statement(check
     assert "cannot lead with the approval statement" in result.stderr
     assert "pending_summary" not in checkout.saved()
     assert checkout.requests() == []
+
+
+def test_a_needs_attention_summary_can_quote_the_approval_wording(checkout):
+    snapshot = checkout.save_state()
+    text = '- require "All review checks pass." with its CI sentence'
+    expect(checkout.publish(snapshot, text), 0)
+    assert checkout.published_body() == summary(text)
+
+
+def test_undecodable_receipt_leaves_the_attempt_unconfirmed(checkout):
+    snapshot = checkout.save_state()
+    checkout.set_remote(undecodable_receipt=True)
+    result = checkout.publish(snapshot, "new \ufffd")
+    expect(result, 16)
+    assert "undecodable output" in result.stderr
+    assert checkout.saved()["pending_summary"]["attempt"]["comment_id"] is None
+    assert "completed_at" not in checkout.saved()
 
 
 def test_rejection_survives_an_undecodable_diagnostic(checkout):

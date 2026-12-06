@@ -46,8 +46,8 @@ from summary_recovery import (
     Recovery,
     approval_change,
     has_ci_sentence,
-    leads_with_approval,
     observe_recovery,
+    states_approval,
     with_ci_sentence,
 )
 
@@ -264,7 +264,7 @@ def _validate_summary_body(body: str, status: str) -> None:
         raise StateValidationError(
             'approval summary must lead with "All review checks pass." and its CI statement'
         )
-    if status != "SUCCESS" and leads_with_approval(body):
+    if status != "SUCCESS" and states_approval(body):
         raise StateValidationError(f"{status} summary cannot lead with the approval statement")
 
 
@@ -1669,7 +1669,7 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
         require_writable_iteration(state)
         if "pending_summary" in snapshot:
             raise LoopConflict("the rendered summary intent changed")
-    elif pending != snapshot.get("pending_summary") or replacement is None or "attempt" in pending:
+    elif pending != snapshot.get("pending_summary") or replacement is None or "body" in replacement:
         raise LoopConflict("recover the pending summary before publishing")
     split = status == "SCOPE_SPLIT_RECOMMENDED"
     if (status != "EXTERNAL_PUSH" and _scope_aborted(state) != split) or (
@@ -1680,7 +1680,7 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
     body = Path(args.summary_body).read_text(encoding="utf-8")
     _validate_summary_body(body, status)
     if replacement is not None:
-        if "body" in replacement or replacement["status"] != status:
+        if replacement["status"] != status:
             raise LoopConflict("the rendered replacement summary changed")
         replacement["body"] = body
     else:
