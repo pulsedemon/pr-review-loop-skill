@@ -314,7 +314,7 @@ state = state_reviewed_by(("tests", "security"), iteration=2, baseline=feedback)
 state.update(owner="owner", repo="repo", pr_number=7, iteration_reservation="writer")
 state["history"][-1].update(
     head_sha_before=sys.argv[1], head_sha_after=sys.argv[1],
-    review_base={"branch": "main", "sha": "1" * 40},
+    review_base={"branch": "release/1", "sha": "1" * 40},
 )
 Path(".git/pr-loop/state.json").write_text(json.dumps(state), encoding="utf-8")
 print(json.dumps(feedback))
@@ -322,7 +322,7 @@ PY
   )
   stub_cmd gh '
     [[ "$1 $2 $3" == "api repos/owner/repo/pulls/7 --jq" ]] || exit 99
-    printf "{\"head\":{\"ref\":\"topic\",\"sha\":\"%s\"},\"base\":{\"ref\":\"main\",\"sha\":\"%s\"}}\n" \
+    printf "{\"head\":{\"ref\":\"topic\",\"sha\":\"%s\"},\"base\":{\"ref\":\"release/1\",\"sha\":\"%s\"}}\n" \
       "$REVIEWED_HEAD" "$BASE_SHA" | jq -c "$4"
   '
 

@@ -269,11 +269,10 @@ def _validate_summary_body(body: str, status: str) -> None:
 
 
 def _validate_reviewed_base(state: dict[str, Any]) -> None:
-    history = state.get("history")
-    if not isinstance(history, list) or not history:
-        raise StateValidationError("approval publication requires a completed review")
-    entry = history[-1]
     reviewed_head = _resume_head(state, _validated_iteration(state, require_present=True))
+    if not state["history"]:
+        raise StateValidationError("approval publication requires a completed review")
+    entry = state["history"][-1]
     if entry.get("head_sha_before") != reviewed_head:
         raise StateValidationError("approval publication requires a review of the final head")
     if "review_base" not in entry:

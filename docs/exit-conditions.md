@@ -49,7 +49,7 @@ or CI introduced the blockers. iteration N at the limit may finish review and
 approve, but further edits require another review and return `MAX_ITERATIONS`.
 earlier §4d and §4d.1 comparisons keep their existing precedence. after the
 edit check, [reserve the iteration](resume.md#iteration-writes) before changing
-files. exit 15 from either call ends locally.
+files. exit 15 from the reservation ends locally.
 
 completion uses `phase:"completion"` with the just-completed iteration number;
 its comment inputs and decisions are owned by [comment handling](comment-handling.md#success-gate-4d1).
