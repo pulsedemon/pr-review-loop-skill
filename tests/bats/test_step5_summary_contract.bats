@@ -250,8 +250,8 @@ NO_PROGRESS
   init=$(_cached_section SKILL.md "### Step 3: Initialize loop state")
   init_code=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "### Step 3: Initialize loop state")
   grep -Fq 'Route a failed authentication or metadata command to `SETUP_ERROR` with its exit code and captured diagnostic.' <<<"$startup"
-  grep -Fxq 'gh auth status 2> <diagnostic_file> &&' <<<"$startup_code"
-  grep -Eq '^ *gh pr view .+ 2> <diagnostic_file>$' <<<"$startup_code"
+  grep -Fxq 'env -u GH_FORCE_TTY -u CLICOLOR_FORCE gh auth status 2> <diagnostic_file> &&' <<<"$startup_code"
+  grep -Eq '^ *env -u GH_FORCE_TTY -u CLICOLOR_FORCE gh pr view .+ 2> <diagnostic_file>$' <<<"$startup_code"
   grep -Fq "$fetch_command" <<<"$fetch"
   grep -Fq 'Other nonzero exits route to `SETUP_ERROR` with their captured diagnostics.' <<<"$fetch"
   grep -Fq 'Other nonzero initialization exits route to `SETUP_ERROR` with the captured diagnostic.' <<<"$init"

@@ -24,6 +24,7 @@ _READY_LEAD = re.compile(
     rf"All review checks pass\. ({'|'.join(map(re.escape, _CI_SENTENCES.values()))})\s*",
     re.IGNORECASE,
 )
+_HEADING = re.compile(r"#{1,6}(?:[ \t]|$)")
 _RUN_BUCKETS = {
     "SUCCESS": "pass",
     "SKIPPED": "skipping",
@@ -160,7 +161,7 @@ def _lead_line(body: str) -> tuple[int, int]:
     """
     start = body.find("\n") + 1
     for line in body[start:].splitlines(keepends=True):
-        if line.strip() and not line.startswith("#"):
+        if line.strip() and not _HEADING.match(line):
             return start, start + len(line)
         start += len(line)
     return start, start

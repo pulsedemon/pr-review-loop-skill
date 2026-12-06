@@ -387,7 +387,7 @@ def require_current_loop(state: dict[str, Any], expected: list[Any] | None, iter
         raise LoopConflict("selected loop advanced since it was read")
 
 
-def require_iteration_owner(state: dict[str, Any]) -> None:
+def require_writable_iteration(state: dict[str, Any]) -> None:
     reservation = state.get("iteration_reservation")
     if reservation is not None and reservation != os.environ.get("LOOP_RESERVATION"):
         raise LoopConflict("another invocation has reserved the iteration")
@@ -408,7 +408,7 @@ def load_selected_state(path: str | Path, iteration: int | None) -> dict[str, An
     state = load_state(path)
     if iteration is not None:
         require_current_loop(state, selected_identity(), iteration)
-        require_iteration_owner(state)
+        require_writable_iteration(state)
     return state
 
 
@@ -1634,7 +1634,7 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
         state=state, terminal_status=args.terminal_status, timestamp=args.timestamp
     )
     if args.summary_body is None:
-        require_iteration_owner(state)
+        require_writable_iteration(state)
         if status in SUMMARY_STATUSES and not state.get("dry_run", False):
             raise StateValidationError("this terminal route requires the summary body and snapshot")
         aborted = _scope_aborted(state)
@@ -1657,7 +1657,7 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
     pending = state.get("pending_summary")
     replacement = pending.get("replacement") if pending is not None else None
     if pending is None:
-        require_iteration_owner(state)
+        require_writable_iteration(state)
         if "pending_summary" in snapshot:
             raise LoopConflict("the rendered summary intent changed")
     elif pending != snapshot.get("pending_summary") or replacement is None or "attempt" in pending:
@@ -1929,7 +1929,7 @@ def _write_loop_update(args: argparse.Namespace) -> int:
     with state_lock(args.state):
         state = load_state(args.state)
         require_current_loop(state, expected, iteration)
-        require_iteration_owner(state)
+        require_writable_iteration(state)
         if _scope_aborted(state):
             raise LoopConflict("the saved scope decision calls for a split")
         if args.command == "increment-forced-adversary":
@@ -1962,7 +1962,7 @@ def _iteration_reservation(args: argparse.Namespace) -> int:
         state = load_state(args.state)
         require_current_loop(state, selected_identity(), selected_iteration())
         if args.command == "reserve-iteration":
-            require_iteration_owner(state)
+            require_writable_iteration(state)
             if _scope_aborted(state):
                 raise LoopConflict("the saved scope decision calls for a split")
             token = state.setdefault("iteration_reservation", uuid4().hex)
@@ -1974,7 +1974,7 @@ def _iteration_reservation(args: argparse.Namespace) -> int:
                 raise LoopConflict("the abandoned iteration reservation changed")
             state["loop_id"] = uuid4().hex
         else:
-            require_iteration_owner(state)
+            require_writable_iteration(state)
         state.pop("iteration_reservation", None)
         write_state_file(args.state, state)
         return _print_loop_identity(state)
@@ -2096,7 +2096,7 @@ def _main(argv: list[str] | None = None) -> int:
                     raise LoopConflict("selected loop advanced during resume")
                 if "pending_summary" in live:
                     return 16
-                require_iteration_owner(live)
+                require_writable_iteration(live)
                 decision = resume_decision(
                     state=live,
                     current_head=args.current_head,

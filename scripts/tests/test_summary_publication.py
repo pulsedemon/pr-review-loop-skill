@@ -70,7 +70,8 @@ if args[0] == "graphql":
             remote.write_text(json.dumps(data))
         pr = {
             "state": "OPEN", "isDraft": data.get("draft", False),
-            "headRefName": "topic", "baseRefName": data.get("base", "main"), "headRefOid": head,
+            "headRefName": data.get("head_branch", "topic"),
+            "baseRefName": data.get("base", "main"), "headRefOid": head,
             "baseRefOid": data.get("base_sha", "1" * 40),
             "commits": {"nodes": [{"commit": {
                 "oid": head, "statusCheckRollup": data.get("rollup"),
@@ -104,7 +105,8 @@ elif "--method" in args:
         sys.exit(1)
     if mode == "unconfirmed":
         sys.exit(1)
-    print("HTTP/2.0 200 OK\n\n" + json.dumps({**result, "id": data.get("receipt_id", 11)}))
+    receipt = {**result, "id": data.get("receipt_id", 11), **data.get("receipt", {})}
+    print("HTTP/2.0 200 OK\n\n" + json.dumps(receipt))
 elif args[0].endswith("/issues/1/comments"):
     if data.get("incomplete") or (data.get("incomplete_feedback") and "--slurp" in args):
         if "--slurp" in args:
@@ -456,6 +458,7 @@ def test_recovery_rejects_an_approval_as_a_replacement(checkout):
         "checks cleared\n\n- quoted: All review checks pass. CI is green.",
         "## Ready to merge\n\n- All review checks pass. CI is green.",
         "All review checks pass. CI is green. See below.",
+        "#note\n\nAll review checks pass. CI is green.",
     ],
 )
 def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout, text):
@@ -1056,6 +1059,17 @@ def test_patch_receipt_for_another_comment_leaves_attempt_unconfirmed(checkout):
     assert checkout.remote_data()["writes"] == 1
 
 
+@pytest.mark.parametrize("receipt", [{"body": summary("other")}, {"user": {"login": "other"}}])
+def test_receipt_for_another_body_or_author_leaves_attempt_unconfirmed(checkout, receipt):
+    snapshot = checkout.save_state()
+    checkout.set_remote(receipt=receipt)
+    expect(checkout.publish(snapshot, "new"), 16)
+    state = checkout.saved()
+    assert "completed_at" not in state
+    assert state["pending_summary"]["attempt"]["comment_id"] is None
+    assert checkout.remote_data()["writes"] == 1
+
+
 def test_confirmed_rejection_clears_only_the_named_attempt(checkout):
     snapshot = checkout.save_state()
     checkout.set_remote(mode="unconfirmed")
@@ -1284,7 +1298,15 @@ def test_duplicate_owned_summaries_do_not_allow_a_mutation(checkout):
     assert checkout.remote_data()["writes"] == 0
 
 
-def test_ineligible_pr_can_reconcile_before_gate_without_a_write(checkout):
+@pytest.mark.parametrize(
+    "ineligible",
+    [
+        {"draft": True},
+        *({"head_branch": name} for name in sorted(summary_recovery._PROTECTED_BRANCHES)),
+        {"head_branch": "topic", "base": "topic"},
+    ],
+)
+def test_ineligible_pr_can_reconcile_before_gate_without_a_write(checkout, ineligible):
     snapshot = checkout.save_state()
     observe = (
         sys.executable,
@@ -1304,13 +1326,12 @@ def test_ineligible_pr_can_reconcile_before_gate_without_a_write(checkout):
     checkout.set_remote(mode="unconfirmed")
     expect(checkout.publish(snapshot, "created late"), 16)
     assert json.loads(expect(checkout.run(*observe), 0))["pending_summary"] is True
-    checkout.set_remote(
-        draft=True,
-        comment=checkout.remote_data()["last_submission"],
-    )
+    checkout.set_remote(**ineligible, comment=checkout.remote_data()["last_submission"])
     expect(checkout.recover("--reconcile-only"), 0)
     assert "attempt" not in checkout.saved()["pending_summary"]
-    expect(checkout.recover(), 16)
+    result = checkout.recover()
+    expect(result, 16)
+    assert "not eligible for review-loop writes" in result.stderr
     assert "completed_at" not in checkout.saved()
     assert checkout.remote_data()["writes"] == 1
 
@@ -1771,6 +1792,34 @@ def test_a_request_specific_ci_error_still_publishes_its_replacement(checkout, r
         expect(checkout.publish_replacement(result, "CI could not be read"), 0)
     assert checkout.published_body() == summary("CI could not be read")
     assert checkout.metrics() == ["CI_STUCK"]
+
+
+def test_replacement_publishes_only_under_its_rendered_status(checkout):
+    snapshot = approval_snapshot(checkout)
+    checkout.set_remote(mode="rejected", rollup=rollup())
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
+    checkout.set_remote(mode="ok", ci_error=True)
+    result = json.loads(expect(checkout.recover(iteration=1), 0))
+    pending = result["state"]["pending_summary"]
+    assert pending["replacement"]["status"] == "CI_STUCK"
+    replacement = checkout.root / "replacement.json"
+    replacement.write_text(json.dumps(result["state"]))
+    published = checkout.publish(
+        replacement,
+        "CI could not be read",
+        generation=result["identity"][-1],
+        iteration=result["iteration"],
+        status="NO_PROGRESS",
+    )
+    expect(published, 15)
+    assert "rendered replacement summary changed" in published.stderr
+    assert checkout.saved()["pending_summary"] == pending
+    assert checkout.remote_data()["writes"] == 1
 
 
 @pytest.mark.parametrize("boundary", ["before_rendered_publish", "during_lookup", "during_replay"])

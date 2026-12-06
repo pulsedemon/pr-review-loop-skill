@@ -330,6 +330,19 @@ JSON
   [[ "$status" -eq 2 && ! -s "$MUTATION_LOG" ]]
 }
 
+@test "a new reply needs text under an LF-terminated marker line" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"}]]
+JSON
+  local body
+  for body in '<!-- pr-review-loop-reply -->' $'<!-- pr-review-loop-reply -->\n' $'<!-- pr-review-loop-reply -->\n \n'; do
+    printf '%s' "$body" > "$BODY"
+    run bash "$SCRIPT" owner repo 1 10 "$BODY"
+    [[ "$status" -eq 2 && "$output" == *"requires an LF marker line and reply text"* ]]
+  done
+  [[ ! -s "$MUTATION_LOG" ]]
+}
+
 @test "the exact reply snapshot survives the body file moving during the scan" {
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nstored reply\n","in_reply_to_id":10}]]

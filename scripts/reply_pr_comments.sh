@@ -137,9 +137,10 @@ if [[ "$OWNED_COUNT" -eq 1 ]]; then
   fi
 fi
 
-# stored CRLF bodies can be replayed as no-ops. writes reject a CRLF marker line.
-if [[ "$FIRST_LINE" != "$REPLY_MARKER" ]]; then
-  echo "reply_pr_comments: new or changed reply requires an LF marker line: $BODY_FILE" >&2
+# stored CRLF bodies can be replayed as no-ops. writes need an LF marker line and a reply under it.
+REPLY_TEXT="${BODY#*$'\n'}"
+if [[ "$BODY" != "$REPLY_MARKER"$'\n'* || -z "${REPLY_TEXT//[[:space:]]/}" ]]; then
+  echo "reply_pr_comments: new or changed reply requires an LF marker line and reply text: $BODY_FILE" >&2
   exit 2
 fi
 

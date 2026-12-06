@@ -4,7 +4,7 @@
 
 ## Setup
 
-Pick any open PR with at least: one resolved review thread, one unresolved inline comment, one issue comment, one review with `state: CHANGES_REQUESTED`, and the loop's own prior summary comment (run the loop once first to plant it).
+Pick any open PR with at least: one resolved review thread, one unresolved inline comment, one issue comment, one review with `state: CHANGES_REQUESTED`, one review submitted with an empty body (such as an approval without a comment), and the loop's own prior summary comment (run the loop once first to plant it).
 
 For the marker-retention check, use a foreign issue comment, an unresolved
 inline root and a submitted review that each have a reserved marker on the
@@ -67,12 +67,17 @@ bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > "$HC/hc.
    ```
 
 7. **Per-iteration metric record carries the three sub-counters.** The latest
-   `iteration` record has `n_issue_comments`, `n_review_comments` and
-   `n_reviews`. `n_reviews` excludes empty-body review records:
+   `iteration` record's `n_issue_comments`, `n_review_comments` and `n_reviews`
+   equal the counts in the discussion snapshot saved for that iteration.
+   `n_reviews` excludes empty-body review records:
 
    ```bash
    LAST=$(grep '"kind":"iteration"' "$LOOP_DIR/metrics.jsonl" | tail -1)
-   echo "$LAST" | jq -e 'has("n_issue_comments") and has("n_review_comments") and has("n_reviews")'
+   jq -e --argjson m "$LAST" '.history[-1].human_comments as $hc |
+     any($hc.reviews[]; .body == "") and any($hc.reviews[]; .body != "") and
+     $m.n_issue_comments == ($hc.issue_comments | length) and
+     $m.n_review_comments == ($hc.review_comments | length) and
+     $m.n_reviews == ([$hc.reviews[] | select(.body != "")] | length)' "$LOOP_DIR/state.json"
    ```
 
 8. **Failure behavior.** A missing `gh` exits 7. A failed discussion fetch

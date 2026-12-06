@@ -62,6 +62,21 @@ setup() {
   [[ "$output" == $'4\n3\t1\ta.txt\n1\t0\tsrc.js' ]]
 }
 
+@test "a local base branch counts when the fetched one is absent" {
+  git update-ref -d refs/remotes/origin/main
+  git update-ref refs/heads/main HEAD~1
+  run bash -c "${SCRIPTS}/count_new_loc.sh main 2>${BATS_TEST_TMPDIR}/err"
+  [[ "$status" -eq 0 ]]
+  [[ "$output" == $'4\n3\t1\ta.txt\n1\t0\tsrc.js' ]]
+}
+
+@test "a tag alone does not satisfy the base branch" {
+  git update-ref -d refs/remotes/origin/main
+  git tag release HEAD
+  run bash "${SCRIPTS}/count_new_loc.sh" release
+  [[ "$status" -eq 2 && "$output" == *"base branch 'origin/release' (and local 'release') not found"* ]]
+}
+
 @test "usage error returns exit 1" {
   run bash "${SCRIPTS}/count_new_loc.sh"
   [[ "$status" -eq 1 ]]
