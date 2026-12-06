@@ -23,9 +23,34 @@ def test_prose_before_object():
     assert last_object(f"checking the diff now.\n{REVIEW_TEXT}\n") == REVIEW
 
 
+def test_fenced_reply():
+    assert last_object(f"```json\n{REVIEW_TEXT}\n```\n") == REVIEW
+    assert last_object(f"```\n{REVIEW_TEXT}\n```") == REVIEW
+
+
+def test_prose_and_bullets_before_fenced_reply():
+    prose = "reviewed the diff.\n\n- one nit\n- nothing blocking\n\n"
+    text = f"{prose}```json\n{json.dumps(REVIEW, indent=2)}\n```\n"
+    assert last_object(text) == REVIEW
+
+
+def test_fenced_reply_before_witch_trailer():
+    text = f"```json\n{REVIEW_TEXT}\n```\n\nPermission denied: Bash  x  $ gh pr view\n"
+    assert last_object(text) == REVIEW
+
+
+def test_fenced_example_before_bare_reply():
+    example = {"reviewer": "example", "verdict": "comment", "findings": []}
+    text = f"the shape is:\n```json\n{json.dumps(example)}\n```\nanswer:\n{REVIEW_TEXT}\n"
+    assert last_object(text) == REVIEW
+
+
 def test_fenced_rejected():
-    assert last_object(f"```json\n{REVIEW_TEXT}\n```\n") is None
     assert last_object(f"```json\n{REVIEW_TEXT}\n") is None
+    assert last_object(f"```json\n{REVIEW_TEXT}\n```\nhope that helps\n") is None
+    assert last_object(f"```json\n{REVIEW_TEXT}\nalso this\n```\n") is None
+    assert last_object(f"```json\n{REVIEW_TEXT}\n{REVIEW_TEXT}\n```\n") is None
+    assert last_object(f"```json\n[{REVIEW_TEXT}]\n```\n") is None
 
 
 def test_last_of_several():
