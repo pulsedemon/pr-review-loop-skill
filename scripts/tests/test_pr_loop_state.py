@@ -397,7 +397,7 @@ def test_state_publish_holds_the_shared_lock(command, monkeypatch, tmp_path) -> 
             if argv[:2] == ["gh", "pr"]:
                 return json.dumps(_META)
             return {
-                ("git", "rev-parse", "--abbrev-ref", "HEAD"): _META["headRefName"],
+                ("git", "branch", "--show-current"): _META["headRefName"],
                 ("git", "rev-parse", "HEAD"): _META["headRefOid"],
             }[tuple(argv)]
 

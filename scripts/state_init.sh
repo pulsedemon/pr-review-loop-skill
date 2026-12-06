@@ -18,9 +18,12 @@
 #      schema cap could not be read (jq invocation failed — file missing or
 #      malformed JSON — or the path is missing/null/non-numeric)
 #   7  gh pr view failed for the given owner/repo/PR
-#   15 bound iteration or checkout changed before initialization
+#   15 bound iteration or checkout changed, an active writer owns the selection, or a
+#      summary is pending
 
 set -euo pipefail
+# gh formats JSON for a terminal when either is set, which breaks parsing.
+unset GH_FORCE_TTY CLICOLOR_FORCE
 
 if [[ $# -lt 3 ]]; then
   echo "Usage: $0 <owner> <repo> <pr_number> [max_iterations] [dry_run]" >&2

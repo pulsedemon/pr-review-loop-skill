@@ -6,8 +6,7 @@ setup() {
   make_tmp_repo
 }
 
-# Wire the temp repo to a bare remote and push `main` so origin/<branch> exists.
-# Echoes the remote head SHA, which is what safe_push.sh expects as arg 2.
+# return the branch tip recorded on the local bare remote.
 setup_remote() {
   local branch="$1"
   git checkout -q -b "$branch"
@@ -76,6 +75,33 @@ setup_remote() {
   run bash "${SCRIPTS}/safe_push.sh" feat/x "$expected"
   [[ "$status" -eq 12 ]]
   [[ "$output" == *"moved externally"* ]]
+}
+
+@test "pushes the branch when local and remote tags share its short name" {
+  local expected
+  expected="$(setup_remote feat/x)"
+  git tag feat/x HEAD^
+  git push -q origin refs/tags/feat/x
+  git commit -q --allow-empty -m "iteration commit"
+
+  run bash "${SCRIPTS}/safe_push.sh" feat/x "$expected"
+  [[ "$status" -eq 0 ]]
+  [[ "$(git --git-dir="${BATS_TEST_TMPDIR}/remote.git" rev-parse refs/heads/feat/x)" == "$(git rev-parse HEAD)" ]]
+  [[ "$(git --git-dir="${BATS_TEST_TMPDIR}/remote.git" rev-parse refs/tags/feat/x)" == "$(git rev-parse HEAD~2)" ]]
+}
+
+@test "a remote tag sharing the branch name cannot hide an external push" {
+  local expected external
+  expected="$(setup_remote feat/x)"
+  git push -q origin "$expected:refs/tags/feat/x"
+  external=$(git commit-tree 'HEAD^{tree}' -p HEAD -m "external push")
+  git push -q origin "$external:refs/heads/feat/x"
+  git update-ref refs/remotes/origin/feat/x "$expected"
+  git commit -q --allow-empty -m "iteration commit"
+
+  run bash "${SCRIPTS}/safe_push.sh" feat/x "$expected"
+  [[ "$status" -eq 12 && "$output" == *"moved externally since this iteration started"* ]]
+  [[ "$(git --git-dir="${BATS_TEST_TMPDIR}/remote.git" rev-parse refs/heads/feat/x)" == "$external" ]]
 }
 
 @test "rejects a rewind immediately before the real push with exit 12" {

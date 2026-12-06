@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 
 _REVIEWED_HEAD = "reviewed-head"
+_REVIEWED_BASE = {"branch": "main", "sha": "1" * 40}
 
 
 def comments(*, threads=(), issues=(), reviews=(), error=None) -> dict[str, object]:
@@ -29,6 +30,7 @@ def state_reviewed_by(
                 "iteration": iteration,
                 "head_sha_before": _REVIEWED_HEAD,
                 "head_sha_after": _REVIEWED_HEAD,
+                "review_base": dict(_REVIEWED_BASE),
                 "reviewers_completed": list(approvers),
                 "reviewer_errors": [],
                 "human_comments": comments() if baseline is None else baseline,
@@ -50,4 +52,5 @@ def completion_request(iteration=1, *, current=None) -> dict[str, object]:
         "comments": comments() if current is None else current,
         "current_head": _REVIEWED_HEAD,
         "remote_head": _REVIEWED_HEAD,
+        "remote_base": dict(_REVIEWED_BASE),
     }

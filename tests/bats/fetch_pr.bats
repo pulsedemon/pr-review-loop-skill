@@ -5,6 +5,7 @@ load test_helper
 setup() {
   make_tmp_repo
   export LOOP_IDENTITY=null
+  export GH_FORCE_TTY=1 CLICOLOR_FORCE=1
 }
 
 prepare_resume() {
@@ -22,7 +23,7 @@ prepare_resume() {
   }' >.git/pr-loop/state.json
   stub_cmd gh '
     if [[ "$1" != --version && -n "${FETCH_TEST_TRACE:-}" ]]; then
-      printf "gh %s\n" "$*" >> "$FETCH_TEST_TRACE"
+      { printf gh; printf " [%s]" "$@"; echo; } >> "$FETCH_TEST_TRACE"
     fi
     case "$*" in
       --version) echo "gh version 2.50.0" ;;
@@ -38,7 +39,7 @@ prepare_resume() {
     case "$1" in
       ls-remote|fetch|pull|checkout)
         if [[ -n "${FETCH_TEST_TRACE:-}" ]]; then
-          printf "git %s\n" "$*" >> "$FETCH_TEST_TRACE"
+          { printf git; printf " [%s]" "$@"; echo; } >> "$FETCH_TEST_TRACE"
         fi ;;
     esac
     case "$1" in
@@ -58,7 +59,12 @@ prepare_resume() {
         else
           printf "%s\t%s\n" "$FETCH_TEST_REMOTE" refs/pull/1/head
         fi ;;
-      fetch) echo base-ref > .git/FETCH_HEAD ;;
+      fetch)
+        if [[ -n "${FETCH_TEST_LOCAL_REMOTE:-}" ]]; then
+          shift 2
+          exec "$FETCH_TEST_GIT" fetch "$FETCH_TEST_LOCAL_REMOTE" "$@"
+        fi
+        echo base-ref > .git/FETCH_HEAD ;;
       pull) echo pull >> "$FETCH_TEST_ACTIONS" ;;
       *) exec "$FETCH_TEST_GIT" "$@" ;;
     esac'
@@ -91,10 +97,11 @@ prepare_resume() {
 
 @test "exits 5 on origin mismatch" {
   stub_cmd gh 'echo "gh version 2.50.0 (2024-01-01)"; exit 0'
-  git remote add origin https://github.com/other/repo.git
+  git remote add origin https://fixture-user:fixture-password@github.com/other/repo.git
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 5 ]]
   [[ "$output" == *"does not match"* ]]
+  [[ "$output" != *"fixture-password"* ]]
 }
 
 @test "origin lookup reports the invalid refspec on an existing remote" {
@@ -190,6 +197,18 @@ prepare_resume() {
       [[ ! -e .git/pr-loop/state.json ]]
     done
   done
+}
+
+@test "fresh setup requests the pr checkout from a local branch whose name is not UTF-8" {
+  prepare_resume
+  rm .git/pr-loop/state.json
+  # packed-refs holds the name because macOS rejects it as a loose ref file name.
+  printf '%s refs/heads/topic-\351\n' "$FETCH_TEST_REMOTE" >> .git/packed-refs
+  git symbolic-ref HEAD "$(printf 'refs/heads/topic-\351')"
+  export FETCH_TEST_TRACE="${BATS_TEST_TMPDIR}/trace"
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 0 && "$output" == *"Switching from 'topic-"$'\xef\xbf\xbd'"' to 'feature'"* ]]
+  grep -Fxq 'gh [pr] [checkout] [1] [--repo] [owner/repo]' "$FETCH_TEST_TRACE"
 }
 
 @test "accepts gh 2.50.0 and resumes a matching recorded head without checkout or pull" {
@@ -329,6 +348,47 @@ prepare_resume() {
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 
+@test "a pending summary saved during head lookup routes to recovery" {
+  prepare_resume
+  export FETCH_TEST_NEW_STATE="${BATS_TEST_TMPDIR}/pending.json"
+  jq '.pending_summary = {status: "NO_PROGRESS", body: "<!-- pr-review-loop-summary -->\nstopped"}' \
+    .git/pr-loop/state.json >"$FETCH_TEST_NEW_STATE"
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 16 ]]
+  [[ "$output" == *'Loop iteration: 0'* ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
+@test "an iteration reserved during head lookup ends setup locally" {
+  prepare_resume
+  export FETCH_TEST_NEW_STATE="${BATS_TEST_TMPDIR}/reserved.json"
+  jq '.iteration_reservation = "active-writer"' \
+    .git/pr-loop/state.json >"$FETCH_TEST_NEW_STATE"
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 15 && "$output" == *"reserved the iteration"* ]]
+  cmp "$FETCH_TEST_NEW_STATE" .git/pr-loop/state.json
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
+@test "summary supersession refreshes the base and reports the full-panel signal" {
+  prepare_resume
+  local base
+  export FETCH_TEST_LOCAL_REMOTE="${BATS_TEST_TMPDIR}/base.git"
+  git init -q --bare "$FETCH_TEST_LOCAL_REMOTE"
+  git update-ref refs/remotes/origin/main HEAD
+  base=$(git commit-tree 'HEAD^{tree}' -p HEAD -m "advance base")
+  git push -q "$FETCH_TEST_LOCAL_REMOTE" "$base:refs/heads/main"
+  # a remote tag sharing the base name must not supply the tracking ref.
+  git push -q "$FETCH_TEST_LOCAL_REMOTE" "HEAD:refs/tags/main"
+  jq '.loop_id = "successor" | .force_full_panel = true' .git/pr-loop/state.json > successor.json
+  mv successor.json .git/pr-loop/state.json
+  LOOP_IDENTITY='["owner","repo",1,"successor"]' LOOP_ITERATION=0 \
+    run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 0 && "$output" == *"Force full panel: true"* ]]
+  [[ "$(git rev-parse refs/remotes/origin/main)" == "$base" ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
 @test "a replacement loop at the same iteration ends setup locally" {
   prepare_resume
   export FETCH_TEST_NEW_STATE="${BATS_TEST_TMPDIR}/new-state.json"
@@ -356,6 +416,21 @@ prepare_resume() {
   LOOP_IDENTITY="$identity" LOOP_ITERATION="$completed" run bash "${SCRIPTS}/state_init.sh" owner repo 1
   [[ "$status" -eq 0 && "$output" == *"Loop iteration: 1"* ]]
   cmp .git/selected .git/pr-loop/state.json
+}
+
+@test "fresh setup and resume identify the checked out branch when a tag shares its name" {
+  prepare_resume
+  git tag feature
+  export FETCH_TEST_TRACE="${BATS_TEST_TMPDIR}/trace"
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 0 && "$output" == *"resuming 'feature'"* ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+
+  rm .git/pr-loop/state.json
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 0 && "$output" == *"Already on 'feature'"* ]]
+  [[ "$(cat "$FETCH_TEST_ACTIONS")" == pull ]]
+  grep -Fxq 'git [pull] [--ff-only] [origin] [refs/heads/feature]' "$FETCH_TEST_TRACE"
 }
 
 @test "resume accepts the exact pull ref when a suffix match appears first" {

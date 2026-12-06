@@ -5,15 +5,15 @@
 # posts or updates a single marker-tagged reply to an inline review comment
 # thread. idempotent via a mandatory thread scan: an unchanged reply owned by
 # the authenticated user does nothing and exits 0. The scan uses its own gh
-# fetch (NOT the loop's fetch_pr_comments.sh, which drops marker comments and so
-# cannot see prior replies). This is the sole cross-run guard. state
+# fetch because the feedback envelope omits the authenticated user's marker
+# replies. This is the sole cross-run guard. state
 # (comment_ledger) is ephemeral.
 #
 # --print-existing runs the same scan and checks, writes nothing, and prints the
 # owned marker reply as {id, body, html_url}, or null when there is none.
 #
-# Callers MUST ensure the body file's FIRST LINE is the reply marker so that
-# fetch_pr_comments.sh drops it on the next iteration.
+# callers must put the reply marker alone on the first line so it is recognized
+# as a loop reply.
 #
 # <comment_id> MUST be the thread-ROOT review comment id: GitHub flattens
 # threads so replies carry in_reply_to_id == root id, and the scan keys on
@@ -22,11 +22,13 @@
 # exit codes:
 #   0 - posted, updated, no-op (reply body is unchanged), or printed
 #   1 - authentication, reply scan, POST, or PATCH failed, or the thread has
-#       foreign or duplicate marker replies
+#       duplicate owned marker replies or a marker reply with unknown ownership
 #   2 - local setup failure (invalid arguments, reply body, or scratch file)
 #   7 - gh missing (SETUP_ERROR)
 
 set -euo pipefail
+# gh formats JSON for a terminal when either is set, which breaks parsing.
+unset GH_FORCE_TTY CLICOLOR_FORCE
 
 usage() {
   echo "usage: reply_pr_comments.sh <owner> <repo> <pr_number> <comment_id> <body_file>" >&2
@@ -61,12 +63,12 @@ if ! $PRINT_EXISTING; then
     exit 2
   fi
 
-  # Enforce the self-trigger invariant in-script (symmetric to the body-file
-  # check above): the body's first line MUST be the reply marker so
-  # fetch_pr_comments.sh drops it next iteration. without the marker the loop
-  # re-ingests its own reply and re-replies every iteration until max_iterations.
-  BODY=$(cat "$BODY_FILE") || exit 2
-  if [[ "${BODY%%$'\n'*}" != "$REPLY_MARKER" ]]; then
+  # keep one read for the exact comparison and the legacy trimmed write body.
+  ORIGINAL_BODY=$(cat "$BODY_FILE" && printf '.') || exit 2
+  ORIGINAL_BODY="${ORIGINAL_BODY%.}"
+  BODY=$(printf '%s' "$ORIGINAL_BODY")
+  FIRST_LINE="${BODY%%$'\n'*}"
+  if [[ "$FIRST_LINE" != "$REPLY_MARKER" && "$FIRST_LINE" != "$REPLY_MARKER"$'\r' ]]; then
     echo "reply_pr_comments: body first line is not the reply marker: $BODY_FILE" >&2
     exit 2
   fi
@@ -85,45 +87,64 @@ if ! SCAN_OUT="$(gh api "repos/$OWNER/$REPO/pulls/$PR/comments" --paginate --slu
   exit 1
 fi
 
-if ! MARKERS="$(printf '%s' "$SCAN_OUT" | jq -c --arg id "$COMMENT_ID" --arg rm "$REPLY_MARKER" '
+if ! MARKERS="$(printf '%s' "$SCAN_OUT" | jq -sc --arg id "$COMMENT_ID" --arg rm "$REPLY_MARKER" '
+    if length != 1 then error("expected one comment response") else .[0] end |
     if type != "array" or length == 0 or any(.[]; type != "array") or
       any(.[][]; type != "object" or (.id | type != "number") or
         (has("body") | not) or (.body | type != "string" and type != "null"))
     then error("incomplete comment response") else
       [.[][] | select((.in_reply_to_id | tostring) == $id) |
-        select((.body // "") | startswith($rm))]
+        select((.body // "") | . == $rm or startswith($rm + "\n") or startswith($rm + "\r\n"))]
     end
   ' 2>"$ERR_FILE")"; then
   echo "reply_pr_comments: thread scan jq parse failed: $(head -c 200 "$ERR_FILE")" >&2
   exit 1
 fi
 
-if ! printf '%s' "$MARKERS" | jq -e 'all(.[]; (.user.login | type) == "string")' >/dev/null 2>"$ERR_FILE"; then
+if ! printf '%s' "$MARKERS" | jq -e 'all(.[]; .user.login | type == "string" and length > 0)' >/dev/null 2>"$ERR_FILE"; then
   echo "reply_pr_comments: marker reply ownership is missing: $(head -c 200 "$ERR_FILE")" >&2
   exit 1
 fi
 
 if ! OWNED="$(printf '%s' "$MARKERS" | jq -c --arg user "$CURRENT_USER" '[.[] | select(.user.login == $user)]' 2>"$ERR_FILE")" ||
-  ! MARKER_COUNT="$(printf '%s' "$MARKERS" | jq 'length' 2>"$ERR_FILE")" ||
   ! OWNED_COUNT="$(printf '%s' "$OWNED" | jq 'length' 2>"$ERR_FILE")"; then
   echo "reply_pr_comments: marker reply ownership parse failed: $(head -c 200 "$ERR_FILE")" >&2
   exit 1
 fi
 
-if [[ "$MARKER_COUNT" -ne "$OWNED_COUNT" ]] || [[ "$OWNED_COUNT" -gt 1 ]]; then
-  echo "reply_pr_comments: foreign or duplicate marker replies require inspection" >&2
+if [[ "$OWNED_COUNT" -gt 1 ]]; then
+  echo "reply_pr_comments: duplicate owned marker replies require inspection" >&2
   exit 1
 fi
 
 if $PRINT_EXISTING; then
-  printf '%s' "$OWNED" | jq -c 'map({id, body, html_url}) | .[0]'
+  if ! printf '%s' "$OWNED" | jq -c 'map({id, body, html_url}) | .[0]' 2>"$ERR_FILE"; then
+    echo "reply_pr_comments: owned marker reply parse failed: $(head -c 200 "$ERR_FILE")" >&2
+    exit 1
+  fi
   exit 0
 fi
 
 if [[ "$OWNED_COUNT" -eq 1 ]]; then
-  if printf '%s' "$OWNED" | jq -e --arg body "$BODY" '.[0].body == $body' >/dev/null; then
+  if ! UNCHANGED=$(printf '%s' "$OWNED" |
+    jq -r --arg body "$BODY" --arg original "$ORIGINAL_BODY" \
+      '.[0].body == $body or .[0].body == $original' 2>"$ERR_FILE"); then
+    echo "reply_pr_comments: owned marker reply comparison failed: $(head -c 200 "$ERR_FILE")" >&2
+    exit 1
+  fi
+  if [[ "$UNCHANGED" == true ]]; then
     exit 0
   fi
+fi
+
+# stored CRLF bodies can be replayed as no-ops. writes need an LF marker line and a reply under it.
+REPLY_TEXT="${BODY#*$'\n'}"
+if [[ "$BODY" != "$REPLY_MARKER"$'\n'* || -z "${REPLY_TEXT//[[:space:]]/}" ]]; then
+  echo "reply_pr_comments: new or changed reply requires an LF marker line and reply text: $BODY_FILE" >&2
+  exit 2
+fi
+
+if [[ "$OWNED_COUNT" -eq 1 ]]; then
   if ! EXISTING_ID="$(printf '%s' "$OWNED" | jq -r '.[0].id' 2>"$ERR_FILE")"; then
     echo "reply_pr_comments: owned marker reply parse failed: $(head -c 200 "$ERR_FILE")" >&2
     exit 1

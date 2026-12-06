@@ -31,14 +31,11 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 2
 fi
 
-BASE_REF="origin/${BASE}"
-if ! git rev-parse --verify "$BASE_REF" >/dev/null 2>&1; then
-  if git rev-parse --verify "$BASE" >/dev/null 2>&1; then
-    BASE_REF="$BASE"
-  else
-    echo "ERROR: base ref '$BASE_REF' (and '$BASE') not found." >&2
-    exit 2
-  fi
+# show-ref matches the exact ref; rev-parse would fall back to refs/tags/<name>.
+if ! BASE_SHA=$(git show-ref --verify --hash "refs/remotes/origin/$BASE" 2>/dev/null) &&
+  ! BASE_SHA=$(git show-ref --verify --hash "refs/heads/$BASE" 2>/dev/null); then
+  echo "ERROR: base branch 'origin/$BASE' (and local '$BASE') not found." >&2
+  exit 2
 fi
 
 # is_excluded: return 0 if path should be excluded from the count.
@@ -68,7 +65,7 @@ is_excluded() {
 
 # captured first: inside process substitution a failed diff would read as a zero count.
 # the loop below skips printf when this is empty, or it would read one blank row.
-if ! NUMSTAT=$(git -c core.quotepath=false diff --numstat "${BASE_REF}...HEAD"); then
+if ! NUMSTAT=$(git -c core.quotepath=false diff --numstat "$BASE_SHA...HEAD"); then
   exit 2
 fi
 
