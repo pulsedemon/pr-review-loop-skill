@@ -70,9 +70,19 @@ setup() {
   [[ "$output" == $'4\n3\t1\ta.txt\n1\t0\tsrc.js' ]]
 }
 
+@test "a tag named like the fetched base ref does not replace the local branch" {
+  git update-ref -d refs/remotes/origin/main
+  git tag refs/remotes/origin/main HEAD
+  git update-ref refs/heads/main HEAD~1
+  run bash -c "${SCRIPTS}/count_new_loc.sh main 2>${BATS_TEST_TMPDIR}/err"
+  [[ "$status" -eq 0 ]]
+  [[ "$output" == $'4\n3\t1\ta.txt\n1\t0\tsrc.js' ]]
+}
+
 @test "a tag alone does not satisfy the base branch" {
   git update-ref -d refs/remotes/origin/main
   git tag release HEAD
+  git tag refs/heads/release HEAD
   run bash "${SCRIPTS}/count_new_loc.sh" release
   [[ "$status" -eq 2 && "$output" == *"base branch 'origin/release' (and local 'release') not found"* ]]
 }

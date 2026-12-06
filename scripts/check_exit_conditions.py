@@ -9,7 +9,8 @@ inputs and the persisted review evidence they match.
 stdout contains a decision with the fields documented in docs/exit-conditions.md.
 --state selects the persisted state file.
 With --selected-iteration, validate the retained count and LOOP_IDENTITY before
-deciding. Exit 15 indicates a superseded selection or an active writer.
+deciding. Exit 15 indicates a superseded selection, another invocation's
+reservation or a pending summary.
 Exit 0 emits a decision.
 Exit 2 reports malformed input or an unusable schema.
 """

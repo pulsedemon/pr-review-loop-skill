@@ -411,8 +411,11 @@ JSON
   touch "$GH_FIXTURES_DIR/user-failure"
   assert_review_is_not_reply_artifact
   [[ "$stderr" == *"Retaining marker comments (fixture identity unavailable)"* ]]
-  jq -e '[.issue_comments[].id] == ["30"] and [.review_comments[].id] == ["10", "20"] and
-    [.review_threads[].replies[].id] == ["20"]' <<<"$output"
+  jq -e '[.issue_comments[] | [.id, .body]] == [["30", "<!-- pr-review-loop-summary -->\nsummary"]] and
+    [.review_comments[] | [.id, .body]] ==
+      [["10", "root feedback"], ["20", "<!-- pr-review-loop-reply -->\naddressed"]] and
+    [.review_threads[].replies[] | [.id, .body]] ==
+      [["20", "<!-- pr-review-loop-reply -->\naddressed"]]' <<<"$output"
 }
 
 @test "empty authenticated identity retains the empty COMMENTED review without annotation" {

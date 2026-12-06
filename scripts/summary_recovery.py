@@ -24,7 +24,7 @@ _READY_LEAD = re.compile(
     rf"All review checks pass\. ({'|'.join(map(re.escape, _CI_SENTENCES.values()))})\s*",
     re.IGNORECASE,
 )
-_HEADING = re.compile(r"#{1,6}(?:[ \t]|$)")
+_HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
 _RUN_BUCKETS = {
     "SUCCESS": "pass",
     "SKIPPED": "skipping",
@@ -160,7 +160,8 @@ def _lead_line(body: str) -> tuple[int, int]:
     belongs there.
     """
     start = body.find("\n") + 1
-    for line in body[start:].splitlines(keepends=True):
+    # split at LF only: splitlines also breaks at U+2028, which Markdown keeps in one line.
+    for line in re.findall(r"[^\n]*\n|[^\n]+$", body[start:]):
         if line.strip() and not _HEADING.match(line):
             return start, start + len(line)
         start += len(line)

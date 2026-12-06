@@ -31,8 +31,9 @@ if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   exit 2
 fi
 
-if ! BASE_SHA=$(git rev-parse --verify "refs/remotes/origin/$BASE^{commit}" 2>/dev/null) &&
-  ! BASE_SHA=$(git rev-parse --verify "refs/heads/$BASE^{commit}" 2>/dev/null); then
+# show-ref matches the exact ref; rev-parse would fall back to refs/tags/<name>.
+if ! BASE_SHA=$(git show-ref --verify --hash "refs/remotes/origin/$BASE" 2>/dev/null) &&
+  ! BASE_SHA=$(git show-ref --verify --hash "refs/heads/$BASE" 2>/dev/null); then
   echo "ERROR: base branch 'origin/$BASE' (and local '$BASE') not found." >&2
   exit 2
 fi

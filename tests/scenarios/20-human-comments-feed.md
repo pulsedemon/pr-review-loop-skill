@@ -4,7 +4,7 @@
 
 ## Setup
 
-Pick any open PR with at least: one resolved review thread, one unresolved inline comment, one issue comment, one review with `state: CHANGES_REQUESTED`, one review submitted with an empty body (such as an approval without a comment), and the loop's own prior summary comment (run the loop once first to plant it).
+Pick any open PR with at least: one resolved review thread, two unresolved inline comments, two issue comments, one review with `state: CHANGES_REQUESTED`, one review submitted with an empty body (such as an approval without a comment), and the loop's own prior summary comment (run the loop once first to plant it).
 
 For the marker-retention check, use a foreign issue comment, an unresolved
 inline root and a submitted review that each have a reserved marker on the
@@ -20,7 +20,11 @@ LOOP_ACCOUNT=$(gh api user --jq .login)
 LOOP_DIR=$(git rev-parse --git-path pr-loop)
 HC=$(mktemp -d)
 bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > "$HC/hc.json" 2> "$HC/hc.err"
+jq -e '.fetch_error == null' "$HC/hc.json"
 ```
+
+Every check below reads this baseline. A failed discussion fetch returns empty
+arrays, so capture again until the `fetch_error` check passes.
 
 ## Checks
 
@@ -38,21 +42,23 @@ bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > "$HC/hc.
    ' "$HC/hc.json"
    ```
 
-2. **Resolved-thread inline comments are dropped.** Build a list of comment ids in resolved threads and assert none appear in `.review_comments`:
+2. **Resolved-thread inline comments are dropped.** Set `RESOLVED_ID` to the
+   REST ID of a comment in the setup's resolved thread. The baseline keeps it in
+   that thread and drops it from `.review_comments`:
 
    ```bash
-   RESOLVED_IDS=$(jq -r '[.review_threads[] | select(.is_resolved) | .comment_ids[]] | join("\n")' "$HC/hc.json")
-   for id in $RESOLVED_IDS; do
-     jq -e ".review_comments | all(.id != \"$id\")" "$HC/hc.json" || echo "LEAK: $id present"
-   done
+   jq -e --arg id "$RESOLVED_ID" '
+     any(.review_threads[]; .is_resolved and any(.comment_ids[]; tostring == $id)) and
+     all(.review_comments[]; (.id | tostring) != $id)
+   ' "$HC/hc.json"
    ```
 
 3. **Ordering: each visible array is ascending by `created_at` / `submitted_at`.**
 
    ```bash
-   jq -e '.issue_comments  == (.issue_comments  | sort_by(.created_at))' "$HC/hc.json"
-   jq -e '.review_comments == (.review_comments | sort_by(.created_at))' "$HC/hc.json"
-   jq -e '.reviews         == (.reviews         | sort_by(.submitted_at))' "$HC/hc.json"
+   jq -e '(.issue_comments  | length >= 2) and .issue_comments  == (.issue_comments  | sort_by(.created_at))' "$HC/hc.json"
+   jq -e '(.review_comments | length >= 2) and .review_comments == (.review_comments | sort_by(.created_at))' "$HC/hc.json"
+   jq -e '(.reviews         | length >= 2) and .reviews         == (.reviews         | sort_by(.submitted_at))' "$HC/hc.json"
    ```
 
 4. **PR-author tagging.** At least one comment with `is_pr_author: true` is present if the PR author has commented. If not, this check is N/A.

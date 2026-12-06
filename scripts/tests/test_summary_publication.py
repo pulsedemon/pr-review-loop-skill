@@ -459,6 +459,7 @@ def test_recovery_rejects_an_approval_as_a_replacement(checkout):
         "## Ready to merge\n\n- All review checks pass. CI is green.",
         "All review checks pass. CI is green. See below.",
         "#note\n\nAll review checks pass. CI is green.",
+        "## Ready to merge\u2028All review checks pass. CI is green.",
     ],
 )
 def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout, text):
@@ -538,6 +539,11 @@ def test_first_publication_holds_an_approval_with_an_outdated_ci_statement(check
     assert checkout.published_body() == summary("All review checks pass. CI is green.")
 
 
+def test_an_indented_heading_can_precede_the_ready_lead():
+    body = summary("  ## Ready to merge\n\nAll review checks pass. CI is green.")
+    assert summary_recovery.has_ci_sentence(body)
+
+
 @pytest.mark.parametrize("lead", ["All review checks pass.", "all review checks pass."])
 def test_recovery_refreshes_only_the_ready_lead_line(checkout, lead):
     snapshot = approval_snapshot(checkout)
@@ -556,10 +562,12 @@ def test_recovery_refreshes_only_the_ready_lead_line(checkout, lead):
 
 def test_the_ready_template_lead_satisfies_the_approval_check():
     template = (SCRIPTS.parent / "templates/summary_ready.md").read_text()
-    lead = next(line for line in template.splitlines() if line.startswith("All review checks"))
-    prefix, _, choices = lead.partition(" <")
-    for sentence in choices.removesuffix(">").split(" | "):
-        assert summary_recovery.has_ci_sentence(f"{MARKER}\n\n{prefix} {sentence}\n")
+    choices = re.search(r"<(CI is green\.[^>]*)>", template)
+    assert choices is not None
+    for sentence in choices[1].split(" | "):
+        rendered = template.replace(choices[0], sentence)
+        assert rendered.startswith(f"{MARKER}\n")
+        assert summary_recovery.has_ci_sentence(rendered)
 
 
 @pytest.mark.parametrize(
@@ -2025,6 +2033,7 @@ def test_append_hands_off_reservation_and_consumes_full_panel_flag(checkout, ret
     )
     saved = json.loads(expect(result, 0))
     assert "force_full_panel" not in saved
+    assert "force_full_panel" not in checkout.saved()
     if retain:
         assert saved["iteration_reservation"]
         assert checkout.saved()["iteration_reservation"] == saved["iteration_reservation"]

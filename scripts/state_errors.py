@@ -6,7 +6,7 @@ class StateValidationError(ValueError):
 
 
 class StateSchemaError(StateValidationError):
-    """The state schema cannot validate the input."""
+    """The installed state schema is unusable, such as an unresolved reference."""
 
 
 class LoopConflict(StateValidationError):
