@@ -151,6 +151,23 @@ def classify_ci(pr: dict[str, Any], reviewed_head: str) -> str:
     return next((key for key in ("fail", "pending", "pass", "skipping") if counts[key]), "empty")
 
 
+def _lead_line(body: str) -> tuple[int, int]:
+    """Span of the first line after the marker that is neither blank nor a heading.
+
+    The summary templates put the CI sentence there, so a quoted one elsewhere never counts.
+    """
+    start = body.find("\n") + 1
+    for line in body[start:].splitlines(keepends=True):
+        if line.strip() and not line.startswith("#"):
+            return start, start + len(line)
+        start += len(line)
+    return start, start
+
+
+def has_ci_sentence(body: str) -> bool:
+    return CI_SENTENCE.search(body, *_lead_line(body)) is not None
+
+
 def with_ci_sentence(body: str, ci: str) -> str:
     sentence = _CI_SENTENCES[ci]
 
@@ -160,7 +177,8 @@ def with_ci_sentence(body: str, ci: str) -> str:
             return previous
         return sentence.lower() if previous[0].islower() else sentence
 
-    return CI_SENTENCE.sub(replacement, body, count=1)
+    start, end = _lead_line(body)
+    return body[:start] + CI_SENTENCE.sub(replacement, body[start:end], count=1) + body[end:]
 
 
 def _local_git(*args: str) -> str:

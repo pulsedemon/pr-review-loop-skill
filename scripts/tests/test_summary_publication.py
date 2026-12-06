@@ -31,8 +31,10 @@ GH = r"""
 import fcntl
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 if sys.argv[1:] == ["--version"]:
@@ -89,6 +91,9 @@ elif "--method" in args:
     if mode not in {"rejected", "unconfirmed", "bad_gateway"}:
         data["comment"] = result
     remote.write_text(json.dumps(data))
+    if data.get("stop_publisher"):
+        os.kill(os.getppid(), signal.SIGTERM)
+        time.sleep(10)
     if mode == "rejected":
         print("HTTP/2.0 422 Unprocessable Entity\n\n{}")
         sys.exit(1)
@@ -441,9 +446,10 @@ def test_recovery_rejects_an_approval_as_a_replacement(checkout):
     assert checkout.requests() == []
 
 
-def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout):
+@pytest.mark.parametrize("text", ["checks cleared", "checks cleared\n\n- quoted: CI is green."])
+def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout, text):
     snapshot = approval_snapshot(checkout)
-    result = checkout.publish(snapshot, "checks cleared", status="SUCCESS", iteration=1)
+    result = checkout.publish(snapshot, text, status="SUCCESS", iteration=1)
     expect(result, 2)
     assert "CI statement" in result.stderr
     assert "pending_summary" not in checkout.saved()
@@ -756,6 +762,7 @@ def test_stopping_a_github_request_stops_its_child(tmp_path, monkeypatch, stop, 
         wait_for_start()
         raise subprocess.TimeoutExpired(child.args, 30)
 
+    started_at = monotonic()
     with monkeypatch.context() as patch:
         if stop == "interrupt":
             patch.setattr(subprocess.Popen, "communicate", interrupt_after_start)
@@ -770,6 +777,7 @@ def test_stopping_a_github_request_stops_its_child(tmp_path, monkeypatch, stop, 
                 patch.setattr(subprocess.Popen, "kill", interrupt_then_kill)
         with pytest.raises(expected):
             summary_comment.github_json("user")
+    assert monotonic() - started_at < 8, "the request stopped only after the CLI exited"
     process = subprocess.run(
         ["ps", "-o", "stat=", "-p", started.read_text().strip()],
         capture_output=True,
@@ -1094,20 +1102,16 @@ def test_an_interrupt_while_handlers_are_restored_keeps_the_first_stop(monkeypat
     assert restored == handlers
 
 
-def test_a_stop_during_a_summary_write_keeps_its_attempt(checkout, monkeypatch):
+def test_a_stop_after_the_write_reaches_github_keeps_its_attempt(checkout, monkeypatch):
     checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("new")})
-    checkout.set_remote()
+    checkout.set_remote(stop_publisher=True)
     use_fixture_gh(checkout, monkeypatch)
-    communicate = subprocess.Popen.communicate
-
-    def terminate_while_writing(child, *args, **kwargs):
-        os.kill(os.getpid(), signal.SIGTERM)
-        return communicate(child, *args, **kwargs)
-
-    monkeypatch.setattr(subprocess.Popen, "communicate", terminate_while_writing)
+    started_at = monotonic()
     with pytest.raises(SystemExit) as result:
         _publish_pending(str(checkout.state), checkout.saved(), allow_draft=False)
+    assert monotonic() - started_at < 8, "the publisher waited for the CLI to exit"
     assert result.value.code == 128 + signal.SIGTERM
+    assert checkout.remote_data()["writes"] == 1
     assert checkout.saved()["pending_summary"]["attempt"]["actor"] == "fixture"
 
 

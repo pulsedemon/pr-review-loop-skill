@@ -42,10 +42,10 @@ from summary_comment import (
     write_summary,
 )
 from summary_recovery import (
-    CI_SENTENCE,
     CI_TIMEOUT,
     Recovery,
     approval_change,
+    has_ci_sentence,
     observe_recovery,
     with_ci_sentence,
 )
@@ -255,7 +255,7 @@ def load_state(path: str | Path) -> dict[str, Any]:
 def _validate_summary_body(body: str, status: str) -> None:
     if body.partition("\n")[0] != MARKER:
         raise StateValidationError("summary body must begin with the summary marker")
-    if status == "SUCCESS" and not CI_SENTENCE.search(body):
+    if status == "SUCCESS" and not has_ci_sentence(body):
         raise StateValidationError("approval summary must include its CI statement")
 
 

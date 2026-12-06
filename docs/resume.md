@@ -52,7 +52,8 @@ run into a normal run. absent fields keep their existing legacy defaults.
 
 Before the first edit or approval reply write, run this command and retain its
 stdout as `LOOP_RESERVATION` across shell calls. Exit 15 ends locally if another
-invocation owns the iteration or a summary is pending.
+invocation owns the iteration, a summary is pending, or the saved scope decision calls
+for a split.
 
 ```bash
 LOOP_GIT_DIR=$(git rev-parse --git-dir)
