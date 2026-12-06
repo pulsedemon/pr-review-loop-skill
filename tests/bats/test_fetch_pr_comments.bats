@@ -147,6 +147,7 @@ JSON
 ]
 JSON
   run bash "$SCRIPT" owner repo 1 author
+  [[ "$status" -eq 0 && -n "$output" ]]
   jq -e '[.issue_comments[].id] == ["2", "3"]' <<<"$output"
 }
 
@@ -383,6 +384,7 @@ JSON
 ]
 JSON
   run bash "$SCRIPT" owner repo 1 author
+  [[ "$status" -eq 0 && -n "$output" ]]
   jq -e '[.review_comments[].id] == ["10", "21", "22"] and
     [.review_threads[].replies[].id] == ["21", "22"] and
     .review_threads[0].replies[1].body == "<!-- pr-review-loop-summary -->\nEdited feedback"' <<<"$output"

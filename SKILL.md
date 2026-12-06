@@ -153,6 +153,8 @@ LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/check_exit_condition
   BASE_SHA=$(git show-ref --verify --hash "refs/remotes/origin/$BASE_BRANCH")
   ```
 
+  A failed lookup exits `SETUP_ERROR` with its diagnostic before any reviewer runs.
+
   Retain the branch and SHA as `review_base: {branch, sha}`.
 - Diff and changed files: use `git diff <base-sha>...<head-sha>` with both retained SHAs, adding `--name-only` for the file list.
 - Full PR body + linked tickets (parse URLs/keys from body: JIRA like `ABC-123`, GitHub issues like `#45`)

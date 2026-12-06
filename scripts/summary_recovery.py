@@ -157,12 +157,16 @@ def _lead_line(body: str) -> tuple[int, int]:
     """Span of the first line after the marker that is neither blank nor a heading.
 
     The ready template's lead line, "All review checks pass." followed by the CI sentence,
-    belongs there.
+    belongs there. A nonblank next line could make it a Setext heading or join it to more
+    text, so the span is empty unless the lead stands alone.
     """
     start = body.find("\n") + 1
     # split at LF only: splitlines also breaks at U+2028, which Markdown keeps in one line.
-    for line in re.findall(r"[^\n]*\n|[^\n]+$", body[start:]):
+    lines = re.findall(r"[^\n]*\n|[^\n]+$", body[start:])
+    for index, line in enumerate(lines):
         if line.strip() and not _HEADING.match(line):
+            if index + 1 < len(lines) and lines[index + 1].strip():
+                return start, start
             return start, start + len(line)
         start += len(line)
     return start, start
@@ -173,9 +177,8 @@ def has_ci_sentence(body: str) -> bool:
 
 
 def with_ci_sentence(body: str, ci: str) -> str:
-    lead = _READY_LEAD.fullmatch(body, *_lead_line(body))
-    if lead is None:
-        return body
+    # callers validate the body first, so the lead is present.
+    lead = cast(re.Match[str], _READY_LEAD.fullmatch(body, *_lead_line(body)))
     previous, sentence = lead[1], _CI_SENTENCES[ci]
     if previous.casefold() == sentence.casefold():
         return body
@@ -234,7 +237,7 @@ def _comments(target: Target, author: str) -> dict[str, Any]:
                 subprocess.Popen(
                     command,
                     stdout=subprocess.PIPE,
-                    text=True,
+                    encoding="utf-8",
                     env={**os.environ, "TMPDIR": scratch},
                     start_new_session=True,
                 ) as child,

@@ -106,7 +106,10 @@ elif "--method" in args:
     if mode == "unconfirmed":
         sys.exit(1)
     receipt = {**result, "id": data.get("receipt_id", 11), **data.get("receipt", {})}
-    print("HTTP/2.0 200 OK\n\n" + json.dumps(receipt))
+    # GitHub sends raw UTF-8, which an ASCII locale cannot decode.
+    sys.stdout.buffer.write(
+        ("HTTP/2.0 200 OK\n\n" + json.dumps(receipt, ensure_ascii=False)).encode()
+    )
 elif args[0].endswith("/issues/1/comments"):
     if data.get("incomplete") or (data.get("incomplete_feedback") and "--slurp" in args):
         if "--slurp" in args:
@@ -265,11 +268,12 @@ class Checkout:
         reservation="",
         status="NO_PROGRESS",
         iteration=0,
+        env=None,
     ):
         result = subprocess.run(
             [interpreter, str(SCRIPTS / script), *args],
             cwd=self.repo,
-            env=self.environment(generation, reservation, status, iteration),
+            env={**self.environment(generation, reservation, status, iteration), **(env or {})},
             check=False,
             capture_output=True,
             text=True,
@@ -460,6 +464,8 @@ def test_recovery_rejects_an_approval_as_a_replacement(checkout):
         "All review checks pass. CI is green. See below.",
         "#note\n\nAll review checks pass. CI is green.",
         "## Ready to merge\u2028All review checks pass. CI is green.",
+        "All review checks pass. CI is green.\n===\n\nThe build still needs attention.",
+        "    ## Ready to merge\n\nAll review checks pass. CI is green.",
     ],
 )
 def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout, text):
@@ -469,6 +475,22 @@ def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout, text):
     assert "CI statement" in result.stderr
     assert "pending_summary" not in checkout.saved()
     assert checkout.requests() == []
+
+
+def test_a_needs_attention_summary_cannot_lead_with_the_approval_statement(checkout):
+    snapshot = checkout.save_state()
+    result = checkout.publish(snapshot, "## Ready to merge\n\nAll review checks pass. CI is green.")
+    expect(result, 2)
+    assert "cannot lead with the approval statement" in result.stderr
+    assert "pending_summary" not in checkout.saved()
+    assert checkout.requests() == []
+
+
+def test_publication_reads_utf8_receipts_in_an_ascii_locale(checkout):
+    snapshot = checkout.save_state()
+    expect(checkout.publish(snapshot, "café", env={"LC_ALL": "C", "PYTHONUTF8": "0"}), 0)
+    assert checkout.published_body() == summary("café")
+    assert checkout.metrics() == ["NO_PROGRESS"]
 
 
 def test_pending_approval_requires_completed_review_history(checkout):

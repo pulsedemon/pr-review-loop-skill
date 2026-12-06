@@ -131,7 +131,8 @@ def _run_gh(signals: StopSignals, *args: str, body: str | None) -> subprocess.Co
             stdin=subprocess.PIPE if body is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            # GitHub sends UTF-8 whatever the host locale.
+            encoding="utf-8",
             # gh formats JSON for a terminal when either is set, which breaks parsing.
             env={
                 **{

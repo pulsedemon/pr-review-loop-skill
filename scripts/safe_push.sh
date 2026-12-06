@@ -37,7 +37,7 @@ done
 
 CURRENT=$(git branch --show-current)
 if [[ "$CURRENT" != "$HEAD_BRANCH" ]]; then
-  echo "REFUSE: currently on '$CURRENT', expected '$HEAD_BRANCH'." >&2
+  echo "REFUSE: currently on '${CURRENT:-(detached HEAD)}', expected '$HEAD_BRANCH'." >&2
   exit 11
 fi
 

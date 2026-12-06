@@ -94,7 +94,8 @@ python3 "$SKILL_ROOT/scripts/pr_loop_state.py" select-loop --observe \
 ```
 
 Keep `.identity` as `LOOP_IDENTITY` and `.iteration` as `LOOP_ITERATION`
-across shell calls. For JSON `null`, retain a null identity and no iteration. A bound
+across shell calls. `.pending_summary` is `true` when the matching loop has a saved
+summary intent. For JSON `null`, retain a null identity and no iteration. A bound
 identity includes the repository, PR number and loop generation. The legacy
 generation represents older saved state without a loop ID. Pass both retained values to Step 2 when bound. If Step 1 was unbound, keep
 the selection Step 2 emits. Step 3 resumes that exact

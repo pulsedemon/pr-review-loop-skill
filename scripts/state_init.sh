@@ -18,7 +18,8 @@
 #      schema cap could not be read (jq invocation failed — file missing or
 #      malformed JSON — or the path is missing/null/non-numeric)
 #   7  gh pr view failed for the given owner/repo/PR
-#   15 bound iteration or checkout changed, or an active writer owns the selection
+#   15 bound iteration or checkout changed, an active writer owns the selection, or a
+#      summary is pending
 
 set -euo pipefail
 # gh formats JSON for a terminal when either is set, which breaks parsing.

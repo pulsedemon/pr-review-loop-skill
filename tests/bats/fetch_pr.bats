@@ -366,6 +366,8 @@ prepare_resume() {
   git update-ref refs/remotes/origin/main HEAD
   base=$(git commit-tree 'HEAD^{tree}' -p HEAD -m "advance base")
   git push -q "$FETCH_TEST_LOCAL_REMOTE" "$base:refs/heads/main"
+  # a remote tag sharing the base name must not supply the tracking ref.
+  git push -q "$FETCH_TEST_LOCAL_REMOTE" "HEAD:refs/tags/main"
   jq '.loop_id = "successor" | .force_full_panel = true' .git/pr-loop/state.json > successor.json
   mv successor.json .git/pr-loop/state.json
   LOOP_IDENTITY='["owner","repo",1,"successor"]' LOOP_ITERATION=0 \

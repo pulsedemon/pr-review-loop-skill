@@ -263,6 +263,8 @@ def _validate_summary_body(body: str, status: str) -> None:
         raise StateValidationError(
             'approval summary must lead with "All review checks pass." and its CI statement'
         )
+    if status != "SUCCESS" and has_ci_sentence(body):
+        raise StateValidationError(f"{status} summary cannot lead with the approval statement")
 
 
 def _validate_reviewed_base(state: dict[str, Any]) -> None:
@@ -1492,7 +1494,10 @@ def _start_loop(args: argparse.Namespace) -> int:
                         "state_init: selected loop advanced before initialization", file=sys.stderr
                     )
                     return 15
-                if "pending_summary" in state or "iteration_reservation" in state:
+                if "pending_summary" in state:
+                    print("state_init: the selected loop has a pending PR summary", file=sys.stderr)
+                    return 15
+                if "iteration_reservation" in state:
                     print("state_init: the selected loop has an active writer", file=sys.stderr)
                     return 15
                 try:
@@ -1532,7 +1537,7 @@ def _start_loop(args: argparse.Namespace) -> int:
                     "--json",
                     "number,title,url,headRefName,baseRefName,headRefOid,body,isDraft,author",
                 ],
-                text=True,
+                encoding="utf-8",
             )
         except (subprocess.CalledProcessError, FileNotFoundError):
             print(f"ERROR: gh pr view failed for {slug}#{args.pr_number}.", file=sys.stderr)

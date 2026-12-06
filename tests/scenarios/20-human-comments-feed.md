@@ -19,12 +19,12 @@ Capture a baseline and its diagnostics:
 LOOP_ACCOUNT=$(gh api user --jq .login)
 LOOP_DIR=$(git rev-parse --git-path pr-loop)
 HC=$(mktemp -d)
-bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > "$HC/hc.json" 2> "$HC/hc.err"
-jq -e '.fetch_error == null' "$HC/hc.json"
+bash scripts/fetch_pr_comments.sh "$OWNER" "$REPO" "$PR" "$PR_AUTHOR" > "$HC/hc.json" 2> "$HC/hc.err" &&
+  jq -se 'length == 1 and (.[0] | has("fetch_error") and .fetch_error == null)' "$HC/hc.json"
 ```
 
 Every check below reads this baseline. A failed discussion fetch returns empty
-arrays, so capture again until the `fetch_error` check passes.
+arrays, so capture again until this block exits 0.
 
 ## Checks
 
@@ -54,11 +54,13 @@ arrays, so capture again until the `fetch_error` check passes.
    ```
 
 3. **Ordering: each visible array is ascending by `created_at` / `submitted_at`.**
+   Each array needs at least two rows with distinct timestamps:
 
    ```bash
-   jq -e '(.issue_comments  | length >= 2) and .issue_comments  == (.issue_comments  | sort_by(.created_at))' "$HC/hc.json"
-   jq -e '(.review_comments | length >= 2) and .review_comments == (.review_comments | sort_by(.created_at))' "$HC/hc.json"
-   jq -e '(.reviews         | length >= 2) and .reviews         == (.reviews         | sort_by(.submitted_at))' "$HC/hc.json"
+   jq -e 'def ordered(key): map(.[key]) as $t | ($t | unique | length) >= 2 and $t == ($t | sort);
+     (.issue_comments | ordered("created_at")) and
+     (.review_comments | ordered("created_at")) and
+     (.reviews | ordered("submitted_at"))' "$HC/hc.json"
    ```
 
 4. **PR-author tagging.** At least one comment with `is_pr_author: true` is present if the PR author has commented. If not, this check is N/A.
