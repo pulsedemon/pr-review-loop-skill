@@ -91,8 +91,11 @@ def without_attempt_marker(body: str) -> str:
 
 def find_summary(target: Target, actor: str) -> dict[str, Any] | None:
     marker_prefix = json.dumps(f"{MARKER}\n")
+    marker_crlf_prefix = json.dumps(f"{MARKER}\r\n")
     selector = f"""
-        def marker: (.body // "") | . == {json.dumps(MARKER)} or startswith({marker_prefix});
+        def marker: (.body // "") |
+            . == {json.dumps(MARKER)} or startswith({marker_prefix}) or
+            startswith({marker_crlf_prefix});
         if type != "array" or any(.[]; type != "object" or
             (has("body") | not) or (.body != null and (.body | type) != "string"))
         then error("invalid issue comment page")

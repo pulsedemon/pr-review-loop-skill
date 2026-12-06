@@ -671,7 +671,11 @@ def test_only_owned_markers_are_candidates(checkout, owned):
     snapshot = checkout.save_state()
     foreign = {"id": 44, "body": summary("foreign"), "user": {"login": "other"}}
     empty = {"id": 45, "body": None, "user": None}
-    original = {"id": 11, "body": summary("old"), "user": {"login": "fixture"}}
+    original = {
+        "id": 11,
+        "body": summary("old").replace("\n", "\r\n"),
+        "user": {"login": "fixture"},
+    }
     checkout.set_remote(comment=original if owned else None, feedback=[foreign, empty])
     expect(checkout.publish(snapshot, "new"), 0)
     mutation = [args for args in checkout.requests() if "--method" in args]

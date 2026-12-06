@@ -289,7 +289,7 @@ JSON
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [
   [{"id":10,"user":{"login":"reviewer"},"body":"root"},{"id":56,"user":{"login":"other"},"body":"<!-- pr-review-loop-reply -->\nforeign","in_reply_to_id":10}],
-  [{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nold body","in_reply_to_id":10}]
+  [{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\r\nold body","in_reply_to_id":10}]
 ]
 JSON
   printf '<!-- pr-review-loop-reply -->\nnew body from later page\n' > "$BODY"

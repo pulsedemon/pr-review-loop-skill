@@ -222,7 +222,7 @@ REPLY_MARKER='<!-- pr-review-loop-reply -->'
 # shellcheck disable=SC2016
 FIRST_LINE_MARKER_DEF='
   def marker_on_first_line($marker):
-    (.body // "") | . == $marker or startswith($marker + "\n");
+    (.body // "") | . == $marker or startswith($marker + "\n") or startswith($marker + "\r\n");
 '
 # shellcheck disable=SC2016
 LOOP_MARKER_DEF="$FIRST_LINE_MARKER_DEF"'
@@ -278,8 +278,11 @@ if printf '%s\n' "$ISSUE" "$ALL_RCMT" | jq -se \
   if ! CURRENT_USER=$(
     gh api user \
       --jq '.login | select(type == "string" and length > 0)' 2>"$ERR_FILE"
-  ); then
+  ) || [[ -z "$CURRENT_USER" ]]; then
     CURRENT_USER=''
+    detail=$(head -n 1 "$ERR_FILE" | cut -c 1-200)
+    printf 'fetch_pr_comments: could not verify the authenticated account. Retaining marker comments%s.\n' \
+      "${detail:+ ($detail)}" >&2
   fi
 fi
 ISSUE=$(printf '%s' "$ISSUE" | jq --arg sm "$SUMMARY_MARKER" --arg rm "$REPLY_MARKER" \

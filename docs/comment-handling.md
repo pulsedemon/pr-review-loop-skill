@@ -43,7 +43,8 @@ the fetcher applies these rules:
   no roots
 - marker filtering applies to issue comments and inline replies from the
   authenticated account when the marker occupies the entire first line.
-  review roots and submitted review bodies stay in the envelope
+  stored LF and CRLF line endings both delimit that line. review roots and
+  submitted review bodies stay in the envelope
 - `has_reply` counts raw GraphQL replies before marker filtering
 - an unavailable or failed optional identity lookup preserves the content.
   a discussion-fetch failure still makes the envelope incomplete
@@ -150,7 +151,7 @@ EXISTING_REPLY=$(bash "$SKILL_ROOT/scripts/reply_pr_comments.sh" --print-existin
 
 it prints the current user's marker reply as `{id, body, html_url}`, or `null`
 when there is none, and writes nothing. exit 1 (failed authentication, fetch,
-or parse, or duplicate owned marker replies) maps to `REVIEW_INCOMPLETE`;
+or parse, missing marker ownership, or duplicate owned marker replies) maps to `REVIEW_INCOMPLETE`.
 exits 2 (local setup failure) and 7 (missing `gh`) map to `SETUP_ERROR`. on a fresh run, inspect the commit cited by
 an existing reply and current behavior. when the reply remains valid, reuse its
 exact body and SHA. do not replace a supported reply with an invented deferral

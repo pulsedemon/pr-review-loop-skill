@@ -29,7 +29,10 @@ emit() {
 }
 case "$1 $2" in
   "api user")
-    [[ ! -f "$GH_FIXTURES_DIR/user-failure" ]] || exit 1
+    if [[ -f "$GH_FIXTURES_DIR/user-failure" ]]; then
+      echo "fixture identity unavailable" >&2
+      exit 1
+    fi
     cat "$GH_FIXTURES_DIR/user-login"
     ;;
   "api repos/owner/repo/pulls/1")           cat  "$GH_FIXTURES_DIR/pr.json"             ;;
@@ -97,7 +100,8 @@ JSON
 }
 
 assert_review_is_not_reply_artifact() {
-  run bash "$SCRIPT" owner repo 1 author
+  bats_require_minimum_version 1.5.0
+  run --separate-stderr bash "$SCRIPT" owner repo 1 author
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '
     .fetch_error == null and
@@ -135,7 +139,7 @@ JSON
 @test "filters owned issue summaries and keeps other issue comments" {
   cat > "$GH_FIXTURES_DIR/issue_comments.json" <<'JSON'
 [
-  {"id":1,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-summary -->\n## Ready to merge","created_at":"2026-05-16T10:00:00Z"},
+  {"id":1,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-summary -->\r\n## Ready to merge","created_at":"2026-05-16T10:00:00Z"},
   {"id":2,"user":{"login":"alice"},"body":"please rename foo to bar","created_at":"2026-05-16T11:00:00Z"},
   {"id":3,"user":{"login":"alice"},"body":"<!-- pr-review-loop-summary -->\nCan we review this question?","created_at":"2026-05-16T12:00:00Z"}
 ]
@@ -402,6 +406,7 @@ JSON
 JSON
   touch "$GH_FIXTURES_DIR/user-failure"
   assert_review_is_not_reply_artifact
+  [[ "$stderr" == *"Retaining marker comments (fixture identity unavailable)"* ]]
   jq -e '[.issue_comments[].id] == ["30"] and [.review_comments[].id] == ["10", "20"] and
     [.review_threads[].replies[].id] == ["20"]' <<<"$output"
 }
@@ -424,9 +429,13 @@ JSON
   cat > "$GH_FIXTURES_DIR/issue_comments.json" <<'JSON'
 [{"id":30,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-summary --> additional context"}]
 JSON
-  jq 'map(if .id == 20 then .body = "<!-- pr-review-loop-reply --> additional feedback" else . end)' \
+  jq 'map(if .id == 20 then .body = "<!-- pr-review-loop-reply --> additional feedback" else . end)
+    + [.[] | select(.id == 20) | .id = 21]' \
     "$GH_FIXTURES_DIR/review_comments.json" > "$TMP/reviews-next.json"
   mv "$TMP/reviews-next.json" "$GH_FIXTURES_DIR/review_comments.json"
+  jq '.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes += [{databaseId:21}]' \
+    "$GH_FIXTURES_DIR/threads.json" > "$TMP/threads-next.json"
+  mv "$TMP/threads-next.json" "$GH_FIXTURES_DIR/threads.json"
   assert_review_is_not_reply_artifact
   jq -e '[.issue_comments[].id] == ["30"] and [.review_comments[].id] == ["10", "20"] and
     [.review_threads[].replies[].id] == ["20"]' <<<"$output"

@@ -61,7 +61,7 @@ if ! $PRINT_EXISTING; then
     exit 2
   fi
 
-  # the marker keeps this account's reply from triggering another iteration.
+  # the fetcher uses the marker when it can verify this account's ownership.
   BODY=$(cat "$BODY_FILE") || exit 2
   if [[ "${BODY%%$'\n'*}" != "$REPLY_MARKER" ]]; then
     echo "reply_pr_comments: body first line is not the reply marker: $BODY_FILE" >&2
@@ -88,7 +88,7 @@ if ! MARKERS="$(printf '%s' "$SCAN_OUT" | jq -c --arg id "$COMMENT_ID" --arg rm 
         (has("body") | not) or (.body | type != "string" and type != "null"))
     then error("incomplete comment response") else
       [.[][] | select((.in_reply_to_id | tostring) == $id) |
-        select((.body // "") | . == $rm or startswith($rm + "\n"))]
+        select((.body // "") | . == $rm or startswith($rm + "\n") or startswith($rm + "\r\n"))]
     end
   ' 2>"$ERR_FILE")"; then
   echo "reply_pr_comments: thread scan jq parse failed: $(head -c 200 "$ERR_FILE")" >&2
