@@ -148,7 +148,8 @@ JSON
 JSON
   run bash "$SCRIPT" owner repo 1 author
   [[ "$status" -eq 0 && -n "$output" ]]
-  jq -e '[.issue_comments[].id] == ["2", "3"]' <<<"$output"
+  jq -e '[.issue_comments[] | [.id, .body]] == [["2", "please rename foo to bar"],
+    ["3", "<!-- pr-review-loop-summary -->\nCan we review this question?"]]' <<<"$output"
 }
 
 @test "keeps issue comment that quotes the marker mid-body" {
@@ -385,9 +386,12 @@ JSON
 JSON
   run bash "$SCRIPT" owner repo 1 author
   [[ "$status" -eq 0 && -n "$output" ]]
-  jq -e '[.review_comments[].id] == ["10", "21", "22"] and
-    [.review_threads[].replies[].id] == ["21", "22"] and
-    .review_threads[0].replies[1].body == "<!-- pr-review-loop-summary -->\nEdited feedback"' <<<"$output"
+  jq -e '[.review_comments[] | [.id, .body]] == [["10", "root"],
+      ["21", "<!-- pr-review-loop-reply -->\nFollow-up question"],
+      ["22", "<!-- pr-review-loop-summary -->\nEdited feedback"]] and
+    [.review_threads[].replies[] | [.id, .body]] == [
+      ["21", "<!-- pr-review-loop-reply -->\nFollow-up question"],
+      ["22", "<!-- pr-review-loop-summary -->\nEdited feedback"]]' <<<"$output"
 }
 
 @test "retains and annotates an empty COMMENTED review created by an owned marker reply" {
@@ -446,8 +450,12 @@ JSON
     "$GH_FIXTURES_DIR/threads.json" > "$TMP/threads-next.json"
   mv "$TMP/threads-next.json" "$GH_FIXTURES_DIR/threads.json"
   assert_review_is_not_reply_artifact
-  jq -e '[.issue_comments[].id] == ["30"] and [.review_comments[].id] == ["10", "20"] and
-    [.review_threads[].replies[].id] == ["20"]' <<<"$output"
+  jq -e '[.issue_comments[] | [.id, .body]] ==
+      [["30", "<!-- pr-review-loop-summary --> additional context"]] and
+    [.review_comments[] | [.id, .body]] == [["10", "root feedback"],
+      ["20", "<!-- pr-review-loop-reply --> additional feedback"]] and
+    [.review_threads[].replies[] | [.id, .body]] ==
+      [["20", "<!-- pr-review-loop-reply --> additional feedback"]]' <<<"$output"
 }
 
 @test "a substantive review body is not annotated as a reply artifact" {
@@ -577,6 +585,7 @@ JSON
     .review_threads[1].has_reply == false and
     .review_threads[1].is_resolved == true and
     .review_threads[1].root_comment_id == "20" and
+    .review_threads[1].root_comment.id == "20" and
     .review_threads[1].root_comment.author == "copilot[bot]" and
     .review_threads[1].root_comment.body == "unanswered"'
 }
@@ -685,14 +694,13 @@ JSON
   run bash "$SCRIPT" owner repo 1 author
   [ "$status" -eq 0 ]
   jq -e '.fetch_error == null and
-    [.review_threads[] | [.root_comment_id, .root_comment.body]] ==
-      [["40", "<!-- pr-review-loop-reply -->\nquestion"], ["41", "please fix"],
-       ["42", "<!-- pr-review-loop-summary -->\nready"]] and
+    [.review_threads[] | [.root_comment_id, .root_comment.id, .root_comment.body]] ==
+      [["40", "40", "<!-- pr-review-loop-reply -->\nquestion"], ["41", "41", "please fix"],
+       ["42", "42", "<!-- pr-review-loop-summary -->\nready"]] and
     [.review_comments[] | [.id, .body]] ==
       [["40", "<!-- pr-review-loop-reply -->\nquestion"], ["41", "please fix"],
        ["42", "<!-- pr-review-loop-summary -->\nready"]]' <<<"$output"
 }
-
 
 @test "a REST reply without its GraphQL root prevents success" {
   echo '[{"id":11,"body":"reply","user":{"login":"bot"},"in_reply_to_id":10}]' > "$GH_FIXTURES_DIR/review_comments.json"

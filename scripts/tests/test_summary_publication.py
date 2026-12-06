@@ -4,6 +4,7 @@ import errno
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -31,6 +32,7 @@ GH = r"""
 import fcntl
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -1802,6 +1804,49 @@ def test_recovery_waits_for_the_matching_origin(checkout):
     checkout.git("remote", "set-url", "origin", "https://github.com/o/r.git")
     expect(checkout.recover(iteration=1), 0)
     assert checkout.metrics() == ["SUCCESS"]
+
+
+def test_recovery_reports_an_undecodable_origin_diagnostic(checkout):
+    snapshot = approval_snapshot(checkout)
+    checkout.set_remote(mode="rejected", rollup=rollup())
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
+    stub = checkout.root / "undecodable-git"
+    stub.mkdir()
+    (stub / "git").write_text(
+        "#!/bin/bash\n"
+        'if [[ "$1 $2" == "remote get-url" ]]; then printf "fatal: \\377\\n" >&2; exit 2; fi\n'
+        f'exec {shutil.which("git")} "$@"\n'
+    )
+    (stub / "git").chmod(0o755)
+    path = f"{stub}:{checkout.environment()['PATH']}"
+    result = checkout.recover(iteration=1, env={"PATH": path})
+    expect(result, 16)
+    assert "cannot verify checkout origin" in result.stderr
+    assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
+    assert checkout.remote_data()["writes"] == 1
+
+
+@pytest.mark.parametrize("field,value", [("base", "main..next"), ("base_sha", "not-a-sha")])
+def test_recovery_rejects_malformed_base_metadata(checkout, field, value):
+    snapshot = approval_snapshot(checkout)
+    checkout.set_remote(mode="rejected", rollup=rollup())
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
+    checkout.set_remote(mode="ok", **{field: value})
+    result = checkout.recover(iteration=1)
+    expect(result, 16)
+    assert "could not verify current PR metadata" in result.stderr
+    assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
+    assert checkout.remote_data()["writes"] == 1
 
 
 def test_recovery_distinguishes_an_unavailable_origin(checkout):

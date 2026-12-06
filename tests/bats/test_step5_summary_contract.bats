@@ -333,6 +333,12 @@ PY
   [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
   jq -e '.terminal_status == null and .continue_full_panel == false and .reason == "comment handling complete"' <<<"$output"
 
+  run env REVIEWED_HEAD="$head" BASE_SHA=1111111111111111111111111111111111111111 SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
+    LOOP_IDENTITY='["owner","repo",1,null]' LOOP_RESERVATION=other \
+    PR_NUMBER=1 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \
+    COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
+  [[ "$status" -eq 15 && -z "$output" && -s "$diagnostic" ]]
+
   run env REVIEWED_HEAD="$head" BASE_SHA=2222222222222222222222222222222222222222 SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
     LOOP_IDENTITY='["owner","repo",1,null]' LOOP_RESERVATION=writer \
     PR_NUMBER=1 LOOP_ITERATION=1 FINAL_COMMENTS="$final_comments" \

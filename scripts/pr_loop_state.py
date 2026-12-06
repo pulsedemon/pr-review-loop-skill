@@ -1396,7 +1396,7 @@ def write_state_file(path: str | Path, payload: dict[str, Any]) -> None:
     atomic_write_text(Path(path), text, "state.json")
 
 
-def _load_json_arg(raw: str, label: str) -> Any:
+def _load_json_arg(raw: str | bytes, label: str) -> Any:
     try:
         return json.loads(raw)
     except ValueError as exc:
@@ -1538,7 +1538,6 @@ def _start_loop(args: argparse.Namespace) -> int:
                     "--json",
                     "number,title,url,headRefName,baseRefName,headRefOid,body,isDraft,author",
                 ],
-                encoding="utf-8",
             )
         except (subprocess.CalledProcessError, FileNotFoundError):
             print(f"ERROR: gh pr view failed for {slug}#{args.pr_number}.", file=sys.stderr)
@@ -1580,8 +1579,9 @@ def _print_loop_identity(state: dict[str, Any]) -> int:
 
 
 def _current_branch() -> str:
+    # surrogateescape keeps a non-UTF-8 local branch from matching any PR branch name.
     return subprocess.check_output(
-        ["git", "branch", "--show-current"], encoding="utf-8"
+        ["git", "branch", "--show-current"], encoding="utf-8", errors="surrogateescape"
     ).removesuffix("\n")
 
 
@@ -1602,8 +1602,9 @@ def _checkout_fresh_loop(args: argparse.Namespace) -> int:
             raise LoopConflict("an unfinished loop appeared before checkout")
         branch = _current_branch()
         if branch != args.head_branch:
+            shown = branch.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
             print(
-                f"Switching from '{branch or '(detached HEAD)'}' to '{args.head_branch}'...",
+                f"Switching from '{shown or '(detached HEAD)'}' to '{args.head_branch}'...",
                 flush=True,
             )
             command = ["gh", "pr", "checkout", str(args.pr_number), "--repo", args.repository]

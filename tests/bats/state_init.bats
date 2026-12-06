@@ -314,6 +314,13 @@ JSON'
   jq -e '.title == "café"' .git/pr-loop/state.json
 }
 
+@test "init reports undecodable PR metadata as an input error" {
+  stub_cmd gh 'printf "{\"number\":42,\"title\":\"caf\xff\",\"url\":\"https://github.com/o/r/pull/42\",\"headRefName\":\"feature\",\"baseRefName\":\"main\",\"headRefOid\":\"%s\",\"body\":\"\",\"isDraft\":false}\n" "$FIXTURE_PR_HEAD"'
+  run bash "${SCRIPTS}/state_init.sh" o r 42
+  [[ "$status" -eq 2 && "$output" == *"failed to parse meta JSON"* && "$output" != *Traceback* ]]
+  [[ ! -e .git/pr-loop/state.json ]]
+}
+
 @test "init refuses to adopt an unselected unfinished loop" {
   run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 && "$output" == *"Loop identity:"* ]]

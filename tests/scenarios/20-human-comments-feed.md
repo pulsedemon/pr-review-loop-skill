@@ -4,7 +4,7 @@
 
 ## Setup
 
-Pick any open PR with at least: one resolved review thread, two unresolved inline comments, two issue comments, one review with `state: CHANGES_REQUESTED`, one review submitted with an empty body (such as an approval without a comment), and the loop's own prior summary comment (run the loop once first to plant it).
+Pick any open PR with at least: one resolved review thread, two unresolved inline comments, two issue comments, one review with `state: CHANGES_REQUESTED`, one review submitted with an empty body (such as an approval without a comment), and the loop's own prior summary comment (run the loop once first to plant it). Set `SUMMARY_ID` to that summary's REST ID.
 
 For the marker-retention check, use a foreign issue comment, an unresolved
 inline root and a submitted review that each have a reserved marker on the
@@ -35,9 +35,11 @@ arrays, so capture again until this block exits 0.
    determine which rows are filtered.
 
    ```bash
-   jq -e --arg user "$LOOP_ACCOUNT" --arg marker '<!-- pr-review-loop-summary -->' '
+   jq -e --arg user "$LOOP_ACCOUNT" --arg summary "$SUMMARY_ID" \
+     --arg marker '<!-- pr-review-loop-summary -->' '
      def marker_line: (.body // "") |
        . == $marker or startswith($marker + "\n") or startswith($marker + "\r\n");
+     all(.issue_comments[]; .id != $summary) and
      all(.issue_comments[]; .author != $user or (marker_line | not))
    ' "$HC/hc.json"
    ```
@@ -70,9 +72,11 @@ arrays, so capture again until this block exits 0.
 6. **State capture.** After Step 3 initializes the run under test and before
    any reviewer runs, record `LOOP_ID=$(jq -r .loop_id "$LOOP_DIR/state.json")`,
    `BEFORE=$(jq '.history | length' "$LOOP_DIR/state.json")` and
-   `METRIC_LINES=$(wc -l < "$LOOP_DIR/metrics.jsonl")`. After one iteration, that
-   loop carries one new entry whose snapshot matches the baseline, so leave the
-   PR's discussion unchanged in between:
+   `METRIC_LINES=$(wc -l < "$LOOP_DIR/metrics.jsonl")`. Leave the PR's
+   discussion unchanged until the panel starts. Use an iteration that reaches the
+   §4d.1 completion check, and post one issue comment after the panel starts and
+   before that check. Afterwards the loop carries one new entry whose snapshot
+   matches the baseline, so the late comment is absent:
 
    ```bash
    jq -e --arg loop "$LOOP_ID" --argjson before "$BEFORE" --slurpfile baseline "$HC/hc.json" '
@@ -114,7 +118,7 @@ arrays, so capture again until this block exits 0.
      any(.issue_comments[]; .id == $foreign and .body == $foreign_body) and
      any(.review_comments[]; .id == $root and .is_thread_root and .body == $root_body) and
      any(.review_threads[]; .root_comment_id == $root and (.is_resolved | not) and
-       .root_comment.body == $root_body and .has_reply and
+       .root_comment.id == $root and .root_comment.body == $root_body and .has_reply and
        any(.comment_ids[]; . == $reply)) and
      any(.reviews[]; .id == $review and .body == $review_body) and
      all(.review_comments[] | select(.is_thread_root == false);

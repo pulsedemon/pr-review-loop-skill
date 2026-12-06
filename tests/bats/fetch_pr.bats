@@ -199,6 +199,19 @@ prepare_resume() {
   done
 }
 
+@test "fresh setup switches from a local branch whose name is not UTF-8" {
+  prepare_resume
+  rm .git/pr-loop/state.json
+  # packed-refs holds the name because macOS rejects it as a loose ref file name.
+  printf '%s refs/heads/topic-\351\n' "$FETCH_TEST_REMOTE" >> .git/packed-refs
+  git symbolic-ref HEAD "$(printf 'refs/heads/topic-\351')"
+  git branch -D feature
+  : >"$FETCH_TEST_ACTIONS"
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 0 && "$output" == *"Switching from 'topic-"$'\xef\xbf\xbd'"' to 'feature'"* ]]
+  [[ "$(cat "$FETCH_TEST_ACTIONS")" == checkout ]]
+}
+
 @test "accepts gh 2.50.0 and resumes a matching recorded head without checkout or pull" {
   prepare_resume
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
