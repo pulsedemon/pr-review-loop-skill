@@ -127,7 +127,7 @@ Tune it after observing real-PR `panel_selection` data, like
 ## Interaction notes
 
 - **Synthesis.** Multi-source promotion is within-iteration only
-  (`promote_findings.py` never reads `history[]`); a partial panel just feeds
+  (`promote_findings.py` never counts across `history[]`); a partial panel just feeds
   fewer findings into `partition()`. See `docs/synthesis.md`.
 - **Shallow-review detection.** Skipped personas produce no output and are
   absent from the synthesis input array; `flag_shallow_reviews.py` only sees

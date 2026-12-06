@@ -79,6 +79,7 @@ from pr_loop_state import (
     StateValidationError,
     addressed_record_field,
     adversary_gave_up,
+    iteration_committed,
     load_state,
     valid_panel_reviewers,
     validate_current_deferrals,
@@ -350,7 +351,7 @@ def _rounds(history: list, current: dict, panel: set[str]) -> list[dict]:
         empty_approval = (
             not findings
             and entry.get("findings_recorded") is not True
-            and entry.get("head_sha_before") == entry.get("head_sha_after")
+            and not iteration_committed(entry)
             and (entry.get("ci_status") == "success" or isinstance(entry.get(ADVERSARY), dict))
         )
         if empty_approval and (

@@ -576,10 +576,10 @@ PY
       "file":"src/a.ts","line":12,"summary":"not a problem",
       "reviewer":"tests","reason":"not_a_problem"
     }],
-    "earlier_demoted": [[{
+    "history": [{"iteration":1,"demoted":[{
       "file":"src/a.ts","line":40.0,"summary":"too broad",
       "reviewer":"correctness","reason":"synthesis_demoted"
-    }], []]
+    }]}, {"iteration":2,"demoted":[]}]
   }'
   run promote "$input"
   [[ "$status" -eq 0 ]]
@@ -620,21 +620,6 @@ PY
   done
 }
 
-@test "an earlier_demoted object instead of a list of lists stops synthesis" {
-  bats_require_minimum_version 1.5.0
-  local input='{
-    "findings": [],
-    "suggestion_promotion_threshold": 0,
-    "adversary_promotion": false,
-    "adversary_solo_promotion": true,
-    "demoted": [],
-    "earlier_demoted": {}
-  }'
-  run --separate-stderr promote "$input"
-  [[ "$status" -eq 2 ]]
-  [[ -z "$output" ]]
-}
-
 @test "§4d.0.5's documented input carries an earlier iteration's objection into the solo gate" {
   # A later panel withholds a settled finding instead of re-raising it, so the
   # objection exists only in history. Runs the filter docs/adversary.md gives.
@@ -651,12 +636,12 @@ PY
   objection='{"file":"src/a.ts","line":40,"summary":"too broad","reviewer":"correctness",
     "reason":"synthesis_demoted"}'
   state_without='{"suggestion_promotion_threshold":0,"adversary_promotion":false,
-    "adversary_solo_promotion":true,"history":[{"demoted":[]},{"iteration":2}]}'
+    "adversary_solo_promotion":true,"history":[{"iteration":1,"demoted":[]},{"iteration":2}]}'
 
   # the objection counts from the first stored list and from a later one
   for state in \
-    "$(jq --argjson o "$objection" '.history = [{demoted:[$o]}, {demoted:[]}]' <<<"$state_without")" \
-    "$(jq --argjson o "$objection" '.history = [{demoted:[]}, {demoted:[$o]}]' <<<"$state_without")"; do
+    "$(jq --argjson o "$objection" '.history = [{iteration:1, demoted:[$o]}, {iteration:2, demoted:[]}]' <<<"$state_without")" \
+    "$(jq --argjson o "$objection" '.history = [{iteration:1, demoted:[]}, {iteration:2, demoted:[$o]}]' <<<"$state_without")"; do
     run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" --arg head "" "$2" <<<"$3" | python3 "$4"' \
       _ "$adv" "$filter" "$state" "${SCRIPTS}/promote_findings.py"
     [[ "$status" -eq 0 ]]
@@ -687,10 +672,10 @@ PY
 
   # a malformed record inside a later stored list stops synthesis and names its place
   run bash -c 'jq --argjson panel "[]" --argjson adv "$1" --argjson dem "[]" --arg head "" "$2" <<<"$3" | python3 "$4"' \
-    _ "$adv" "$filter" "$(jq --argjson o "$objection" '.history = [{demoted:[]}, {demoted:[$o | .line = "40"]}]' <<<"$state_without")" \
+    _ "$adv" "$filter" "$(jq --argjson o "$objection" '.history = [{iteration:1, demoted:[]}, {iteration:2, demoted:[$o | .line = "40"]}]' <<<"$state_without")" \
     "${SCRIPTS}/promote_findings.py"
   [[ "$status" -eq 2 ]]
-  [[ "$output" == *"earlier_demoted[1][0].line"* ]]
+  [[ "$output" == *"history[2].demoted[0].line"* ]]
 
   # a null or object history stops synthesis too, instead of reading as no earlier objections
   for history in null '{}' '[null]'; do
@@ -1442,7 +1427,8 @@ validate_history_field("demoted", json.load(sys.stdin), "demoted")' "$SCRIPTS"
   solo='{"reviewer":"adversary","severity":"suggestion","scope":"in_scope","file":"tests/x.bats",
     "line":2,"summary":"fixture never resets","detail":"d","source_reviewers":["adversary"],
     "finding_evidence":{"file":"tests/x.bats","line":2,"symbol":"a2"}}'
-  run promote "$(loop_input "[$solo]" '{"adversary_solo_promotion":true,"earlier_demoted":[[{"file":"tests/x.bats","line":4,"summary":"s","reviewer":"tests","reason":"loop_written_test"}]]}')"
+  run promote "$(loop_input "[$solo]" '{"adversary_solo_promotion":true}' |
+    jq '.history[0].demoted = [{"file":"tests/x.bats","line":4,"summary":"s","reviewer":"tests","reason":"loop_written_test"}]')"
   [[ "$status" -eq 0 ]]
   jq -e '(.addressed | map(.promotion_reason)) == ["evidence_gated_solo_adversary"]' <<<"$output"
 }
@@ -1461,6 +1447,10 @@ validate_history_field("demoted", json.load(sys.stdin), "demoted")' "$SCRIPTS"
   loop_fixture
   run promote "$(loop_input '[]' '{"history":[{"head_sha_before":"x","head_sha_after":"0123456789abcdef0123456789abcdef01234567"}]}')"
   [[ "$status" -eq 2 ]]
+  # the label names the entry's iteration, not its rank among committing entries
+  run promote "$(loop_input '[]' '{"history":[{"iteration":1,"head_sha_before":"x","head_sha_after":"x"},
+    {"iteration":2,"head_sha_before":"x","head_sha_after":"42"}]}')"
+  [[ "$status" -eq 2 && "$output" == *"history[2].head_sha_after must be a commit SHA"* ]]
   run promote "$(loop_input '[]' | jq 'del(.reviewed_head)')"
   [[ "$status" -eq 2 ]]
 }

@@ -27,11 +27,10 @@ Other required top-level fields (both modes):
 
 Optional:
 
-  earlier_demoted:                each earlier history entry's `demoted` list, as stored; the
-                                  objection check counts them with `demoted`
-  history:                        state.json `history` (default []); its committing iterations'
-                                  `head_sha_after` are the loop's commits, and with none the
-                                  `loop_written_test` demotion is off
+  history:                        state.json `history` (default []). Its stored `demoted` lists
+                                  join `demoted` in the objection check. Its committing
+                                  iterations' `head_sha_after` are the loop's commits, and with
+                                  none the `loop_written_test` demotion is off
   reviewed_head:                  SHA the panel reviewed; required when history has a commit
 
 A malformed demoted list or entry exits 2.
@@ -61,7 +60,7 @@ from finding_matcher import is_match as _is_match
 from pr_loop_state import (
     LOOP_WRITTEN_TEST_REASON,
     StateValidationError,
-    loop_commits,
+    iteration_committed,
     normalize_whole_number,
     promotion_source_reviewers_error,
     validate_history_field,
@@ -290,11 +289,14 @@ def _resolve_commit(sha, label: str) -> str:
     return _git("rev-parse", "--verify", f"{sha}^{{commit}}").strip()
 
 
-def _loop_lines_from_git(commits: list, reviewed_head):
+def _loop_lines_from_git(committed: list[dict], reviewed_head):
     """build `(file, line) -> bool`: true when blame at reviewed_head names a loop commit."""
-    if not commits:
+    if not committed:
         return lambda file_, line: False
-    loop = {_resolve_commit(c, f"loop commit {i}") for i, c in enumerate(commits)}
+    loop = {
+        _resolve_commit(e.get("head_sha_after"), f"history[{e.get('iteration')}].head_sha_after")
+        for e in committed
+    }
     head = _resolve_commit(reviewed_head, "reviewed_head")
     top = _git("rev-parse", "--show-toplevel").strip()
     git = ("-C", top, "--literal-pathspecs")
@@ -440,23 +442,22 @@ def main() -> int:
     _require(data, "adversary_promotion", bool)
     _require(data, "adversary_solo_promotion", bool)
     _require(data, "demoted", list)
-    earlier = data.get("earlier_demoted", [])
-    if not isinstance(earlier, list):
-        _die("'earlier_demoted' must be list")
-    try:
-        validate_history_field("demoted", data["demoted"], "demoted")
-        for i, demoted in enumerate(earlier):
-            validate_history_field("demoted", demoted, f"earlier_demoted[{i}]")
-    except StateValidationError as e:
-        _die(str(e))
-    objections = [d for demoted in earlier for d in demoted] + data["demoted"]
     history = data.get("history", [])
     if not isinstance(history, list) or not all(isinstance(e, dict) for e in history):
         _die("'history' must be a list of objects")
-    commits = loop_commits(history)
-    if commits:
+    earlier = [e for e in history if "demoted" in e]
+    try:
+        validate_history_field("demoted", data["demoted"], "demoted")
+        for entry in earlier:
+            label = f"history[{entry.get('iteration')}].demoted"
+            validate_history_field("demoted", entry["demoted"], label)
+    except StateValidationError as e:
+        _die(str(e))
+    objections = [d for e in earlier for d in e["demoted"]] + data["demoted"]
+    committed = [e for e in history if iteration_committed(e)]
+    if committed:
         _require(data, "reviewed_head", str)
-    loop_lines = _loop_lines_from_git(commits, data.get("reviewed_head"))
+    loop_lines = _loop_lines_from_git(committed, data.get("reviewed_head"))
 
     if has_split:
         findings = _merge_adversary(

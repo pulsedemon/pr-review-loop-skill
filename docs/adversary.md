@@ -80,7 +80,7 @@ set -eu
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
   python3 "$SKILL_ROOT/scripts/pr_loop_state.py" validate-addressed <<<"$panel_addressed"
   SYNTHESIS_INPUT=$(jq -e --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjson dem "$demoted" --arg head "$head_sha" \
-    '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, reviewed_head:$head, history, earlier_demoted:[.history | if type == "array" then .[] else error("history must be an array") end | if type == "object" then select(has("demoted")) else error("history entry must be an object") end | .demoted]}' \
+    '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, reviewed_head:$head, history}' \
     "$LOOP_GIT_DIR/pr-loop/state.json")
   PROMOTED_FINDINGS=$(python3 "$SKILL_ROOT/scripts/promote_findings.py" <<<"$SYNTHESIS_INPUT")
   jq --argjson addressed "$panel_addressed" '.addressed += ($addressed | map(strings))' <<<"$PROMOTED_FINDINGS"
@@ -109,7 +109,7 @@ When a finding qualifies for the evidence-gated path, `promote_findings.py` veri
 
 On success: the finding moves to `blockers[]` and a provenance entry lands in `addressed[]`. On any verification failure: the finding lands in `deferred[]` as a provenance object with `promotion_reason: "evidence_verification_failed"` (the failure reason is appended to the summary).
 
-The panelist-objection check reads `demoted` and `earlier_demoted` in the command above: this iteration's records and every earlier `history[].demoted` list that is present, each validated before use; an entry without the field contributes nothing ([demotion recording](synthesis.md#demotion-recording)). Pass `demoted: []` when this iteration recorded none; omitting it exits 2.
+The panelist-objection check reads `demoted` and `history` in the command above: this iteration's records and every stored `history[].demoted` list, each validated before use; an entry without the field contributes nothing ([demotion recording](synthesis.md#demotion-recording)). Pass `demoted: []` when this iteration recorded none; omitting it exits 2.
 
 ## Post-merge blocker routing
 

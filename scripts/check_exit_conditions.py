@@ -32,6 +32,7 @@ from jsonschema.exceptions import SchemaError
 from pr_loop_state import (
     APPROVER_LIST,
     adversary_gave_up,
+    iteration_committed,
     load_selected_state,
     promotion_sources,
     valid_panel_reviewers,
@@ -165,9 +166,11 @@ def _review_completion_reason(state: dict) -> str | None:
     ):
         return "missing current review record"
     head_sha_before = entry.get("head_sha_before")
-    if not isinstance(head_sha_before, str) or not head_sha_before.strip():
-        return "current head requires review"
-    if entry.get("head_sha_after") != head_sha_before:
+    if (
+        not isinstance(head_sha_before, str)
+        or not head_sha_before.strip()
+        or iteration_committed(entry)
+    ):
         return "current head requires review"
 
     completed = entry.get("reviewers_completed")

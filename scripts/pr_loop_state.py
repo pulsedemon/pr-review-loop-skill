@@ -999,11 +999,6 @@ def iteration_committed(entry: dict[str, Any]) -> bool:
     return entry.get("head_sha_before") != entry.get("head_sha_after")
 
 
-def loop_commits(history: list[dict[str, Any]]) -> list[Any]:
-    """The `head_sha_after` of each committing iteration, in history order."""
-    return [entry.get("head_sha_after") for entry in history if iteration_committed(entry)]
-
-
 def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
     """What earlier iterations decided about findings, for the §4b panel prompt's `loop_history`.
 
@@ -1037,7 +1032,7 @@ def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
 
         _validate_heads(entry)
         commit = entry["head_sha_after"]
-        if commit == entry["head_sha_before"] or entry.get("tests_regressed") is True:
+        if not iteration_committed(entry) or entry.get("tests_regressed") is True:
             continue
         for f in findings:
             if f.get("severity") == "blocker" and f.get("scope") == "in_scope":
