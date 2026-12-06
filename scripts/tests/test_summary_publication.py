@@ -1005,6 +1005,35 @@ def test_a_stop_held_through_a_rejected_write_launch_stops_after_clearing(checko
     assert checkout.saved()["pending_summary"] == {"status": "NO_PROGRESS", "body": summary("new")}
 
 
+def test_an_interrupt_while_a_rejected_write_restores_handlers_waits_for_clearing(
+    checkout, monkeypatch
+):
+    checkout.save_state(pending_summary={"status": "NO_PROGRESS", "body": summary("new")})
+    monkeypatch.setattr("pr_loop_state.authenticated_user", lambda: "fixture")
+    monkeypatch.setattr("pr_loop_state.find_summary", lambda *args: None)
+    set_handler = signal.signal
+    launch_failed = False
+
+    def fail_launch(*args, **kwargs):
+        nonlocal launch_failed
+        launch_failed = True
+        raise OSError(errno.EAGAIN, "no processes")
+
+    def interrupt_while_restoring(signum, handler):
+        nonlocal launch_failed
+        previous = set_handler(signum, handler)
+        if launch_failed and signum == signal.SIGINT:
+            launch_failed = False
+            os.kill(os.getpid(), signal.SIGINT)
+        return previous
+
+    monkeypatch.setattr(summary_comment.subprocess, "Popen", fail_launch)
+    monkeypatch.setattr(summary_comment.signal, "signal", interrupt_while_restoring)
+    with pytest.raises(KeyboardInterrupt):
+        _publish_pending(str(checkout.state), checkout.saved(), allow_draft=False)
+    assert checkout.saved()["pending_summary"] == {"status": "NO_PROGRESS", "body": summary("new")}
+
+
 def test_a_stop_signal_while_handlers_are_restored_still_stops(monkeypatch):
     set_handler = signal.signal
     restoring = False

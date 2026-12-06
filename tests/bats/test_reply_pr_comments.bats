@@ -550,6 +550,7 @@ EOF
   [ ! -s "$MUTATION_LOG" ]
   run bash "$SCRIPT" --print-existing owner repo 1 10
   [ "$status" -eq 1 ]
+  [ ! -s "$MUTATION_LOG" ]
   [ -z "$output" ] || [[ "$output" == *"jq parse failed"* ]]
 }
 
@@ -563,6 +564,7 @@ JSON
   [ ! -s "$MUTATION_LOG" ]
   run bash "$SCRIPT" --print-existing owner repo 1 10
   [ "$status" -eq 1 ]
+  [ ! -s "$MUTATION_LOG" ]
 }
 
 @test "print-existing returns the owned marker reply without writing" {

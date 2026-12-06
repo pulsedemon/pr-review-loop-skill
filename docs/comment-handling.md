@@ -220,7 +220,8 @@ cannot certify reply completion.
 after the final CI wait and successful §4i append, fetch a new complete comment
 envelope without writing it into `history[-1].human_comments`. then obtain the
 local head and the PR's head and base immediately before the completion call. use the [fetch envelope](#fetch-envelope)
-capture and exit rules for the final fetch. checker exit 15 ends locally.
+capture rules for the final fetch, but pass an incomplete envelope to the checker, which reports a moved head or base
+before incomplete feedback. checker exit 15 ends locally.
 other failed head observations or checker errors return `SETUP_ERROR`. set
 `COMPLETION_DIAGNOSTIC` to a private temporary file and pass the captured
 diagnostic and exit code to Step 5.
