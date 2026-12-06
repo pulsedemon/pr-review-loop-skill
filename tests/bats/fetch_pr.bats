@@ -339,7 +339,7 @@ prepare_resume() {
 @test "a pending summary saved during head lookup routes to recovery" {
   prepare_resume
   export FETCH_TEST_NEW_STATE="${BATS_TEST_TMPDIR}/pending.json"
-  jq '.pending_summary = {status: "NO_PROGRESS", body: "<!-- pr-review-loop-summary -->"}' \
+  jq '.pending_summary = {status: "NO_PROGRESS", body: "<!-- pr-review-loop-summary -->\nstopped"}' \
     .git/pr-loop/state.json >"$FETCH_TEST_NEW_STATE"
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 16 ]]

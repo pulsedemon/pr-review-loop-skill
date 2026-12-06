@@ -19,8 +19,8 @@ _CI_SENTENCES = {
     "skipping": "All CI checks were skipped.",
     "empty": "No CI checks were found on this PR.",
 }
-CI_SENTENCE = re.compile(
-    "|".join(map(re.escape, _CI_SENTENCES.values())),
+_READY_LEAD = re.compile(
+    rf"All review checks pass\. ({'|'.join(map(re.escape, _CI_SENTENCES.values()))})\s*",
     re.IGNORECASE,
 )
 _RUN_BUCKETS = {
@@ -154,7 +154,7 @@ def classify_ci(pr: dict[str, Any], reviewed_head: str) -> str:
 def _lead_line(body: str) -> tuple[int, int]:
     """Span of the first line after the marker that is neither blank nor a heading.
 
-    The summary templates put the CI sentence there, so a quoted one elsewhere never counts.
+    The ready template's lead, "All review checks pass." and the CI sentence, belongs there.
     """
     start = body.find("\n") + 1
     for line in body[start:].splitlines(keepends=True):
@@ -165,20 +165,18 @@ def _lead_line(body: str) -> tuple[int, int]:
 
 
 def has_ci_sentence(body: str) -> bool:
-    return CI_SENTENCE.search(body, *_lead_line(body)) is not None
+    return _READY_LEAD.fullmatch(body, *_lead_line(body)) is not None
 
 
 def with_ci_sentence(body: str, ci: str) -> str:
-    sentence = _CI_SENTENCES[ci]
-
-    def replacement(match: re.Match[str]) -> str:
-        previous = match[0]
-        if previous.casefold() == sentence.casefold():
-            return previous
-        return sentence.lower() if previous[0].islower() else sentence
-
-    start, end = _lead_line(body)
-    return body[:start] + CI_SENTENCE.sub(replacement, body[start:end], count=1) + body[end:]
+    lead = _READY_LEAD.fullmatch(body, *_lead_line(body))
+    if lead is None:
+        return body
+    previous, sentence = lead[1], _CI_SENTENCES[ci]
+    if previous.casefold() == sentence.casefold():
+        return body
+    start, end = lead.span(1)
+    return body[:start] + (sentence.lower() if previous[0].islower() else sentence) + body[end:]
 
 
 def _local_git(*args: str) -> str:
@@ -285,7 +283,8 @@ def approval_change(
     """Return why fresh evidence no longer admits this approval body, or None.
 
     A failed CI query reports CI_STUCK unless a higher-priority change such as a moved base
-    is found first. An unusable CI rollup and other failed reads raise SummaryError.
+    is found first. An unusable CI rollup and other failed GitHub or checkout reads raise
+    SummaryError. An unreadable reviewer schema raises StateValidationError.
     """
     entry = state["history"][-1]
     result = observe_recovery(target, state, entry["head_sha_before"], allow_draft, final=True)

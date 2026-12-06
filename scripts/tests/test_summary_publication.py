@@ -446,7 +446,15 @@ def test_recovery_rejects_an_approval_as_a_replacement(checkout):
     assert checkout.requests() == []
 
 
-@pytest.mark.parametrize("text", ["checks cleared", "checks cleared\n\n- quoted: CI is green."])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "checks cleared",
+        "CI is green.",
+        "checks cleared\n\n- quoted: All review checks pass. CI is green.",
+        "## Ready to merge\n\n- All review checks pass. CI is green.",
+    ],
+)
 def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout, text):
     snapshot = approval_snapshot(checkout)
     result = checkout.publish(snapshot, text, status="SUCCESS", iteration=1)
@@ -457,7 +465,12 @@ def test_ready_summary_cannot_be_saved_without_its_ci_statement(checkout, text):
 
 
 def test_pending_approval_requires_completed_review_history(checkout):
-    checkout.save_state(pending_summary={"status": "SUCCESS", "body": summary("CI is green.")})
+    checkout.save_state(
+        pending_summary={
+            "status": "SUCCESS",
+            "body": summary("All review checks pass. CI is green."),
+        }
+    )
     result = checkout.recover()
     expect(result, 2)
     assert "completed review" in result.stderr
@@ -467,7 +480,9 @@ def test_pending_approval_requires_completed_review_history(checkout):
 def test_first_approval_publication_rechecks_the_reviewed_base(checkout):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(base_sha="2" * 40, rollup=rollup())
-    result = checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1)
+    result = checkout.publish(
+        snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+    )
     assert json.loads(expect(result, 17))["action"] == "recover"
     assert "base differs" in result.stderr
     assert checkout.remote_data()["writes"] == 0
@@ -492,7 +507,9 @@ def test_first_approval_publication_rechecks_ci_and_feedback(checkout, change):
             checkout.set_remote(reviews=[{**comment, "state": "CHANGES_REQUESTED"}])
         else:
             checkout.set_remote(feedback=[comment])
-    result = checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1)
+    result = checkout.publish(
+        snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+    )
     assert json.loads(expect(result, 17))["action"] == "recover"
     assert checkout.remote_data()["writes"] == 0
     assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
@@ -502,20 +519,49 @@ def test_first_approval_publication_rechecks_ci_and_feedback(checkout, change):
 def test_first_publication_holds_an_approval_with_an_outdated_ci_statement(checkout):
     snapshot = approval_snapshot(checkout)
     result = checkout.publish(
-        snapshot, "All CI checks were skipped.", status="SUCCESS", iteration=1
+        snapshot,
+        "All review checks pass. All CI checks were skipped.",
+        status="SUCCESS",
+        iteration=1,
     )
     assert json.loads(expect(result, 17))["action"] == "recover"
     assert "CI status changed before publishing approval" in result.stderr
     assert checkout.remote_data()["writes"] == 0
     assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
     expect(checkout.recover(iteration=1), 0)
-    assert checkout.published_body() == summary("CI is green.")
+    assert checkout.published_body() == summary("All review checks pass. CI is green.")
+
+
+def test_recovery_refreshes_only_the_ready_lead_line(checkout):
+    snapshot = approval_snapshot(checkout)
+    body = (
+        "## Ready to merge\n\nAll review checks pass. All CI checks were skipped.\n\n"
+        "- quoted: All review checks pass. No CI checks were found on this PR."
+    )
+    expect(checkout.publish(snapshot, body, status="SUCCESS", iteration=1), 17)
+    expect(checkout.recover(iteration=1), 0)
+    assert checkout.published_body() == summary(
+        body.replace("pass. All CI checks were skipped.", "pass. CI is green.")
+    )
+
+
+def test_summary_needs_text_after_its_marker(checkout):
+    snapshot = checkout.save_state()
+    result = checkout.publish(snapshot, "")
+    expect(result, 2)
+    assert "text after the summary marker" in result.stderr
+    assert checkout.requests() == []
 
 
 def test_recovery_rechecks_feedback_at_the_summary_lookup_boundary(checkout):
     snapshot = approval_snapshot(checkout, max_iterations=2)
     checkout.set_remote(mode="rejected")
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.set_remote(
         mode="ok",
         feedback_during_lookup=[
@@ -573,7 +619,12 @@ def test_recovery_returns_the_live_identity_when_a_refreshed_approval_changes(ch
     snapshot = approval_snapshot(checkout, max_iterations=2)
     checkout.set_remote(mode="rejected", rollup=rollup("SKIPPED"))
     expect(
-        checkout.publish(snapshot, "All CI checks were skipped.", status="SUCCESS", iteration=1),
+        checkout.publish(
+            snapshot,
+            "All review checks pass. All CI checks were skipped.",
+            status="SUCCESS",
+            iteration=1,
+        ),
         16,
     )
     checkout.set_remote(
@@ -591,7 +642,9 @@ def test_recovery_returns_the_live_identity_when_a_refreshed_approval_changes(ch
     retry = json.loads(expect(checkout.recover(iteration=1), 17))
     assert retry["action"] == "recover" and retry["iteration"] == 1
     assert retry["identity"][-1] != "selected"
-    assert checkout.saved()["pending_summary"]["body"] == summary("CI is green.")
+    assert checkout.saved()["pending_summary"]["body"] == summary(
+        "All review checks pass. CI is green."
+    )
     assert checkout.remote_data()["writes"] == 1
     expect(checkout.recover(iteration=1), 15)
     resumed = checkout.recover(iteration=1, generation=retry["identity"][-1])
@@ -603,7 +656,10 @@ def test_recovery_reports_malformed_discussion_state_without_a_traceback(checkou
     approval_snapshot(checkout)
     state = checkout.saved()
     state["comment_ledger"] = {"invalid": True}
-    state["pending_summary"] = {"status": "SUCCESS", "body": summary("CI is green.")}
+    state["pending_summary"] = {
+        "status": "SUCCESS",
+        "body": summary("All review checks pass. CI is green."),
+    }
     checkout.save_state(**state)
     result = checkout.recover(iteration=1)
     expect(result, 2)
@@ -880,18 +936,29 @@ def test_initial_approval_can_publish_with_the_draft_opt_in(checkout):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(draft=True, rollup=rollup())
     expect(
-        checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1, allow_draft=True),
+        checkout.publish(
+            snapshot,
+            "All review checks pass. CI is green.",
+            status="SUCCESS",
+            iteration=1,
+            allow_draft=True,
+        ),
         0,
     )
-    assert checkout.published_body() == summary("CI is green.")
+    assert checkout.published_body() == summary("All review checks pass. CI is green.")
     assert checkout.metrics() == ["SUCCESS"]
 
 
 def test_approval_uses_the_checked_out_branch_even_with_a_same_named_tag(checkout):
     snapshot = approval_snapshot(checkout)
     checkout.git("tag", "topic")
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 0)
-    assert checkout.published_body() == summary("CI is green.")
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        0,
+    )
+    assert checkout.published_body() == summary("All review checks pass. CI is green.")
 
 
 def test_pending_summary_statuses_match_publication_routes():
@@ -1438,7 +1505,10 @@ def test_last_iteration_retries_success_and_refreshes_ci_wording(checkout):
     checkout.set_remote(mode="rejected", rollup=None)
     expect(
         checkout.publish(
-            snapshot, "No CI checks were found on this PR.", status="SUCCESS", iteration=1
+            snapshot,
+            "All review checks pass. No CI checks were found on this PR.",
+            status="SUCCESS",
+            iteration=1,
         ),
         16,
     )
@@ -1446,7 +1516,7 @@ def test_last_iteration_retries_success_and_refreshes_ci_wording(checkout):
     expect(checkout.run("bash", "fetch_pr.sh", "o", "r", "1", iteration=1), 16)
     completed = json.loads(expect(checkout.recover("--interval", "0", iteration=1), 0))
     assert completed == {"action": "complete", "terminal_status": "SUCCESS", "reason": ""}
-    assert checkout.published_body() == summary("CI is green.")
+    assert checkout.published_body() == summary("All review checks pass. CI is green.")
     assert checkout.metrics() == ["SUCCESS"]
 
 
@@ -1454,7 +1524,12 @@ def test_last_iteration_retries_success_and_refreshes_ci_wording(checkout):
 def test_same_sha_branch_change_takes_precedence_over_pending_success(checkout, other_branch):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.set_remote(mode="ok")
     checkout.git("switch", "-q", "-c", other_branch)
     result = json.loads(expect(checkout.recover(iteration=1), 0))
@@ -1473,14 +1548,24 @@ def test_checkout_guard_preserves_a_matching_branch_name(checkout, monkeypatch):
 
 def test_approval_accepts_a_valid_nonbreaking_space_base(checkout):
     snapshot = approval_snapshot(checkout, branch="\u00a0")
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 0)
-    assert checkout.published_body() == summary("CI is green.")
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        0,
+    )
+    assert checkout.published_body() == summary("All review checks pass. CI is green.")
 
 
 def test_checkout_with_hidden_untracked_files_is_unsafe(checkout):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.git("config", "status.showUntrackedFiles", "no")
     (checkout.repo / "hidden").write_text("keep this")
     result = json.loads(expect(checkout.recover(iteration=1), 0))
@@ -1491,28 +1576,43 @@ def test_checkout_with_hidden_untracked_files_is_unsafe(checkout):
 def test_pending_check_resets_no_check_streak(checkout):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.set_remote(
         mode="ok", rollups=[None] * 5 + [rollup("PENDING"), None, None, None, rollup()]
     )
     expect(checkout.recover("--interval", "0", "--timeout", "10", iteration=1), 0)
-    assert checkout.published_body() == summary("CI is green.")
+    assert checkout.published_body() == summary("All review checks pass. CI is green.")
     assert checkout.metrics() == ["SUCCESS"]
 
 
 def test_pass_before_final_feedback_fetch_resets_no_check_streak(checkout):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.set_remote(mode="ok", rollups=[None] * 5 + [rollup()] + [None] * 4 + [rollup()])
     expect(checkout.recover("--interval", "0", "--timeout", "10", iteration=1), 0)
-    assert checkout.published_body() == summary("CI is green.")
+    assert checkout.published_body() == summary("All review checks pass. CI is green.")
 
 
 def test_final_status_context_failure_blocks_replay_after_green_ci(checkout):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     failed = rollup()
     failed["contexts"].update(
         totalCount=2,
@@ -1528,7 +1628,12 @@ def test_final_status_context_failure_blocks_replay_after_green_ci(checkout):
 def test_failed_feedback_refresh_leaves_approval_retryable(checkout):
     snapshot = approval_snapshot(checkout, max_iterations=2)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.set_remote(
         mode="ok",
         incomplete_feedback=True,
@@ -1548,7 +1653,12 @@ def test_failed_feedback_refresh_leaves_approval_retryable(checkout):
 def test_recovery_waits_for_the_matching_origin(checkout):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.set_remote(mode="ok")
     checkout.git("remote", "set-url", "origin", "https://github.com/other/r.git")
     result = checkout.recover(iteration=1)
@@ -1563,7 +1673,12 @@ def test_recovery_waits_for_the_matching_origin(checkout):
 def test_recovery_distinguishes_an_unavailable_origin(checkout):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.git("remote", "remove", "origin")
     result = checkout.recover(iteration=1)
     expect(result, 16)
@@ -1580,7 +1695,12 @@ def test_recovery_cannot_replay_an_approval_after_the_base_changes(
 ):
     snapshot = approval_snapshot(checkout, branch=reviewed_branch)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.set_remote(mode="ok", base="main", base_sha=remote_sha)
     rendered = json.loads(expect(checkout.recover(iteration=1), 0))
     assert rendered["state"]["pending_summary"]["replacement"]["status"] == "EXTERNAL_PUSH"
@@ -1592,7 +1712,12 @@ def test_recovery_cannot_replay_an_approval_after_the_base_changes(
 def test_ci_lookup_error_routes_to_indeterminate_ci_without_publishing(checkout):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.set_remote(mode="ok", ci_error=True)
     result = json.loads(expect(checkout.recover(iteration=1), 0))
     replacement = result["state"]["pending_summary"]["replacement"]
@@ -1605,7 +1730,12 @@ def test_ci_lookup_error_routes_to_indeterminate_ci_without_publishing(checkout)
 def test_replacement_cannot_publish_after_its_ci_evidence_changes(checkout, boundary):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.set_remote(mode="ok", rollup=rollup("FAILURE"))
     result = json.loads(expect(checkout.recover(iteration=1), 0))
     assert result["state"]["pending_summary"]["replacement"]["status"] == "MAX_ITERATIONS"
@@ -1629,7 +1759,7 @@ def test_replacement_cannot_publish_after_its_ci_evidence_changes(checkout, boun
     assert checkout.remote_data()["writes"] == completed_attempts
     assert "completed_at" not in checkout.saved()
     expect(checkout.recover(iteration=1, generation=generation), 0)
-    assert checkout.published_body() == summary("CI is green.")
+    assert checkout.published_body() == summary("All review checks pass. CI is green.")
     assert checkout.metrics() == ["SUCCESS"]
 
 
@@ -1641,7 +1771,12 @@ def test_ci_that_no_longer_permits_success_replaces_terminal_intent(
 ):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.set_remote(mode="ok", rollup=rollup(check_state))
     result = json.loads(expect(checkout.recover("--timeout", "0", iteration=1), 0))
     assert result["action"] == "render"
@@ -1653,7 +1788,12 @@ def test_ci_that_no_longer_permits_success_replaces_terminal_intent(
 def test_timed_out_recovery_can_publish_after_ci_becomes_empty(checkout):
     snapshot = approval_snapshot(checkout)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.set_remote(mode="ok", rollup=rollup("PENDING"))
     result = json.loads(expect(checkout.recover("--timeout", "0", iteration=1), 0))
     assert result["state"]["pending_summary"]["replacement"]["status"] == "CI_STUCK"
@@ -1666,7 +1806,12 @@ def test_timed_out_recovery_can_publish_after_ci_becomes_empty(checkout):
 def test_ci_failure_restarts_review_with_budget_remaining(checkout):
     snapshot = approval_snapshot(checkout, max_iterations=2)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.set_remote(mode="ok", rollup=rollup("FAILURE"))
     resumed = json.loads(expect(checkout.recover(iteration=1), 0))
     assert resumed["action"] == "continue" and resumed["reason"] == "current CI is failing"
@@ -1682,7 +1827,12 @@ def test_ci_failure_restarts_review_with_budget_remaining(checkout):
 def test_fresh_feedback_supersedes_pending_approval(checkout, max_iterations, action):
     snapshot = approval_snapshot(checkout, max_iterations=max_iterations)
     checkout.set_remote(mode="rejected", rollup=rollup())
-    expect(checkout.publish(snapshot, "CI is green.", status="SUCCESS", iteration=1), 16)
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
     checkout.set_remote(
         mode="ok",
         feedback=[

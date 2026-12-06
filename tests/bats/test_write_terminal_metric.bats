@@ -68,12 +68,12 @@ EOF
 {"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"status":"running","history":[]}
 EOF
   local body="${BATS_TEST_TMPDIR}/summary.md"
-  printf '%s\n' '<!-- pr-review-loop-summary -->' > "$body"
+  printf '%s\n' '<!-- pr-review-loop-summary -->' 'stopped' > "$body"
   stub_cmd gh '
     case "$2" in
       user) printf "%s\n" "{\"login\":\"owner\"}" ;;
       repos/o/r/issues/9/comments)
-        printf "%s\n" "[{\"id\":1,\"body\":\"<!-- pr-review-loop-summary -->\\n\",\"user\":{\"login\":\"owner\"}}]"
+        printf "%s\n" "[{\"id\":1,\"body\":\"<!-- pr-review-loop-summary -->\\nstopped\\n\",\"user\":{\"login\":\"owner\"}}]"
         ;;
       *) exit 99 ;;
     esac

@@ -253,8 +253,11 @@ def load_state(path: str | Path) -> dict[str, Any]:
 
 
 def _validate_summary_body(body: str, status: str) -> None:
-    if body.partition("\n")[0] != MARKER:
+    marker, _, text = body.partition("\n")
+    if marker != MARKER:
         raise StateValidationError("summary body must begin with the summary marker")
+    if not text.strip():
+        raise StateValidationError("summary body must have text after the summary marker")
     if status == "SUCCESS" and not has_ci_sentence(body):
         raise StateValidationError("approval summary must include its CI statement")
 
