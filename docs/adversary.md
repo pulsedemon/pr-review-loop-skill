@@ -80,7 +80,7 @@ set -eu
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
   python3 "$SKILL_ROOT/scripts/pr_loop_state.py" validate-addressed <<<"$panel_addressed"
   SYNTHESIS_INPUT=$(jq -e --argjson panel "$panel_findings" --argjson adv "$adversary_findings" --argjson dem "$demoted" --arg head "$head_sha" \
-    '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, reviewed_head:$head, loop_commits:[.history[] | select(.head_sha_before != .head_sha_after) | .head_sha_after], earlier_demoted:[.history | if type == "array" then .[] else error("history must be an array") end | if type == "object" then select(has("demoted")) else error("history entry must be an object") end | .demoted]}' \
+    '{panel_findings:$panel, adversary_findings:$adv, suggestion_promotion_threshold, adversary_promotion, adversary_solo_promotion, demoted:$dem, reviewed_head:$head, history, earlier_demoted:[.history | if type == "array" then .[] else error("history must be an array") end | if type == "object" then select(has("demoted")) else error("history entry must be an object") end | .demoted]}' \
     "$LOOP_GIT_DIR/pr-loop/state.json")
   PROMOTED_FINDINGS=$(python3 "$SKILL_ROOT/scripts/promote_findings.py" <<<"$SYNTHESIS_INPUT")
   jq --argjson addressed "$panel_addressed" '.addressed += ($addressed | map(strings))' <<<"$PROMOTED_FINDINGS"

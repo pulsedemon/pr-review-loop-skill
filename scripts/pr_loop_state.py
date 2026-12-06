@@ -860,7 +860,7 @@ def append_history_entry(
             reviewed_comments(state),
             current_comments,
             handled,
-            code_changed=entry["head_sha_before"] != entry["head_sha_after"],
+            code_changed=iteration_committed(entry),
         )
         recorded = {receipt["id"] for receipt in comment_updates or []}
         missing = sorted(needed - recorded)
@@ -992,6 +992,16 @@ def _fixed_item(
     if reviewers:
         item["reviewers"] = sorted(reviewers)
     return item
+
+
+def iteration_committed(entry: dict[str, Any]) -> bool:
+    """True when the iteration committed; the no-commit paths record equal head SHAs."""
+    return entry.get("head_sha_before") != entry.get("head_sha_after")
+
+
+def loop_commits(history: list[dict[str, Any]]) -> list[Any]:
+    """The `head_sha_after` of each committing iteration, in history order."""
+    return [entry.get("head_sha_after") for entry in history if iteration_committed(entry)]
 
 
 def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
