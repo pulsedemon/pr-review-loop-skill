@@ -436,7 +436,7 @@
           },
           "demoted": {
             "type": "array",
-            "description": "Findings synthesis dropped or demoted this iteration. Read by scripts/promote_findings.py to detect panelist objection in the §4d.0.5 solo-adversary gate, and by scripts/pr_loop_state.py panel-history for later panel prompts. Backward compat: absence is treated as []. See SKILL.md §4c and §4d.0.5.",
+            "description": "Findings synthesis dropped or demoted this iteration, plus the `loop_written_test` records promote_findings.py writes. Read by scripts/promote_findings.py to detect panelist objection in the §4d.0.5 solo-adversary gate, and by scripts/pr_loop_state.py panel-history for later panel prompts. Backward compat: absence is treated as []. See SKILL.md §4c and §4d.0.5.",
             "items": {
               "type": "object",
               "additionalProperties": false,

@@ -71,6 +71,8 @@ APPROVER_LIST = [
     "blind_spots",
 ]
 DEFAULT_ADVERSARY_PANEL_VISIBILITY = "full"
+# promote_findings.py writes these into demoted[]; they are not synthesizer demotions.
+LOOP_WRITTEN_TEST_REASON = "loop_written_test"
 _STATUS_ENUM = "/properties/status/enum"
 _HISTORY_PROPERTIES = "/properties/history/items/properties"
 _PANEL_SELECTION = f"{_HISTORY_PROPERTIES}/panel_selection"
@@ -1095,6 +1097,14 @@ def _count_promotion_reason(items: list[Any], promotion_reason: str) -> int:
     )
 
 
+def _count_synthesizer_demotions(demoted: list[Any]) -> int:
+    return sum(
+        1
+        for record in demoted
+        if not (isinstance(record, dict) and record.get("reason") == LOOP_WRITTEN_TEST_REASON)
+    )
+
+
 def _count_non_empty_review_bodies(reviews: list[Any]) -> int:
     return sum(1 for review in reviews if isinstance(review, dict) and review.get("body", "") != "")
 
@@ -1180,7 +1190,7 @@ def build_iteration_metric(
         "n_blockers": _count_severity(findings, "blocker"),
         "n_suggestions": _count_severity(findings, "suggestion"),
         "n_nits": _count_severity(findings, "nit"),
-        "n_demoted": len(demoted),
+        "n_demoted": _count_synthesizer_demotions(demoted),
         "n_shallow": len(shallow_review),
         "n_reviewer_errors": len(reviewer_errors),
         "n_issue_comments": len(issue_comments),
@@ -1283,7 +1293,7 @@ def build_terminal_metric(
         totals["nits"] += _count_severity(findings, "nit")
 
         demoted = _optional_list(entry.get("demoted"), "history entry field 'demoted'")
-        totals["demoted"] += len(demoted)
+        totals["demoted"] += _count_synthesizer_demotions(demoted)
 
         shallow_review = _optional_list(
             entry.get("shallow_review"), "history entry field 'shallow_review'"

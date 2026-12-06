@@ -58,6 +58,7 @@ from finding_contract import annotate_evidence_failure, is_integral_line, normal
 from finding_matcher import LINE_WINDOW, has_location
 from finding_matcher import is_match as _is_match
 from pr_loop_state import (
+    LOOP_WRITTEN_TEST_REASON,
     StateValidationError,
     normalize_whole_number,
     promotion_source_reviewers_error,
@@ -69,7 +70,6 @@ from pr_loop_state import (
 # would read into memory before the line/symbol/snippet checks.
 _MAX_EVIDENCE_FILE_BYTES = 5 * 1024 * 1024
 
-_LOOP_TEST_REASON = "loop_written_test"
 _TEST_DIRS = frozenset({"test", "tests", "__tests__"})
 # `.spec.` and `_spec.` only as test code; `openapi.spec.yaml` or `spec/protocol.md` are contracts.
 _TEST_NAME = re.compile(
@@ -177,7 +177,7 @@ def _objected(finding_evidence: dict, demoted: list) -> bool:
     if target_line is None:
         return False
     for d in demoted:
-        if d.get("file") != target_file or d.get("reason") == _LOOP_TEST_REASON:
+        if d.get("file") != target_file or d.get("reason") == LOOP_WRITTEN_TEST_REASON:
             continue
         if abs(int(d["line"]) - target_line) <= LINE_WINDOW:
             return True
@@ -335,7 +335,7 @@ def _loop_test_demotion(f: dict, loop_lines):
         "line": line,
         "summary": f["summary"],
         "reviewer": reviewer,
-        "reason": _LOOP_TEST_REASON,
+        "reason": LOOP_WRITTEN_TEST_REASON,
     }
 
 
@@ -470,7 +470,9 @@ def main() -> int:
         objections,
         loop_lines,
     )
-    synthesizer_records = [d for d in data["demoted"] if d.get("reason") != _LOOP_TEST_REASON]
+    synthesizer_records = [
+        d for d in data["demoted"] if d.get("reason") != LOOP_WRITTEN_TEST_REASON
+    ]
     plan["demoted"] = synthesizer_records + plan["demoted"]
     json.dump(plan, sys.stdout)
     sys.stdout.write("\n")

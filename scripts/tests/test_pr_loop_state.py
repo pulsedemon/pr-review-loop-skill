@@ -425,6 +425,10 @@ def test_state_publish_holds_the_shared_lock(command, monkeypatch, tmp_path) -> 
     assert replaced == [state_path]
 
 
+def _demotion(line: int, reason: str) -> dict[str, object]:
+    return {"file": "a", "line": line, "summary": "s", "reviewer": "tests", "reason": reason}
+
+
 def test_build_iteration_metric_counts_findings_and_promotions() -> None:
     state = {
         "iteration": 2,
@@ -455,7 +459,11 @@ def test_build_iteration_metric_counts_findings_and_promotions() -> None:
                         "summary": "nit",
                     },
                 ],
-                "demoted": [{"summary": "demoted"}],
+                "demoted": [
+                    _demotion(1, "not_a_problem"),
+                    _demotion(2, "synthesis_demoted"),
+                    _demotion(3, "loop_written_test"),
+                ],
                 "shallow_review": ["tests"],
                 "reviewer_errors": [{"reviewer": "security", "error": "bad json"}],
                 "human_comments": {
@@ -497,7 +505,7 @@ def test_build_iteration_metric_counts_findings_and_promotions() -> None:
         "n_blockers": 1,
         "n_suggestions": 1,
         "n_nits": 1,
-        "n_demoted": 1,
+        "n_demoted": 2,
         "n_shallow": 1,
         "n_reviewer_errors": 1,
         "n_issue_comments": 1,
@@ -702,7 +710,11 @@ def test_build_terminal_metric_computes_totals_and_wall_clock() -> None:
                 "deferred": [
                     {"promotion_reason": "evidence_verification_failed"},
                 ],
-                "demoted": [{"summary": "demoted"}],
+                "demoted": [
+                    _demotion(1, "not_a_problem"),
+                    _demotion(2, "loop_written_test"),
+                    _demotion(3, "loop_written_test"),
+                ],
                 "shallow_review": ["tests"],
                 "reviewer_errors": [{"reviewer": "security", "error": "bad json"}],
                 "human_comments": {
@@ -728,7 +740,10 @@ def test_build_terminal_metric_computes_totals_and_wall_clock() -> None:
                     {"promotion_reason": "evidence_gated_solo_adversary"},
                 ],
                 "deferred": [],
-                "demoted": [],
+                "demoted": [
+                    _demotion(4, "synthesis_demoted"),
+                    _demotion(5, "loop_written_test"),
+                ],
                 "shallow_review": [],
                 "reviewer_errors": [],
                 "human_comments": {
@@ -769,7 +784,7 @@ def test_build_terminal_metric_computes_totals_and_wall_clock() -> None:
             "blockers": 1,
             "suggestions": 1,
             "nits": 1,
-            "demoted": 1,
+            "demoted": 2,
             "shallow_iterations": 1,
             "reviewer_errors": 1,
             "promoted_multi_source": 2,
