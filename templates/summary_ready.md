@@ -1,7 +1,7 @@
 <!-- pr-review-loop-summary -->
 ## Ready to merge
 
-All review checks pass. <CI is green. | No CI checks were found on this PR.>
+All review checks pass. <CI is green. | All CI checks were skipped. | No CI checks were found on this PR.>
 
 **Reviewed across <N> iteration(s):**
 

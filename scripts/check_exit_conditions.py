@@ -4,12 +4,15 @@
 stdin accepts blockers and ci_failed_checks for the existing comparisons.
 phases entry and comments use state.iteration + 1; comments requires a complete
 comment envelope and returns disposition_root_ids plus continue_full_panel.
-edit requires the active iteration;
-completion requires iteration, comments, current_head, remote_head, and a completed
-current review record in state.
-stdout contains terminal_status and reason, plus continue_full_panel on a
-nonterminal completion decision. --state selects the persisted state file.
-exit 0 emits a decision. exit 2 reports malformed input or an unusable schema.
+edit requires the active iteration. See docs/exit-conditions.md for completion
+inputs and the persisted review evidence they match.
+stdout contains a decision with the fields documented in docs/exit-conditions.md.
+--state selects the persisted state file.
+With --selected-iteration, validate the retained count and LOOP_IDENTITY before
+deciding. Exit 15 indicates a superseded selection, another invocation's
+reservation or a pending summary.
+Exit 0 emits a decision.
+Exit 2 reports malformed input or an unusable schema.
 """
 
 import argparse
@@ -28,15 +31,15 @@ from finding_matcher import is_match_or_summary
 from jsonschema.exceptions import SchemaError
 from pr_loop_state import (
     APPROVER_LIST,
-    StateSchemaError,
-    StateValidationError,
     adversary_gave_up,
-    load_state,
+    load_selected_state,
     promotion_sources,
     valid_panel_reviewers,
     validate_comment_ledger,
     validate_persisted_findings,
+    validate_review_base,
 )
+from state_errors import LoopConflict, StateSchemaError, StateValidationError
 from validate_reviewer_output import has_read_evidence, load_validator, response_errors
 
 LOOKBACK = 2
@@ -203,9 +206,20 @@ def _completion(data: dict, state: dict) -> dict:
     reason = _review_completion_reason(state)
     if reason is not None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": reason}
-    reviewed_head = state["history"][-1]["head_sha_before"]
+    entry = state["history"][-1]
+    reviewed_head = entry["head_sha_before"]
     if data["current_head"] != reviewed_head or data["remote_head"] != reviewed_head:
         return {"terminal_status": "EXTERNAL_PUSH", "reason": "head changed after review"}
+    if "review_base" not in entry:
+        return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "missing reviewed PR base"}
+    remote_base = data.get("remote_base")
+    validate_review_base(remote_base, "remote_base")
+    if remote_base != entry["review_base"]:
+        return {
+            "terminal_status": "EXTERNAL_PUSH",
+            "reason": "PR base changed after review",
+            "base_changed": True,
+        }
     current = comment_projection(data.get("comments"))
     if current is None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "incomplete comment content"}
@@ -318,9 +332,9 @@ def decide(data: dict, state: dict) -> dict:
     return {"terminal_status": None, "reason": "no exit condition met"}
 
 
-def _fail(message: str) -> int:
+def _fail(message: str, status: int = 2) -> int:
     print(f"check_exit_conditions: {message}", file=sys.stderr)
-    return 2
+    return status
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -328,6 +342,7 @@ def main(argv: list[str] | None = None) -> int:
         description="check iteration, review completion, and repeated failures"
     )
     parser.add_argument("--state", required=True, type=Path)
+    parser.add_argument("--selected-iteration", type=int)
     args = parser.parse_args(argv)
 
     try:
@@ -353,7 +368,9 @@ def main(argv: list[str] | None = None) -> int:
             return _fail("every ci_failed_checks entry must be a string")
 
     try:
-        state = load_state(args.state)
+        state = load_selected_state(args.state, args.selected_iteration)
+    except LoopConflict as e:
+        return _fail(str(e), 15)
     except StateValidationError as e:
         return _fail(str(e))
 

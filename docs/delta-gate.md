@@ -21,8 +21,11 @@ the only LLM work added is the gate pre-pass subagents.
 
 ## §4a.1: delta-gate pre-pass (iterations ≥ 2, `delta_gate=true`)
 
+Skip the pre-pass and run the full panel for the iteration Step 2 reports with
+`Force full panel: true`.
+
 1. **Compute the delta.** `git diff <prev.head_sha_before>..<prev.head_sha_after>`
-   where `prev` is `history[N-1]`. SKILL.md §4g commits exactly once per
+   where `prev` is the guarded `.previous_entry` from [§4a](../SKILL.md#4a-gather-context-for-this-iteration). SKILL.md §4g commits exactly once per
    iteration and `safe_push.sh` refuses force-pushes, so the two SHAs bracket
    exactly one commit. Empty range (`before == after`) ⇒ no personas are
    delta-relevant.
@@ -44,7 +47,7 @@ the only LLM work added is the gate pre-pass subagents.
    `scripts/validate_gate_output.py --reviewer <dispatched-name>`. Exit 0 ⇒ trust
    it. Exit 2, a timeout, or a missing response ⇒ discard it.
 6. **Select.** Pass `panel`, `iteration`, `delta_gate`,
-   `delta_gate_min_candidates`, `prev_history` (the `history[N-1]` entry), and
+   `delta_gate_min_candidates`, `prev_history` (the same retained `prev` entry), and
    `gate_results` (only the validated, trusted outputs) to
    `scripts/select_panel.py`. Any candidate absent from `gate_results` fails
    open: it runs, and is recorded under `gate_fail_open`.

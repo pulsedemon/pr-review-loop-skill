@@ -4,6 +4,7 @@ load test_helper
 
 setup() {
   make_tmp_repo
+  export GH_FORCE_TTY=1 CLICOLOR_FORCE=1
 }
 
 @test "exits 1 on usage error" {

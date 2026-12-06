@@ -9,8 +9,13 @@ promote() {
 
 @test "fresh state keeps agreement endorsement and anchored solo suggestions nonblocking" {
   make_tmp_repo
-  stub_cmd gh 'printf "%s\n" '\''{"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feat/x","baseRefName":"main","headRefOid":"abc"}'\'''
-  run bash "${SCRIPTS}/state_init.sh" o r 42
+  git switch -qc feat/x
+  export FIXTURE_PR_HEAD
+  FIXTURE_PR_HEAD=$(git rev-parse HEAD)
+  stub_cmd gh 'cat <<JSON
+{"number":42,"title":"Test","url":"https://github.com/o/r/pull/42","headRefName":"feat/x","baseRefName":"main","headRefOid":"$FIXTURE_PR_HEAD"}
+JSON'
+  LOOP_IDENTITY=null run bash "${SCRIPTS}/state_init.sh" o r 42
   [[ "$status" -eq 0 ]]
   printf '%s\n' 'value = 1' > sample.py
   local input
@@ -36,23 +41,22 @@ promote() {
   ' <<<"$output"
 }
 
-@test "multi_source threshold met: suggestion promoted to blocker" {
+@test "a legacy whole-number threshold still promotes by reviewer agreement" {
   local input='{
     "findings": [{
       "reviewer":"correctness","severity":"suggestion","scope":"in_scope",
       "file":"src/a.ts","line":10,"summary":"missing null check","detail":"d",
       "source_reviewers":["correctness","security"]
     }],
-    "suggestion_promotion_threshold": 2,
+    "suggestion_promotion_threshold": 2.0,
     "adversary_promotion": true,
     "adversary_solo_promotion": true,
     "demoted": []
   }'
   run promote "$input"
   [[ "$status" -eq 0 ]]
-  [[ "$output" == *'"blockers"'* ]]
-  [[ "$output" == *'multi_source'* ]]
-  [[ "$output" == *'multi-persona'* ]]
+  jq -e '(.blockers | map(.summary)) == ["missing null check"] and
+    (.addressed | map(.promotion_reason)) == ["multi_source"]' <<<"$output"
 }
 
 @test "multi_source threshold not met: suggestion stays in suggestions[]" {

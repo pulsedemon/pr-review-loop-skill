@@ -1,46 +1,35 @@
 #!/usr/bin/env bash
-# write_terminal_metric.sh — emit the one-shot terminal-rollup metric line.
+# publish or recover the selected summary and record the terminal result.
 #
-# step 5 calls once for a matching unfinished loop.
-#
-# Env (caller-set):
-#   TERMINAL_STATUS — uppercase exit status (e.g. SUCCESS, NO_PROGRESS).
-#
-# Exit codes:
-#   0   — state.json marked completed (status + completed_at) and the line appended.
-#   2   — usage error (missing env, state file absent),
-#         OR state validation error from scripts/pr_loop_state.py
-#         (malformed JSON, invalid nested types, bad timestamps/iteration, etc.).
-#   Other non-zero can come from recording completion or appending the metric.
-#   An append failure leaves the completion marker in place.
+# see docs/step5-summary.md for the invocation and recovery actions.
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
-STATE="$(git rev-parse --git-dir)/pr-loop/state.json"
-
-if [[ -z "${TERMINAL_STATUS:-}" ]]; then
+if [[ "${1:-}" != --recover && -z "${TERMINAL_STATUS:-}" ]]; then
   echo "write_terminal_metric: TERMINAL_STATUS must be set" >&2
   exit 2
 fi
-if [[ ! -f "$STATE" ]]; then
-  echo "write_terminal_metric: state file missing at $STATE" >&2
+if [[ -z "${LOOP_IDENTITY+x}" ]]; then
+  echo "write_terminal_metric: LOOP_IDENTITY is required. Reload the skill or restart the host." >&2
+  exit 2
+fi
+if ! [[ "${LOOP_ITERATION:-}" =~ ^(0|[1-9][0-9]*)$ ]]; then
+  echo "write_terminal_metric: LOOP_ITERATION must be a non-negative integer" >&2
   exit 2
 fi
 
+HERE="$(cd "$(dirname "$0")" && pwd)"
+GIT_DIR=$(git rev-parse --git-dir)
+STATE="${GIT_DIR}/pr-loop/state.json"
+if [[ ! -d "${STATE%/*}" ]]; then
+  echo "write_terminal_metric: state file missing at $STATE" >&2
+  exit 2
+fi
+if [[ "${1:-}" == --recover ]]; then
+  shift
+  exec python3 "${HERE}/pr_loop_state.py" recover-summary \
+    --state "$STATE" --iteration "$LOOP_ITERATION" "$@"
+fi
 STAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-
-# Build the metric line first so a malformed state file still exits 2 unmarked,
-# then mark the state before the append: an append failure exits this script,
-# and state_init.sh must still see a completed loop on the next run.
-METRIC="$(python3 "${HERE}/pr_loop_state.py" terminal-metric \
-  --state "$STATE" \
-  --terminal-status "${TERMINAL_STATUS}" \
-  --timestamp "$STAMP")"
-
-TMP="$(mktemp "${STATE}.tmp.XXXXXX")"
-trap 'rm -f "$TMP"' EXIT
-jq --arg s "$(tr '[:upper:]' '[:lower:]' <<<"${TERMINAL_STATUS}")" --arg t "$STAMP" \
-  '.status = $s | .completed_at = $t' "$STATE" >"$TMP"
-mv "$TMP" "$STATE"
-
-printf '%s\n' "$METRIC" | python3 "${HERE}/append_metric.py"
+exec python3 "${HERE}/pr_loop_state.py" complete-loop \
+  --state "$STATE" --iteration "$LOOP_ITERATION" \
+  --terminal-status "$TERMINAL_STATUS" --timestamp "$STAMP" "$@"

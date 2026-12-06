@@ -347,11 +347,11 @@ _extract_section() {
 
 @test "addendums: history is checked before gates and delivered to the panel" {
   local skill="${REPO_ROOT}/SKILL.md" prepass handoff
-  local command='python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>'
+  local command='LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json> --selected-iteration "$LOOP_ITERATION"'
   prepass=$(read_markdown_section "$skill" '#### 4a. Gather context for this iteration' "$command" |
     sed -n '/^- PR comments for the panel: .*comments-phase entry decision/,$p' |
     grep -F "$command")
-  [[ "$prepass" == *'`loop_history`'*'capture stderr for Step 5 and exit `SETUP_ERROR` before dispatching any gate or panel reviewer'* ]] || return 1
+  [[ "$prepass" == *'`.loop_history`'*'`.previous_entry`'*'capture stderr for Step 5 and exit `SETUP_ERROR` before dispatching any gate or panel reviewer'* ]] || return 1
   handoff=$(read_markdown_section "$skill" '#### 4b. Run reviewers in parallel' |
     grep -F 'persona prompt from')
   [[ "$handoff" == *'`loop_history` computed in §4a, including on a forced full sweep'* ]]

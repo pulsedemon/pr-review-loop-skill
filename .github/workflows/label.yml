@@ -1,6 +1,6 @@
 name: label
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
@@ -14,6 +14,10 @@ concurrency:
 
 jobs:
   label:
+    # fork and dependabot runs get a read-only token, so the label write would fail.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/labeler@v6

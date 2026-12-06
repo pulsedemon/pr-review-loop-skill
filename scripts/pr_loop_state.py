@@ -4,16 +4,23 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import functools
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from time import monotonic, sleep
+from typing import Any, cast
+from uuid import uuid4
 
+from append_metric import append_record
 from comment_context import comment_projection, disposition_roots, reviewed_comments
 from finding_contract import classification_error, finding_key, owners, source_reviewers_error
 from jsonschema import Draft202012Validator
@@ -21,6 +28,28 @@ from jsonschema import exceptions as schema_errors
 from referencing.exceptions import Unresolvable
 from schema_references import SchemaIndex, index_schema
 from select_panel import full_panel_selection
+from state_errors import LoopConflict, StateSchemaError, StateValidationError
+from summary_comment import (
+    MARKER,
+    MutationRejected,
+    SummaryError,
+    Target,
+    authenticated_user,
+    find_summary,
+    held_stop_signals,
+    with_attempt_marker,
+    without_attempt_marker,
+    write_summary,
+)
+from summary_recovery import (
+    CI_TIMEOUT,
+    Recovery,
+    approval_change,
+    has_ci_sentence,
+    observe_recovery,
+    still_publishable,
+    with_ci_sentence,
+)
 
 STATE_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "templates" / "state.schema.json"
 
@@ -45,6 +74,17 @@ DEFAULT_ADVERSARY_PANEL_VISIBILITY = "full"
 _STATUS_ENUM = "/properties/status/enum"
 _HISTORY_PROPERTIES = "/properties/history/items/properties"
 _PANEL_SELECTION = f"{_HISTORY_PROPERTIES}/panel_selection"
+SUMMARY_STATUSES = frozenset(
+    {
+        "SUCCESS",
+        "MAX_ITERATIONS",
+        "NO_PROGRESS",
+        "TESTS_REGRESSED",
+        "CI_STUCK",
+        "EXTERNAL_PUSH",
+        "SCOPE_SPLIT_RECOMMENDED",
+    }
+)
 _TERMINAL_SCHEMA_RECOVERY_STATUSES = frozenset(
     {
         "setup_error",
@@ -65,14 +105,6 @@ REQUIRED_META_KEYS = (
     "headRefName",
     "headRefOid",
 )
-
-
-class StateValidationError(ValueError):
-    """Raised when state.json content is missing or malformed."""
-
-
-class StateSchemaError(StateValidationError):
-    """raised when the installed state schema cannot validate a record."""
 
 
 @functools.cache
@@ -195,6 +227,7 @@ def build_initial_state(
         "head_branch": meta["headRefName"],
         "initial_head_sha": meta["headRefOid"],
         "pr_author": pr_author,
+        "loop_id": uuid4().hex,
         "loop_started_at": started_at,
         "iteration": 0,
         "max_iterations": max_iterations,
@@ -215,16 +248,171 @@ def build_initial_state(
 
 def load_state(path: str | Path) -> dict[str, Any]:
     """Read and parse state.json."""
+    state = _read_state(path, missing_ok=False)
+    assert state is not None
+    return state
+
+
+def _validate_summary_body(body: str, status: str) -> None:
+    marker, _, text = body.partition("\n")
+    if marker != MARKER:
+        raise StateValidationError("summary body must begin with the summary marker")
+    # an unclosed comment hides the rest of the body on GitHub.
+    if not re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.DOTALL).strip():
+        raise StateValidationError("summary body must have visible text after the summary marker")
+    if status == "SUCCESS" and not has_ci_sentence(body):
+        raise StateValidationError(
+            'approval summary must lead with "All review checks pass." and its CI statement'
+        )
+    # catches the ready template under another status; free-form approval wording is the host's.
+    if status != "SUCCESS" and has_ci_sentence(body):
+        raise StateValidationError(f"{status} summary cannot lead with the approval statement")
+
+
+def _validate_reviewed_base(state: dict[str, Any]) -> None:
+    reviewed_head = _resume_head(state, _validated_iteration(state, require_present=True))
+    if not state["history"]:
+        raise StateValidationError("approval publication requires a completed review")
+    entry = state["history"][-1]
+    if entry.get("head_sha_before") != reviewed_head:
+        raise StateValidationError("approval publication requires a review of the final head")
+    if "review_base" not in entry:
+        raise StateValidationError("approval publication requires a reviewed base")
+    validate_review_base(entry["review_base"], "review_base")
+
+
+def validate_review_base(value: Any, label: str) -> None:
+    validate_history_field("review_base", value, label)
+    try:
+        result = subprocess.run(
+            ["git", "check-ref-format", f"refs/heads/{value['branch']}"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        raise StateValidationError(f"cannot validate {label}.branch ({exc})") from exc
+    if result.returncode:
+        raise StateValidationError(f"{label}.branch must be a valid Git branch name")
+
+
+def _read_state(path: str | Path, *, missing_ok: bool) -> dict[str, Any] | None:
     try:
         with Path(path).open(encoding="utf-8") as fh:
             data = json.load(fh)
     except OSError as exc:
+        if missing_ok and isinstance(exc, FileNotFoundError):
+            return None
         raise StateValidationError(f"failed to read state.json ({exc})") from exc
     except ValueError as exc:
         raise StateValidationError(f"failed to parse state.json ({exc})") from exc
     if not isinstance(data, dict):
         raise StateValidationError("state.json top level must be an object")
+    if "pending_summary" in data:
+        _, validator, _ = _load_state_schema()
+        pending = data["pending_summary"]
+        error = next(validator.descend(pending, _schema_at("/properties/pending_summary")), None)
+        if error is not None:
+            field = ".".join(["pending_summary", *map(str, error.absolute_path)])
+            raise StateValidationError(f"invalid {field}: {error.message}")
+        _validate_summary_body(pending["body"], pending["status"])
+        if pending["status"] == "SUCCESS" or pending.get("base_changed"):
+            _validate_reviewed_base(data)
+        replacement = pending.get("replacement", {})
+        if "body" in replacement:
+            _validate_summary_body(replacement["body"], replacement["status"])
     return data
+
+
+def loop_identity(state: dict[str, Any]) -> list[Any]:
+    owner, repo, number = (_required_field(state, key) for key in ("owner", "repo", "pr_number"))
+    generation = state.get("loop_id")
+    identity = [owner, repo, number, generation]
+    if not _valid_identity(identity) or ("loop_id" in state and generation is None):
+        raise StateValidationError("invalid loop identity in state.json")
+    return identity
+
+
+def _valid_identity(identity: Any) -> bool:
+    return (
+        isinstance(identity, list)
+        and len(identity) == 4
+        and all(isinstance(part, str) and part for part in identity[:2])
+        and type(identity[2]) is int
+        and identity[2] > 0
+        and (identity[3] is None or isinstance(identity[3], str) and bool(identity[3]))
+    )
+
+
+def selected_identity(*, allow_unbound: bool = False) -> list[Any] | None:
+    raw = os.environ.get("LOOP_IDENTITY")
+    if raw is None:
+        raise StateValidationError(
+            "LOOP_IDENTITY is required. Reload the skill or restart the host."
+        )
+    identity = _load_json_arg(raw, "LOOP_IDENTITY")
+    if identity is None and allow_unbound:
+        return None
+    if not _valid_identity(identity):
+        raise StateValidationError("LOOP_IDENTITY must identify a selected loop")
+    return identity
+
+
+def selected_iteration() -> int:
+    iteration = _load_json_arg(os.environ.get("LOOP_ITERATION", "null"), "LOOP_ITERATION")
+    if type(iteration) is not int or iteration < 0:
+        raise StateValidationError("LOOP_ITERATION must be the retained completed count")
+    return iteration
+
+
+def normalize_whole_number(value: Any) -> Any:
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+@contextmanager
+def state_lock(path: str | Path) -> Iterator[None]:
+    with Path(path).with_name("state.lock").open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def _matches_loop(state: dict[str, Any], expected: list[Any] | None) -> bool:
+    return not has_completion_marker(state) and loop_identity(state) == expected
+
+
+def require_current_loop(state: dict[str, Any], expected: list[Any] | None, iteration: int) -> None:
+    if not _matches_loop(state, expected):
+        raise LoopConflict("selected loop is no longer the matching unfinished loop")
+    if _validated_iteration(state, require_present=False) != iteration:
+        raise LoopConflict("selected loop advanced since it was read")
+
+
+def require_writable_iteration(state: dict[str, Any]) -> None:
+    reservation = state.get("iteration_reservation")
+    if reservation is not None and reservation != os.environ.get("LOOP_RESERVATION"):
+        raise LoopConflict("another invocation has reserved the iteration")
+    if state.get("pending_summary") is not None:
+        raise LoopConflict("the selected loop has a pending PR summary")
+
+
+def require_scope_mutable(state: dict[str, Any]) -> None:
+    if "iteration_reservation" in state or "pending_summary" in state:
+        raise LoopConflict("scope cannot change during iteration writes or summary publication")
+
+
+def _scope_aborted(state: dict[str, Any]) -> bool:
+    return _optional_dict(state.get("pr_scope"), "pr_scope").get("user_decision") == "abort"
+
+
+def load_selected_state(path: str | Path, iteration: int | None) -> dict[str, Any]:
+    state = load_state(path)
+    if iteration is not None:
+        require_current_loop(state, selected_identity(), iteration)
+        require_writable_iteration(state)
+    return state
 
 
 def json_deep_copy(value: Any) -> Any:
@@ -640,6 +828,8 @@ def append_history_entry(
             raise StateValidationError(f"history entry missing required field '{field}'")
     _validate_optional_status(status)
     _validate_heads(entry)
+    if "review_base" in entry:
+        validate_review_base(entry["review_base"], "review_base")
     validate_persisted_findings(entry["findings"])
     for index, finding in enumerate(entry["findings"]):
         if not finding["reviewer"].strip():
@@ -716,18 +906,10 @@ def _validated_iteration(state: dict[str, Any], *, require_present: bool) -> int
     return raw
 
 
-def resume_decision(
-    *, state: dict[str, Any], current_head: str, remote_head: str
-) -> dict[str, Any]:
-    """return the next iteration or a terminal decision without changing state."""
-
-    completed = _validated_iteration(state, require_present=True)
+def _resume_head(state: dict[str, Any], completed: int) -> str:
     history = state.get("history")
     if not isinstance(history, list) or len(history) != completed:
         raise StateValidationError("history length must match completed iteration count")
-    maximum = state.get("max_iterations")
-    if not isinstance(maximum, int) or isinstance(maximum, bool) or maximum < 1:
-        raise StateValidationError("max_iterations must be an integer >= 1")
     if history:
         latest = history[-1]
         if (
@@ -744,6 +926,19 @@ def resume_decision(
         expected_head = state.get("initial_head_sha")
     if not isinstance(expected_head, str) or not expected_head.strip():
         raise StateValidationError("recorded resume head must be a non-empty string")
+    return expected_head
+
+
+def resume_decision(
+    *, state: dict[str, Any], current_head: str, remote_head: str
+) -> dict[str, Any]:
+    """return the next iteration or a terminal decision without changing state."""
+
+    completed = _validated_iteration(state, require_present=True)
+    expected_head = _resume_head(state, completed)
+    maximum = state.get("max_iterations")
+    if not isinstance(maximum, int) or isinstance(maximum, bool) or maximum < 1:
+        raise StateValidationError("max_iterations must be an integer >= 1")
     if current_head != expected_head or remote_head != expected_head:
         return {
             "terminal_status": "EXTERNAL_PUSH",
@@ -751,8 +946,7 @@ def resume_decision(
             "next_iteration": None,
         }
 
-    scope = _optional_dict(state.get("pr_scope"), "pr_scope")
-    if scope.get("user_decision") == "abort":
+    if _scope_aborted(state):
         return {
             "terminal_status": "SCOPE_SPLIT_RECOMMENDED",
             "reason": "recorded scope decision is abort",
@@ -950,9 +1144,6 @@ def _history_tail(state: dict[str, Any]) -> dict[str, Any]:
 def build_iteration_metric(
     *,
     state: dict[str, Any],
-    owner: str,
-    repo: str,
-    pr_number: int,
     timestamp: str,
 ) -> dict[str, Any]:
     """Build the per-iteration metric payload from state.json."""
@@ -983,7 +1174,7 @@ def build_iteration_metric(
     return {
         "kind": "iteration",
         "ts": timestamp,
-        "pr": f"{owner}/{repo}#{pr_number}",
+        "pr": _metric_pr(state),
         "iteration": iteration,
         "ci_status": _jq_default(hist.get("ci_status"), "skipped"),
         "n_blockers": _count_severity(findings, "blocker"),
@@ -1140,10 +1331,7 @@ def build_terminal_metric(
     return {
         "kind": "terminal",
         "ts": timestamp,
-        "pr": (
-            f"{_required_field(state, 'owner')}/"
-            f"{_required_field(state, 'repo')}#{_required_field(state, 'pr_number')}"
-        ),
+        "pr": _metric_pr(state),
         "terminal_status": terminal_status,
         "iterations_completed": iteration,
         "wall_clock_seconds": _wall_clock_seconds(state, now),
@@ -1170,7 +1358,14 @@ def build_terminal_metric(
     }
 
 
-def print_json(payload: dict[str, Any] | bool) -> int:
+def _metric_pr(state: dict[str, Any]) -> str:
+    return (
+        f"{_required_field(state, 'owner')}/"
+        f"{_required_field(state, 'repo')}#{_required_field(state, 'pr_number')}"
+    )
+
+
+def print_json(payload: dict[str, Any] | None) -> int:
     json.dump(payload, sys.stdout, separators=(",", ":"), sort_keys=True)
     sys.stdout.write("\n")
     return 0
@@ -1201,7 +1396,7 @@ def write_state_file(path: str | Path, payload: dict[str, Any]) -> None:
     atomic_write_text(Path(path), text, "state.json")
 
 
-def _load_json_arg(raw: str, label: str) -> Any:
+def _load_json_arg(raw: str | bytes, label: str) -> Any:
     try:
         return json.loads(raw)
     except ValueError as exc:
@@ -1217,47 +1412,664 @@ def _load_append_json_arg(raw: str, label: str) -> Any:
         raise StateValidationError(f"failed to parse {label} JSON ({exc})") from exc
 
 
+def _select_loop(args: argparse.Namespace) -> int:
+    expected = None if args.observe else selected_identity(allow_unbound=True)
+    if expected is not None and args.iteration is None:
+        raise StateValidationError("the retained iteration is required with a bound identity")
+    if args.observe:
+        state = _read_state(args.state, missing_ok=True)
+    else:
+        try:
+            with state_lock(args.state):
+                state = _read_state(args.state, missing_ok=True)
+        except FileNotFoundError:
+            state = None
+    identity = None
+    if state is not None and not has_completion_marker(state):
+        saved = loop_identity(state)
+        if saved[:3] == [args.owner, args.repo, args.pr_number]:
+            identity = saved
+        elif expected is None and not args.observe:
+            raise StateValidationError(f"{args.state} holds an unfinished loop for a different pr")
+    if expected is not None and expected != identity:
+        raise LoopConflict("selected loop changed before repository setup")
+    if identity is None:
+        return print_json(None)
+    iteration = _validated_iteration(state, require_present=False)
+    if args.iteration is not None and args.iteration != iteration:
+        raise LoopConflict("selected loop advanced since it was read")
+    result = {"identity": identity, "iteration": iteration}
+    if args.observe:
+        if "pending_summary" in state:
+            result["pending_summary"] = True
+        return print_json(result)
+    return print_json({**result, "state": state})
+
+
+def _apply_initial_settings(state: dict[str, Any], raw: str) -> None:
+    settings = _load_json_arg(raw, "LOOP_SETTINGS")
+    allowed = {
+        "pr_scope_mode",
+        "max_new_loc",
+        "approvers_required",
+        "suggestion_promotion_threshold",
+        "adversary_promotion",
+        "adversary_solo_promotion",
+        "adversary_panel_visibility",
+    }
+    if not isinstance(settings, dict) or settings.keys() - allowed:
+        raise StateValidationError("LOOP_SETTINGS must contain only initial review settings")
+    for key, value in settings.items():
+        schema = _schema_at(f"/properties/{key}")
+        if value is None or not Draft202012Validator(schema).is_valid(value):
+            raise StateValidationError(f"invalid initial review setting: {key}")
+        if key in {"max_new_loc", "suggestion_promotion_threshold"}:
+            settings[key] = normalize_whole_number(value)
+    approvers = settings.get("approvers_required", "all")
+    if approvers != "all":
+        names = [name.strip() for name in approvers.split(",")]
+        if not valid_panel_reviewers(names):
+            raise StateValidationError(
+                "approvers_required must name distinct panel reviewers or all"
+            )
+        state["approvers_required_list"] = names
+    state.update(settings)
+
+
+def _start_loop(args: argparse.Namespace) -> int:
+    expected = selected_identity(allow_unbound=True)
+    path = Path(args.state)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with state_lock(path):
+        try:
+            state = _read_state(path, missing_ok=True)
+            completed = state is not None and has_completion_marker(state)
+            if expected is not None:
+                if state is None or not _matches_loop(state, expected):
+                    raise LoopConflict("selected loop changed before state initialization")
+                if expected[:3] != [args.owner, args.repo, args.pr_number]:
+                    raise LoopConflict("selected loop belongs to a different pr")
+                completed = _validated_iteration(state, require_present=False)
+                if selected_iteration() != completed:
+                    print(
+                        "state_init: selected loop advanced before initialization", file=sys.stderr
+                    )
+                    return 15
+                if "pending_summary" in state:
+                    print("state_init: the selected loop has a pending PR summary", file=sys.stderr)
+                    return 15
+                if "iteration_reservation" in state:
+                    print("state_init: the selected loop has an active writer", file=sys.stderr)
+                    return 15
+                try:
+                    _require_checkout(
+                        _required_field(state, "head_branch"), _resume_head(state, completed)
+                    )
+                except LoopConflict as exc:
+                    print(f"state_init: {exc}", file=sys.stderr)
+                    return 15
+                print(f"State already exists for PR #{args.pr_number} at {path}")
+                print("Resume: apply Step 3.5's resume rules, then dispatch per Step 3.6.")
+                return _print_loop_identity(state)
+            if state is not None and not completed:
+                owner, repo, number, _ = loop_identity(state)
+                if [owner, repo, number] != [args.owner, args.repo, args.pr_number]:
+                    raise LoopConflict(
+                        f"{path} holds an unfinished loop for a different PR "
+                        f"(#{number}) in {owner}/{repo}"
+                    )
+                raise LoopConflict(
+                    f"{path} holds an unexpected unfinished loop (#{number}) in {owner}/{repo}"
+                )
+        except StateValidationError as exc:
+            print(f"state_init: {exc}", file=sys.stderr)
+            return 5
+
+        slug = f"{args.owner}/{args.repo}"
+        try:
+            raw_meta = subprocess.check_output(
+                [
+                    "gh",
+                    "pr",
+                    "view",
+                    str(args.pr_number),
+                    "--repo",
+                    slug,
+                    "--json",
+                    "number,title,url,headRefName,baseRefName,headRefOid,body,isDraft,author",
+                ],
+            )
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            print(f"ERROR: gh pr view failed for {slug}#{args.pr_number}.", file=sys.stderr)
+            print(
+                "       Verify the PR number, repo, and that 'gh auth status' is healthy.",
+                file=sys.stderr,
+            )
+            return 7
+        meta = _load_json_arg(raw_meta, "meta")
+        if not isinstance(meta, dict):
+            raise StateValidationError("meta JSON must be an object")
+        if "number" in meta and meta["number"] != args.pr_number:
+            raise StateValidationError("gh pr view returned a different pr number")
+        initialized = build_initial_state(
+            owner=args.owner,
+            repo=args.repo,
+            max_iterations=args.max_iterations,
+            started_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            meta=meta,
+            dry_run=args.dry_run,
+        )
+        _require_checkout(initialized["head_branch"], initialized["initial_head_sha"])
+        _apply_initial_settings(initialized, os.environ.get("LOOP_SETTINGS", "{}"))
+        if state is not None:
+            print(
+                f"Previous loop for PR #{state.get('pr_number')} completed "
+                f"({state.get('status', 'unknown')}) at {state['completed_at']}; reinitializing."
+            )
+            path.with_name("pr-scope.json").unlink(missing_ok=True)
+        write_state_file(path, initialized)
+        print(f"Initialized {path}")
+        return _print_loop_identity(initialized)
+
+
+def _print_loop_identity(state: dict[str, Any]) -> int:
+    print("Loop identity: " + json.dumps(loop_identity(state), separators=(",", ":")))
+    print(f"Loop iteration: {_validated_iteration(state, require_present=False)}")
+    return 0
+
+
+def _current_branch() -> str:
+    # surrogateescape keeps a non-UTF-8 local branch from matching any PR branch name.
+    return subprocess.check_output(
+        ["git", "branch", "--show-current"], encoding="utf-8", errors="surrogateescape"
+    ).removesuffix("\n")
+
+
+def _require_checkout(branch: str, expected_head: str) -> None:
+    if _current_branch() != branch:
+        raise LoopConflict("the checkout changed before state initialization")
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if head != expected_head:
+        raise LoopConflict("the checkout head differs from the pr head")
+
+
+def _checkout_fresh_loop(args: argparse.Namespace) -> int:
+    path = Path(args.state)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with state_lock(path):
+        state = _read_state(path, missing_ok=True)
+        if state is not None and not has_completion_marker(state):
+            raise LoopConflict("an unfinished loop appeared before checkout")
+        branch = _current_branch()
+        if branch != args.head_branch:
+            shown = branch.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+            print(
+                f"Switching from '{shown or '(detached HEAD)'}' to '{args.head_branch}'...",
+                flush=True,
+            )
+            command = ["gh", "pr", "checkout", str(args.pr_number), "--repo", args.repository]
+        else:
+            print(f"Already on '{branch}'; fast-forwarding from origin...", flush=True)
+            command = ["git", "pull", "--ff-only", "origin", f"refs/heads/{args.head_branch}"]
+        return subprocess.call(command)
+
+
+def _record_loop_metric(args: argparse.Namespace) -> int:
+    expected = selected_identity()
+    iteration_metric = args.command == "record-iteration-metric"
+    publishing = not iteration_metric and args.summary_body is not None
+    with state_lock(args.state):
+        state = _read_state(args.state, missing_ok=publishing)
+        if state is None:
+            raise LoopConflict("selected summary loop is missing")
+        if not _matches_loop(state, expected):
+            if publishing:
+                raise LoopConflict("selected summary belongs to a stale loop")
+            return 0
+        if _validated_iteration(state, require_present=iteration_metric) != args.iteration:
+            if publishing:
+                raise LoopConflict("selected summary belongs to a stale iteration")
+            return 0
+        if iteration_metric:
+            return append_record(build_iteration_metric(state=state, timestamp=args.timestamp))
+        return _complete_selected(args, state)
+
+
+def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
+    status = args.terminal_status.upper()
+    if args.base_changed and (status != "EXTERNAL_PUSH" or args.summary_body is None):
+        raise StateValidationError("--base-changed requires an EXTERNAL_PUSH summary")
+    validate_timestamp(args.timestamp, "completed_at")
+    metric = build_terminal_metric(
+        state=state, terminal_status=args.terminal_status, timestamp=args.timestamp
+    )
+    if args.summary_body is None:
+        require_writable_iteration(state)
+        if status in SUMMARY_STATUSES and not state.get("dry_run", False):
+            raise StateValidationError("this terminal route requires the summary body and snapshot")
+        aborted = _scope_aborted(state)
+        stale_dry_split = (
+            state.get("dry_run", False) and status == "SCOPE_SPLIT_RECOMMENDED" and not aborted
+        )
+        honors_abort = args.from_iteration or status != "SETUP_ERROR"
+        if stale_dry_split or (
+            aborted and honors_abort and status not in {"EXTERNAL_PUSH", "SCOPE_SPLIT_RECOMMENDED"}
+        ):
+            print_json({"action": "scope_changed", "state": state})
+            return 17
+        return _finish_selected(args.state, state, status, args.timestamp, metric)
+    if state.get("dry_run", False) or status not in SUMMARY_STATUSES:
+        raise StateValidationError("this terminal route cannot publish a PR summary")
+    if status == "SUCCESS" or args.base_changed:
+        _validate_reviewed_base(state)
+    snapshot = load_state(args.summary_state)
+    require_current_loop(snapshot, loop_identity(state), args.iteration)
+    pending = state.get("pending_summary")
+    replacement = pending.get("replacement") if pending is not None else None
+    if pending is None:
+        require_writable_iteration(state)
+        if "pending_summary" in snapshot:
+            raise LoopConflict("the rendered summary intent changed")
+    elif pending != snapshot.get("pending_summary") or replacement is None or "body" in replacement:
+        raise LoopConflict("recover the pending summary before publishing")
+    split = status == "SCOPE_SPLIT_RECOMMENDED"
+    if (status != "EXTERNAL_PUSH" and _scope_aborted(state) != split) or (
+        split and snapshot.get("pr_scope") != state.get("pr_scope")
+    ):
+        print_json({"action": "scope_changed", "state": state})
+        return 17
+    try:
+        body = Path(args.summary_body).read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise StateValidationError(f"{args.summary_body} is not UTF-8 ({exc})") from exc
+    _validate_summary_body(body, status)
+    if replacement is not None:
+        if replacement["status"] != status:
+            raise LoopConflict("the rendered replacement summary changed")
+        replacement["body"] = body
+    else:
+        state["pending_summary"] = {"status": status, "body": body}
+        if args.base_changed:
+            state["pending_summary"]["base_changed"] = True
+    state.pop("iteration_reservation", None)
+    write_state_file(args.state, state)
+    _publish_pending(args.state, state, args.allow_draft)
+    return _finish_selected(args.state, state, status, args.timestamp, metric)
+
+
+def _summary_target(state: dict[str, Any]) -> Target:
+    owner, repo, number, _ = loop_identity(state)
+    return Target(owner, repo, number)
+
+
+def _reconcile_pending(path: str, state: dict[str, Any]) -> None:
+    pending = state["pending_summary"]
+    attempt = pending.get("attempt")
+    if attempt is None:
+        return
+    target = _summary_target(state)
+    actor = authenticated_user()
+    if actor != attempt["actor"]:
+        raise SummaryError(f"reconcile the pending summary as {attempt['actor']}")
+    comment = find_summary(target, actor)
+    identifier = attempt["comment_id"]
+    submitted_body = with_attempt_marker(pending.get("replacement", pending)["body"], attempt["id"])
+    if (
+        comment is None
+        or comment["body"] != submitted_body
+        or (identifier is not None and comment["id"] != identifier)
+    ):
+        raise SummaryError(
+            f"summary write for {target.owner}/{target.repo}#{target.number} is unconfirmed; "
+            f"inspect GitHub for the intended write or definitive rejection ({attempt['id']})"
+        )
+    del pending["attempt"]
+    write_state_file(path, state)
+
+
+class SummaryNeedsRecovery(Exception):
+    def __init__(self, state: dict[str, Any], reason: str = "") -> None:
+        super().__init__(reason or "summary evidence changed during publication")
+        self.identity = loop_identity(state)
+        self.iteration = _validated_iteration(state, require_present=False)
+
+
+def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> None:
+    target = _summary_target(state)
+    pending = state["pending_summary"]
+    publication = pending.get("replacement", pending)
+    body = publication["body"]
+    actor = authenticated_user()
+    comment = find_summary(target, actor)
+    if publication["status"] == "SUCCESS":
+        change = approval_change(target, state, body, allow_draft)
+        if change is not None:
+            raise SummaryNeedsRecovery(state, change)
+    elif "replacement" in pending:
+        observed = _recovery_observation(state, allow_draft, final=True)
+        expected = {key: value for key, value in publication.items() if key != "body"}
+        if _replacement_facts(observed) != expected:
+            raise SummaryNeedsRecovery(state)
+    elif pending.get("base_changed"):
+        observed = _recovery_observation(state, allow_draft, final=True)
+        if observed.action != "resume":
+            raise SummaryNeedsRecovery(state)
+    else:
+        head = None
+        if publication["status"] == "EXTERNAL_PUSH":
+            head = _resume_head(state, _validated_iteration(state, require_present=False))
+        if not still_publishable(target, state, head, allow_draft):
+            raise SummaryNeedsRecovery(state)
+    if comment is not None and without_attempt_marker(comment["body"]) == body:
+        return
+    identifier = comment["id"] if comment is not None else None
+    attempt_id = uuid4().hex
+    # a stop signal waits until a rejected attempt is cleared.
+    with held_stop_signals():
+        pending["attempt"] = {"id": attempt_id, "actor": actor, "comment_id": identifier}
+        write_state_file(path, state)
+        try:
+            write_summary(target, actor, identifier, with_attempt_marker(body, attempt_id))
+        except MutationRejected as rejection:
+            attempt = pending.pop("attempt")
+            try:
+                write_state_file(path, state)
+            except (OSError, StateValidationError) as clear_error:
+                raise SummaryError(
+                    f"{rejection}. Could not clear rejected attempt {attempt['id']} ({clear_error})"
+                ) from clear_error
+            raise
+        except SummaryError as exc:
+            attempt = pending["attempt"]
+            raise SummaryError(
+                f"summary write for {target.owner}/{target.repo}#{target.number} as {actor} "
+                f"is unconfirmed (attempt {attempt['id']}, comment {identifier}): {exc}"
+            ) from exc
+
+
+def _finish_selected(
+    path: str, state: dict[str, Any], status: str, timestamp: str, metric: dict[str, Any]
+) -> int:
+    state.pop("pending_summary", None)
+    state.pop("iteration_reservation", None)
+    state.pop("force_full_panel", None)
+    state["status"] = status.lower()
+    state["completed_at"] = timestamp
+    write_state_file(path, state)
+    return append_record(metric)
+
+
+def _recover_summary(args: argparse.Namespace) -> int:
+    expected = selected_identity()
+    with state_lock(args.state):
+        state = load_state(args.state)
+        require_current_loop(state, expected, args.iteration)
+        pending = state.get("pending_summary")
+        if pending is None:
+            return print_json({"action": "none"})
+        if state.get("dry_run", False):
+            raise StateValidationError("a dry run cannot have a pending PR summary")
+        if args.rejected_attempt is not None:
+            if pending.get("attempt", {}).get("id") != args.rejected_attempt:
+                raise LoopConflict("the summary write attempt changed")
+            del pending["attempt"]
+            write_state_file(args.state, state)
+        _reconcile_pending(args.state, state)
+        if args.reconcile_only or args.rejected_attempt is not None:
+            return print_json({"action": "reconciled"})
+
+    prior_timeout = pending.get("replacement", {}).get("reason") == CI_TIMEOUT
+    deadline = monotonic() + (0 if prior_timeout else args.timeout)
+    empty_polls = 0
+    while True:
+        observed = _recovery_observation(state, args.allow_draft, final=False)
+        empty_polls = empty_polls + 1 if observed.ci == "empty" else 0
+        waiting = observed.action == "wait" or (observed.ci == "empty" and empty_polls < 5)
+        if not waiting or monotonic() >= deadline:
+            with state_lock(args.state):
+                live = load_state(args.state)
+                require_current_loop(live, expected, args.iteration)
+                if live.get("pending_summary") != pending:
+                    raise LoopConflict("the summary intent changed during recovery")
+                final = _recovery_observation(live, args.allow_draft, final=True)
+                waiting = final.action == "wait" or (final.ci == "empty" and empty_polls < 5)
+                if final.ci != "empty":
+                    empty_polls = 0
+                if waiting and monotonic() >= deadline:
+                    final = Recovery("replace", "CI_STUCK", CI_TIMEOUT)
+                    waiting = False
+                if not waiting:
+                    return _apply_summary_recovery(args, live, final)
+        sleep(min(args.interval, max(0, deadline - monotonic())))
+
+
+def _recovery_observation(state: dict[str, Any], allow_draft: bool, *, final: bool) -> Recovery:
+    # older saved loops omit a zero iteration count.
+    state = {**state, "iteration": _validated_iteration(state, require_present=False)}
+    head = _resume_head(state, state["iteration"])
+    result = observe_recovery(_summary_target(state), state, head, allow_draft, final=final)
+    pending = state["pending_summary"]
+    if (
+        result.action != "hold"
+        and result.status != "EXTERNAL_PUSH"
+        and _scope_aborted(state)
+        and pending["status"] != "SCOPE_SPLIT_RECOMMENDED"
+    ):
+        return Recovery(
+            "replace", "SCOPE_SPLIT_RECOMMENDED", "the saved scope decision calls for a split"
+        )
+    if (
+        final
+        and (result.action == "wait" or result.ci == "empty")
+        and pending.get("replacement", {}).get("reason") == CI_TIMEOUT
+    ):
+        return Recovery("replace", "CI_STUCK", CI_TIMEOUT)
+    return result
+
+
+def _replacement_facts(result: Recovery) -> dict[str, Any] | None:
+    if result.action != "replace" or result.status not in SUMMARY_STATUSES:
+        return None
+    facts = {"status": result.status, "reason": result.reason}
+    if result.status == "CI_STUCK":
+        facts["ci"] = "indeterminate"
+    elif result.ci is not None:
+        facts["ci"] = result.ci
+    return facts
+
+
+def _apply_summary_recovery(
+    args: argparse.Namespace, state: dict[str, Any], result: Recovery
+) -> int:
+    if result.action == "hold":
+        raise SummaryError(result.reason)
+    pending = state["pending_summary"]
+    if result.action == "continue":
+        state["iteration"] = _validated_iteration(state, require_present=False)
+        state.pop("pending_summary")
+        state["loop_id"] = uuid4().hex
+        state["force_full_panel"] = True
+        write_state_file(args.state, state)
+        return print_json(
+            {
+                "action": "continue",
+                "identity": loop_identity(state),
+                "iteration": args.iteration,
+                "reason": result.reason,
+            }
+        )
+    status = cast(str, result.status)
+    replacement = _replacement_facts(result)
+    previous = {
+        key: value for key, value in pending.get("replacement", {}).items() if key != "body"
+    }
+    if replacement is not None and replacement != previous:
+        state["loop_id"] = uuid4().hex
+        pending["replacement"] = replacement
+        write_state_file(args.state, state)
+    if replacement is not None and "body" not in pending["replacement"]:
+        return print_json(
+            {
+                "action": "render",
+                "identity": loop_identity(state),
+                "iteration": args.iteration,
+                "state": state,
+            }
+        )
+    if replacement is None and "replacement" in pending:
+        state["loop_id"] = uuid4().hex
+        pending.pop("replacement")
+        write_state_file(args.state, state)
+    timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    metric = build_terminal_metric(state=state, terminal_status=status, timestamp=timestamp)
+    if status == "SUCCESS":
+        updated_body = with_ci_sentence(pending["body"], cast(str, result.ci))
+        if updated_body != pending["body"]:
+            state["loop_id"] = uuid4().hex
+            pending["body"] = updated_body
+            write_state_file(args.state, state)
+    if status in SUMMARY_STATUSES:
+        _publish_pending(args.state, state, args.allow_draft)
+    code = _finish_selected(args.state, state, status, timestamp, metric)
+    print_json({"action": "complete", "terminal_status": status, "reason": result.reason})
+    return code
+
+
+def _write_loop_update(args: argparse.Namespace) -> int:
+    expected = selected_identity()
+    iteration = selected_iteration()
+    if args.command == "append-history":
+        payload = _load_append_json_arg(args.input_json, "append input")
+        if not isinstance(payload, dict):
+            raise StateValidationError("append input JSON must be an object")
+        entry = payload.get("entry")
+        if not isinstance(entry, dict):
+            raise StateValidationError("history entry JSON must be an object")
+    with state_lock(args.state):
+        state = load_state(args.state)
+        require_current_loop(state, expected, iteration)
+        require_writable_iteration(state)
+        if _scope_aborted(state):
+            raise LoopConflict("the saved scope decision calls for a split")
+        if args.command == "increment-forced-adversary":
+            field = "shallow_adversary_runs"
+            count = state.get(field, 0)
+            cap = _schema_at(f"/properties/{field}/maximum")
+            if type(count) is not int or not 0 <= count < cap:
+                raise StateValidationError(f"cannot increment {field} at {count!r}")
+            state[field] = count + 1
+        else:
+            state = append_history_entry(
+                state=state,
+                entry=entry,
+                status=args.status,
+                comment_updates=payload.get("comment_updates"),
+            )
+            if not args.retain_reservation:
+                state.pop("iteration_reservation", None)
+            elif "iteration_reservation" not in state:
+                state["iteration_reservation"] = uuid4().hex
+            state.pop("force_full_panel", None)
+        write_state_file(args.state, state)
+    if args.command == "append-history":
+        return print_json(state)
+    return 0
+
+
+def _iteration_reservation(args: argparse.Namespace) -> int:
+    with state_lock(args.state):
+        state = load_state(args.state)
+        require_current_loop(state, selected_identity(), selected_iteration())
+        if args.command == "reserve-iteration":
+            require_writable_iteration(state)
+            if _scope_aborted(state):
+                raise LoopConflict("the saved scope decision calls for a split")
+            token = state.setdefault("iteration_reservation", uuid4().hex)
+            write_state_file(args.state, state)
+            print(token)
+            return 0
+        if args.abandoned is not None:
+            if state.get("iteration_reservation") != args.abandoned:
+                raise LoopConflict("the abandoned iteration reservation changed")
+            state["loop_id"] = uuid4().hex
+        else:
+            require_writable_iteration(state)
+        state.pop("iteration_reservation", None)
+        write_state_file(args.state, state)
+        return _print_loop_identity(state)
+
+
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    init_parser = subparsers.add_parser("init-state")
-    init_parser.add_argument("--owner", required=True)
-    init_parser.add_argument("--repo", required=True)
-    init_parser.add_argument("--max-iterations", required=True, type=int)
-    init_parser.add_argument("--started-at", required=True)
-    init_parser.add_argument("--meta-json", required=True)
-    init_parser.add_argument("--dry-run", action="store_true")
+    select_parser = subparsers.add_parser("select-loop")
+    start_parser = subparsers.add_parser("start-loop")
+    for setup_parser in (select_parser, start_parser):
+        setup_parser.add_argument("--state", required=True)
+        setup_parser.add_argument("--owner", required=True)
+        setup_parser.add_argument("--repo", required=True)
+        setup_parser.add_argument("--pr-number", required=True, type=int)
+    select_parser.add_argument("--observe", action="store_true")
+    select_parser.add_argument("--iteration", type=int)
+    start_parser.add_argument("--max-iterations", required=True, type=int)
+    start_parser.add_argument("--dry-run", action="store_true")
+    checkout_parser = subparsers.add_parser("checkout-fresh-loop")
+    checkout_parser.add_argument("--state", required=True)
+    checkout_parser.add_argument("--repository", required=True)
+    checkout_parser.add_argument("--pr-number", required=True, type=int)
+    checkout_parser.add_argument("--head-branch", required=True)
 
-    iteration_parser = subparsers.add_parser("iteration-metric")
+    iteration_parser = subparsers.add_parser("record-iteration-metric")
     iteration_parser.add_argument("--state", required=True)
-    iteration_parser.add_argument("--owner", required=True)
-    iteration_parser.add_argument("--repo", required=True)
-    iteration_parser.add_argument("--pr-number", required=True, type=int)
+    iteration_parser.add_argument("--iteration", required=True, type=int)
     iteration_parser.add_argument("--timestamp", required=True)
     iteration_parser.set_defaults(script_name="write_iteration_metric")
 
-    terminal_parser = subparsers.add_parser("terminal-metric")
+    terminal_parser = subparsers.add_parser("complete-loop")
     terminal_parser.add_argument("--state", required=True)
+    terminal_parser.add_argument("--iteration", required=True, type=int)
     terminal_parser.add_argument("--terminal-status", required=True)
     terminal_parser.add_argument("--timestamp", required=True)
+    terminal_parser.add_argument("--summary-body")
+    terminal_parser.add_argument("--summary-state")
+    terminal_parser.add_argument("--allow-draft", action="store_true")
+    terminal_parser.add_argument("--base-changed", action="store_true")
+    terminal_parser.add_argument("--from-iteration", action="store_true")
     terminal_parser.set_defaults(script_name="write_terminal_metric")
+
+    recovery_parser = subparsers.add_parser("recover-summary")
+    recovery_parser.add_argument("--state", required=True)
+    recovery_parser.add_argument("--iteration", required=True, type=int)
+    recovery_parser.add_argument("--allow-draft", action="store_true")
+    recovery_options = recovery_parser.add_mutually_exclusive_group()
+    recovery_options.add_argument("--reconcile-only", action="store_true")
+    recovery_options.add_argument("--rejected-attempt")
+    recovery_parser.add_argument("--timeout", type=int, default=1800)
+    recovery_parser.add_argument("--interval", type=int, default=20)
 
     append_history_parser = subparsers.add_parser("append-history")
     append_history_parser.add_argument("--state", required=True)
     append_history_parser.add_argument("--input-json", required=True)
     append_history_parser.add_argument("--status")
+    append_history_parser.add_argument("--retain-reservation", action="store_true")
+    increment_parser = subparsers.add_parser("increment-forced-adversary")
+    increment_parser.add_argument("--state", required=True)
+
+    reserve_parser = subparsers.add_parser("reserve-iteration")
+    reserve_parser.add_argument("--state", required=True)
+    release_parser = subparsers.add_parser("release-iteration")
+    release_parser.add_argument("--state", required=True)
+    release_parser.add_argument("--abandoned")
 
     resume_parser = subparsers.add_parser("resume-decision")
-    resume_parser.add_argument("--state", required=True)
+    resume_parser.add_argument("--live-state", required=True)
     resume_parser.add_argument("--current-head", required=True)
     resume_parser.add_argument("--remote-head", required=True)
 
-    completion_parser = subparsers.add_parser("completion-marker")
-    completion_parser.add_argument("--state", required=True)
-
     panel_history_parser = subparsers.add_parser("panel-history")
     panel_history_parser.add_argument("--state", required=True)
+    panel_history_parser.add_argument("--selected-iteration", type=int)
 
     subparsers.add_parser("validate-addressed")
 
@@ -1267,71 +2079,91 @@ def _main(argv: list[str] | None = None) -> int:
         if args.command == "validate-addressed":
             _validate_new_history_field("addressed", _load_append_json_arg("-", "addressed"))
             return 0
-        if args.command == "init-state":
-            meta = _load_json_arg(args.meta_json, "meta")
-            if not isinstance(meta, dict):
-                raise StateValidationError("meta JSON must be an object")
-            return print_json(
-                build_initial_state(
-                    owner=args.owner,
-                    repo=args.repo,
-                    max_iterations=args.max_iterations,
-                    started_at=args.started_at,
-                    meta=meta,
-                    dry_run=args.dry_run,
-                )
-            )
-
-        state = load_state(args.state)
-        if args.command == "completion-marker":
-            return print_json(has_completion_marker(state))
-        if args.command == "panel-history":
-            return print_json(panel_history(state))
+        if args.command == "select-loop":
+            return _select_loop(args)
+        if args.command == "start-loop":
+            return _start_loop(args)
+        if args.command == "checkout-fresh-loop":
+            return _checkout_fresh_loop(args)
+        if args.command in {"complete-loop", "record-iteration-metric"}:
+            if args.command == "complete-loop" and (
+                (args.summary_body is None) != (args.summary_state is None)
+            ):
+                raise StateValidationError("summary publication requires both body and state files")
+            return _record_loop_metric(args)
+        if args.command == "recover-summary":
+            if args.timeout < 0 or args.interval < 0:
+                raise StateValidationError("summary poll times cannot be negative")
+            return _recover_summary(args)
+        if args.command in {"append-history", "increment-forced-adversary"}:
+            return _write_loop_update(args)
+        if args.command in {"reserve-iteration", "release-iteration"}:
+            return _iteration_reservation(args)
         if args.command == "resume-decision":
-            return print_json(
-                resume_decision(
-                    state=state,
+            selection = _load_append_json_arg("-", "loop selection")
+            state = selection.get("state") if isinstance(selection, dict) else None
+            if not isinstance(state, dict):
+                raise StateValidationError("loop selection must contain a state object")
+            with state_lock(args.live_state):
+                live = _read_state(args.live_state, missing_ok=True)
+                if (
+                    live is None
+                    or not _matches_loop(live, loop_identity(state))
+                    or _validated_iteration(live, require_present=False)
+                    != _validated_iteration(state, require_present=False)
+                ):
+                    raise LoopConflict("selected loop advanced during resume")
+                if "pending_summary" in live:
+                    return 16
+                require_writable_iteration(live)
+                decision = resume_decision(
+                    state=live,
                     current_head=args.current_head,
                     remote_head=args.remote_head,
                 )
-            )
-        if args.command == "append-history":
-            payload = _load_append_json_arg(args.input_json, "append input")
-            if not isinstance(payload, dict):
-                raise StateValidationError("append input JSON must be an object")
-            entry = payload.get("entry")
-            comment_updates = payload.get("comment_updates")
-            if not isinstance(entry, dict):
-                raise StateValidationError("history entry JSON must be an object")
-            updated = append_history_entry(
-                state=state,
-                entry=entry,
-                status=args.status,
-                comment_updates=comment_updates,
-            )
-            write_state_file(args.state, updated)
-            return print_json(updated)
-        if args.command == "iteration-metric":
-            return print_json(
-                build_iteration_metric(
-                    state=state,
-                    owner=args.owner,
-                    repo=args.repo,
-                    pr_number=args.pr_number,
-                    timestamp=args.timestamp,
-                )
-            )
-        return print_json(
-            build_terminal_metric(
-                state=state,
-                terminal_status=args.terminal_status,
-                timestamp=args.timestamp,
-            )
-        )
-    except StateValidationError as exc:
+                if live.get("force_full_panel") and decision["terminal_status"] is None:
+                    decision["force_full_panel"] = True
+            return print_json(decision)
+        if args.command == "panel-history":
+            state = load_selected_state(args.state, args.selected_iteration)
+            history = panel_history(state)
+            if args.selected_iteration is None:
+                return print_json(history)
+            previous = None
+            if state["history"]:
+                latest = state["history"][-1]
+                fields = ("iteration", "head_sha_before", "head_sha_after", "findings", "addressed")
+                previous = {field: latest[field] for field in fields if field in latest}
+            return print_json({"loop_history": history, "previous_entry": previous})
+    except (OSError, StateValidationError) as exc:
         script_name = getattr(args, "script_name", "pr_loop_state")
         print(f"{script_name}: {exc}", file=sys.stderr)
+        if isinstance(exc, LoopConflict):
+            if args.command in {
+                "select-loop",
+                "checkout-fresh-loop",
+                "resume-decision",
+                "panel-history",
+                "append-history",
+                "increment-forced-adversary",
+                "complete-loop",
+                "reserve-iteration",
+                "release-iteration",
+                "recover-summary",
+            }:
+                return 15
+            if args.command == "start-loop":
+                return 5
         return 2
+    except SummaryNeedsRecovery as exc:
+        print(f"pr_summary: {exc}", file=sys.stderr)
+        print_json({"action": "recover", "identity": exc.identity, "iteration": exc.iteration})
+        return 17
+    except SummaryError as exc:
+        print(f"pr_summary: {exc}", file=sys.stderr)
+        return 16
+    except subprocess.CalledProcessError as exc:
+        return exc.returncode
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ description: Automates a multi-agent GitHub PR review loop. Use when the user pr
 
 Multi-agent review/fix/push loop for any GitHub PR. Runs a panel of reviewer personas in parallel, synthesizes findings, applies fixes, commits, pushes, waits for CI, and repeats up to `max_iterations` (default 15) or until all reviewers approve and CI is green.
 
-**Operates in-place** in the user's current repo checkout. The skill switches to the PR's head branch if needed and refuses to run if the working tree has uncommitted changes.
+**Operates in-place** in the user's current repo checkout. Fresh setup switches to the PR's head branch if needed.
 
 ## Automation contract (read this first)
 
@@ -17,7 +17,7 @@ The loop runs authorized work automatically apart from the PR-scope carve-out be
 - **Do not add discretionary approval prompts** during Steps 2–4 (except as explicitly carved out in Step 3.5).
 - **Do not present options**, menus, or "what would you like?" prompts mid-run.
 - **Do not ask** whether to continue after reviewers approve, whether to investigate a CI failure, or whether to attempt a fix. The answer is always yes: proceed per the procedure.
-- The only legitimate exits are the terminal statuses in Step 5's [routing table](docs/step5-summary.md#terminal-status-routing). For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting. Keep captured diagnostics in memory or in a private temporary file outside the checkout.
+- Use Step 5's [routing table](docs/step5-summary.md#terminal-status-routing) for terminal statuses. A stale selection (exit 15 during setup or iteration entry) ends locally before Step 5. For operations that can route to `SETUP_ERROR`, capture diagnostics at the source, including helper stderr. Preserve the exit code and pass the diagnostic to Step 5 for reporting. Keep captured diagnostics in memory or in a private temporary file outside the checkout.
 - If you cannot fix a blocker (reviewer-derived or CI-derived), keep iterating. The `NO_PROGRESS` and `CI_STUCK` exits exist precisely for the case where no progress is possible. They are the correct way to surface an unsolvable problem, not an approval prompt.
 - The final PR comment in Step 5 is the loop's summary; required host progress reports still apply. `DRY_RUN_COMPLETE` reports synthesized partitions in the session; `REVIEW_INCOMPLETE` reports the failed review or comment operation locally. Neither posts a final comment.
 
@@ -69,7 +69,7 @@ The skill fails fast if any of these is missing:
 - `git` and `jq` installed
 - Python 3.14+ available as `python3`, with the `jsonschema` version declared in [pyproject.toml](pyproject.toml). Use the [locked Python environment](README.md#python-environment-if-needed) if the host environment does not meet these requirements. An older `python3` runs untested.
 - Current working directory is inside a git repo whose `origin` matches the PR's `owner/repo`
-- Working tree is clean (no uncommitted, staged, or untracked changes; gitignored files are allowed)
+- Fresh setup and ordinary iteration resume require a clean working tree. A pending summary takes the recovery route before this check.
 - Write access to the PR's head branch in the same repository as `origin`. Automated pushes to contributor forks are not supported.
 
 Soft requirement (only needed if CI uses SonarCloud/SonarQube):
@@ -94,16 +94,16 @@ PR Review Loop Progress:
 ### Step 1: Parse & validate inputs
 
 Resolve `SKILL_ROOT` first: the skill install directory, the one containing this SKILL.md ([`docs/skill-update.md`](docs/skill-update.md)), never the PR checkout. Every `scripts/`, `reviewers/`, `gates/`, and `templates/` path in this file is relative to it, and every helper invocation below uses `"$SKILL_ROOT/scripts/..."`.
-Best-effort skill sync: `bash "$SKILL_ROOT/scripts/sync_skill.sh"`. Failures are non-fatal.
+Run best-effort startup sync with `bash "$SKILL_ROOT/scripts/sync_skill.sh"`. If it fast-forwards the install, follow the [reload procedure](docs/skill-update.md#startup-sync) before running target-repository helpers.
 
-Extract `owner`, `repo`, `pr_number` from the URL. Then:
+Extract `owner`, `repo`, `pr_number` from the URL. Before authentication, observe the matching unfinished loop using the [identity handoff](docs/resume.md#loop-identity) and retain `LOOP_IDENTITY` for later commands.
 
 ```bash
-gh auth status 2> <diagnostic_file> &&
-  gh pr view <pr_number> --repo <owner>/<repo> --json number,title,body,headRefName,baseRefName,headRefOid,isDraft,mergeable,url 2> <diagnostic_file>
+env -u GH_FORCE_TTY -u CLICOLOR_FORCE gh auth status 2> <diagnostic_file> &&
+  env -u GH_FORCE_TTY -u CLICOLOR_FORCE gh pr view <pr_number> --repo <owner>/<repo> --json number,title,body,headRefName,baseRefName,headRefOid,isDraft,mergeable,url 2> <diagnostic_file>
 ```
 
-Route a failed authentication or metadata command to `SETUP_ERROR` with its exit code and captured diagnostic. Record the PR metadata. Abort if:
+Route a failed authentication or metadata command to `SETUP_ERROR` with its exit code and captured diagnostic. Record the PR metadata. If the observation reports a pending summary, follow the [summary reconciliation step](docs/step5-summary.md#recover-a-pending-summary) after authentication and before enforcing the eligibility checks. Abort if:
 
 - `headRefName` is in the protected list (the loop pushes to it): `main`, `master`, `develop`, `release`, `prod`, `production`
 - `headRefName` equals `baseRefName`
@@ -111,15 +111,15 @@ Route a failed authentication or metadata command to `SETUP_ERROR` with its exit
 
 ### Step 2: Verify repo + clean working tree; switch to PR branch
 
-Operates in-place in the user's current checkout. Run `bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>`. The script refuses if cwd isn't a git repo, if `origin` doesn't match `<owner>/<repo>`, or if the working tree has uncommitted/staged changes; on an unfinished run it first checks recorded state against the local and fetched remote heads, refusing any mismatch. Resume requires the recorded branch and never checks out or fast-forwards. Exits 12, 13, and 14 route to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`; other nonzero exits route to `SETUP_ERROR` with their captured diagnostics. Report the captured exit-12 reason in the session and keep the Step 5 comment limited to the verified outcome. On a fresh run it fetches `origin`, switches to the PR's head branch (via `gh pr checkout`), and fast-forwards if already there. The skill operates in the repo root for all subsequent steps. It does NOT create a worktree and does NOT clone elsewhere.
+Operates in-place in the user's current checkout. Run `LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="${LOOP_ITERATION:-}" bash "$SKILL_ROOT/scripts/fetch_pr.sh" <owner> <repo> <pr_number> 2> <diagnostic_file>`. The script refuses if cwd isn't a git repo, if `origin` doesn't match `<owner>/<repo>`, or if the working tree has uncommitted/staged changes; during iteration resume it checks recorded state against the local and fetched remote heads, refusing any mismatch. Pending summaries go to recovery before the working-tree and head checks. Resume requires the recorded branch and never checks out or fast-forwards. Exits 12, 13, and 14 route to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`; exit 15 reports a changed selection or active writer locally and stops. Exit 16 routes to [pending summary recovery](docs/step5-summary.md#recover-a-pending-summary). Other nonzero exits route to `SETUP_ERROR` with their captured diagnostics. Report the captured exit-12 reason in the session and keep the Step 5 comment limited to the verified outcome. On a fresh run it fetches `origin`, switches to the PR's head branch (via `gh pr checkout`), and fast-forwards if already there. Retain the `Loop identity:` and `Loop iteration:` values even on an early exit. If neither was emitted, retain the Step 1 selection. The skill operates in the repo root for all subsequent steps. It does NOT create a worktree and does NOT clone elsewhere.
 
 ### Step 3: Initialize loop state
 
 ```bash
-bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>
+LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="${LOOP_ITERATION:-}" LOOP_SETTINGS="$LOOP_SETTINGS" bash "$SKILL_ROOT/scripts/state_init.sh" <owner> <repo> <pr_number> <max_iterations> <dry_run> 2> <diagnostic_file>
 ```
 
-A nonzero initialization exit routes to `SETUP_ERROR` with its captured diagnostic. The helper creates `<git-dir>/pr-loop/state.json`, never tracked, following `templates/state.schema.json`. If the script reports state already exists for this PR, resume: Step 3.5 applies its resume rules first (a recorded abort re-emits `SCOPE_SPLIT_RECOMMENDED` → Step 5), then Step 3.6 dispatches; the automation contract allows no reset prompt. A file whose loop already finished Step 5 (`completed_at` set) is reinitialized by the script for any PR, never resumed. If an unfinished one exists for a different PR, refuse. `<git-dir>` is the output of `git rev-parse --git-dir`: `.git` in an ordinary clone, an absolute path such as `/repo/.git/worktrees/<name>` in a linked worktree. On a fresh run, persist explicit promotion overrides before synthesis; on resume, use recorded values.
+On exit 15, report the captured initialization diagnostic locally and stop. Other nonzero initialization exits route to `SETUP_ERROR` with the captured diagnostic. Retain the `Loop identity:` and `Loop iteration:` from successful initialization. The helper creates `<git-dir>/pr-loop/state.json`, never tracked, following `templates/state.schema.json`. If the script reports state already exists for this PR, resume: Step 3.5 applies its resume rules first (a recorded abort re-emits `SCOPE_SPLIT_RECOMMENDED` → Step 5), then Step 3.6 dispatches; the automation contract allows no reset prompt. Fresh setup (`LOOP_IDENTITY=null`) can replace completed state for any PR. If a bound loop completes before initialization, the helper refuses it. If an unfinished one exists for a different PR, refuse. `<git-dir>` is the output of `git rev-parse --git-dir`: `.git` in an ordinary clone, an absolute path such as `/repo/.git/worktrees/<name>` in a linked worktree. Pass explicit initial settings as `LOOP_SETTINGS` per the [identity handoff](docs/resume.md#loop-identity). Resumed loops use recorded values.
 
 ### Step 3.5: PR-scope check (optional)
 
@@ -135,20 +135,36 @@ If `<git-dir>/pr-loop/state.json` already exists when the orchestrator starts (a
 
 ### Step 4: Iteration loop
 
-Before every iteration, resolve `<state.json>` to the saved state file using a checked `git rev-parse --git-dir` call. Send `{"phase":"entry"}` to `scripts/check_exit_conditions.py --state <state.json>`. Capture a failed lookup or checker call for `SETUP_ERROR`. A terminal decision goes to Step 5 before context gathering or agent dispatch. `state.iteration` counts completed iterations; the active iteration is that value plus one.
+Before every iteration, check the retained identity and completed count on the same state read as the entry decision. Exit 15 ends locally. Other lookup or checker failures route to `SETUP_ERROR`. A terminal decision goes to Step 5 before dispatch. The active iteration is the retained count plus one.
+
+```bash
+set -euo pipefail
+LOOP_GIT_DIR=$(git rev-parse --git-dir)
+LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
+  --state "$LOOP_GIT_DIR/pr-loop/state.json" --selected-iteration "$LOOP_ITERATION" <<<'{"phase":"entry"}'
+```
 
 #### 4a. Gather context for this iteration
 
 - Current head SHA: `git rev-parse HEAD`
-- Diff against base: `git diff origin/<base>...HEAD`
-- Changed files: `git diff --name-only origin/<base>...HEAD`
+- Review base: set `BASE_BRANCH` to the branch on Step 2's `Base:` line, without its `origin/` prefix.
+
+  ```bash
+  set -euo pipefail
+  BASE_SHA=$(git show-ref --verify --hash "refs/remotes/origin/$BASE_BRANCH")
+  ```
+
+  A failed lookup exits `SETUP_ERROR` with its diagnostic before any reviewer runs.
+
+  Retain the branch and SHA as `review_base: {branch, sha}`.
+- Diff and changed files: use `git diff <base-sha>...<head-sha>` with both retained SHAs, adding `--name-only` for the file list.
 - Full PR body + linked tickets (parse URLs/keys from body: JIRA like `ABC-123`, GitHub issues like `#45`)
 - PR comments for the panel: fetch the complete envelope and run its comments-phase entry decision before selection. Use the [fetch exit rules](docs/comment-handling.md#fetch-envelope) for failures. `continue_full_panel` overrides delta selection. Persist the original reviewed envelope only through §4i. Canonical fetch, comparison, disposition, reply, append, and completion mechanics: [`docs/comment-handling.md`](docs/comment-handling.md). The §4d.0 adversary does not receive `human_comments`.
-- After the entry decisions, compute `loop_history` once with `python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json>`. On failure, capture stderr for Step 5 and exit `SETUP_ERROR` before dispatching any gate or panel reviewer.
+- After the entry decisions, read the panel context once with `LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/pr_loop_state.py" panel-history --state <state.json> --selected-iteration "$LOOP_ITERATION"`. Use `.loop_history` for the panel prompt and `.previous_entry` for the delta gate. Exit 15 ends locally. For other failures, capture stderr for Step 5 and exit `SETUP_ERROR` before dispatching any gate or panel reviewer.
 
 #### 4a.1. Delta-gate pre-pass (iterations ≥ 2)
 
-When `delta_gate=true` and `iteration >= 2`, select a subset of the panel to run instead of the full fan-out. Compute the prior commit's delta, then launch the relevance pre-pass as one batch: one subagent call per candidate persona, all inside a single message, and await results only after the last launch. Apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). When the host cannot spawn subagents in parallel, launch sequentially and keep the gate outputs independent until validation/selection. Validate each with `scripts/validate_gate_output.py --reviewer <dispatched-name>`, then pass the trusted results plus `history[N-1]` to `scripts/select_panel.py`. Run §4b for the personas in its `ran` list only; persist its `panel_selection` object to this iteration's `history[]`. Open-blocker personas always run; missing/invalid gate results fail open. Full mechanics, the gate prompt, and the forced pre-approval full sweep: [`docs/delta-gate.md`](docs/delta-gate.md).
+When `delta_gate=true` and `iteration >= 2`, select a subset of the panel to run instead of the full fan-out. When Step 2 emits `Force full panel: true`, skip the pre-pass for the next iteration it reports. Compute the prior commit's delta, then launch the relevance pre-pass as one batch: one subagent call per candidate persona, all inside a single message, and await results only after the last launch. Apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). When the host cannot spawn subagents in parallel, launch sequentially and keep the gate outputs independent until validation/selection. Validate each with `scripts/validate_gate_output.py --reviewer <dispatched-name>`, then pass the trusted results plus the retained `.previous_entry` to `scripts/select_panel.py`. Run §4b for the personas in its `ran` list only; persist its `panel_selection` object to this iteration's `history[]`. Open-blocker personas always run; missing/invalid gate results fail open. Full mechanics, the gate prompt, and the forced pre-approval full sweep: [`docs/delta-gate.md`](docs/delta-gate.md).
 
 #### 4b. Run reviewers in parallel
 
@@ -212,11 +228,13 @@ Runs only when §4d.0 returned findings. Inputs: panel findings, the panel's `ad
 
 ##### 4d.1 Final CI check (only when reviewers approve)
 
+Set `CI_SNAPSHOT` to a private file for this CI wait. Retain it through Step 5.
+
 ```bash
-bash "$SKILL_ROOT/scripts/ci_wait.sh" <pr_number> 2> <diagnostic_file>
+CI_SNAPSHOT="$CI_SNAPSHOT" bash "$SKILL_ROOT/scripts/ci_wait.sh" <pr_number> 2> <diagnostic_file>
 ```
 
-- **Exit code 0 (CI green) or 4 (no checks):** when §4e has required fixes pending, continue through its budget check. Otherwise invoke §4i on its no-commit path with `ci_status: "success"` or `"skipped"`, respectively. Then run the [completion gate](docs/comment-handling.md#success-gate-4d1) with fresh comments and head observations. Only its complete result permits `SUCCESS`; changed feedback starts a full-panel iteration within budget.
+- **Exit code 0 (checks passed or skipped) or 4 (no checks):** when §4e has required fixes pending, continue through its budget check. Otherwise invoke §4i on its no-commit path with `ci_status: "success"` or `"skipped"`, respectively. Then run the [completion gate](docs/comment-handling.md#success-gate-4d1) with fresh comments and head observations. Only its complete result permits `SUCCESS`; changed feedback starts a full-panel iteration within budget.
 - **Exit code 1 (CI failed):** convert failed checks into synthetic blockers, then continue through §4e's budget check.
 - **Exit codes 2 or 5:** report the captured failure in the session and exit `CI_STUCK`. **Exit code 3:** exit `SETUP_ERROR`. Mapping: [`docs/ci-conversion.md`](docs/ci-conversion.md).
 
@@ -229,6 +247,8 @@ Convert each failed check per [`docs/ci-conversion.md`](docs/ci-conversion.md). 
 #### 4e. Apply changes
 
 Before editing, send `{"phase":"edit","iteration":N}` to `scripts/check_exit_conditions.py --state <state.json>` using the checked state path. Capture a checker failure for `SETUP_ERROR`. A terminal decision goes to Step 5. This check also covers blockers introduced by the adversary or CI. The last permitted iteration may approve, but cannot apply edits requiring another review.
+
+Before the first edit, [reserve the selected iteration](docs/resume.md#iteration-writes). Keep the reservation through validation, rollback, commit, push, required replies and §4i. Pass it to Step 5 on a terminal exit.
 
 - Record the pre-edit SHA: `PRE_EDIT_SHA=$(git rev-parse HEAD)`. Track the paths and hunks this iteration changes, including files it creates, so Step 4f can undo its edits safely.
 
@@ -274,38 +294,39 @@ Exit 12 of `safe_push.sh` maps to `EXTERNAL_PUSH`. Report the captured diagnosti
 
 #### 4i. Append to state
 
-Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) to append this iteration's history entry to `<git-dir>/pr-loop/state.json` and advance the top-level iteration counter. §4i is the unified end-of-iteration record point: it runs after §4h on the normal commit/push path, is invoked from §4d.1 before the `SUCCESS` exit on the approval-without-changes path, and is invoked from §4c before the `DRY_RUN_COMPLETE` exit. The full per-iteration record shape is canonical in [`templates/state.schema.json`](templates/state.schema.json). Notable operational rules:
+Use [`scripts/pr_loop_state.py`](scripts/pr_loop_state.py) with the retained `LOOP_IDENTITY` and `LOOP_ITERATION` to append this iteration's history entry to `<git-dir>/pr-loop/state.json` and advance the top-level iteration counter. §4i is the unified end-of-iteration record point: it runs after §4h on the normal commit/push path, is invoked from §4d.1 before the `SUCCESS` exit on the approval-without-changes path, and is invoked from §4c before the `DRY_RUN_COMPLETE` exit. The full per-iteration record shape is canonical in [`templates/state.schema.json`](templates/state.schema.json). Notable operational rules:
 
+- Pass the [iteration reservation](docs/resume.md#iteration-writes) through the append. On the approval path, acquire it before the first reply write and retain it through the completion gate. Use `--retain-reservation` while an approval gate or direct Step 5 exit still follows. This includes dry runs and record-only incomplete reviews. On a no-write path without a token, the retained append creates one and returns it in `.iteration_reservation`.
 - `ci_status` is required on every entry; record `"skipped"` when §4d.1 didn't run, otherwise the actual `success`/`failure`/`timeout`. On a `failure`, you must record the failed check names in `ci_failed_checks`.
-- On the §4d.1 SUCCESS path no commit was produced: `head_sha_before == head_sha_after`. Record this iteration's merged `findings` and `deferred` as on other paths, plus any `addressed` decline notes; omit `addressed` only when it is empty.
+- On the §4d.1 SUCCESS path no commit was produced: `head_sha_before == head_sha_after`. Record this iteration's merged `findings` and `deferred` as on other paths, plus any `addressed` decline notes; omit `addressed` only when it is empty. Record the retained `review_base` for the same comparison.
 - On the §4c `DRY_RUN_COMPLETE` path no commit was produced either, but the synthesized `findings` are recorded (not `[]`) so the terminal metric reports what the panel found; skip the comment disposition/reply step.
 - `adversary` and `adversary_error` are mutually exclusive.
 - An incomplete review records its actual findings, receipts, and errors through the no-commit history path. Omit `human_comments` because it was not dispositioned. The head SHAs are equal and CI is skipped unless it already ran. Skip replies, then exit `REVIEW_INCOMPLETE` through Step 5.
-- CI is **not** waited on here; the only CI wait is in §4d.1 after reviewers approve.
+- CI is **not** waited on here; within iterations the only CI wait is in §4d.1 after reviewers approve. [Pending-summary recovery](docs/step5-summary.md#recover-a-pending-summary) polls CI on its own.
 - When resuming from a state file written by an older version, treat any history entry missing `ci_status` as `"skipped"`, and do not fail or rewrite the file.
 - `panel_selection` is required on every entry (from §4a.1, or `{mode:"full", ...}` when §4a.1 did not run). `forced_full_sweep` defaults to absent/`false`. Write `reviewers_completed` on every entry per [`docs/reviewer-orchestration.md`](docs/reviewer-orchestration.md#completed-reviewer-responses).
 - Run disposition and replies after §4h or on the §4d.1 approval path, and **never** on the §4c `DRY_RUN_COMPLETE` path or the incomplete-review path. The comments-phase set and atomic `ENTRY` plus `COMMENT_UPDATES` append are canonical in [`docs/comment-handling.md`](docs/comment-handling.md).
 
-**Metric write (mandatory).** After `scripts/pr_loop_state.py append-history` succeeds, run:
+**Metric write (mandatory).** After `scripts/pr_loop_state.py append-history` succeeds, set `LOOP_ITERATION` to the returned top-level `.iteration`. Then run:
 
 ```bash
-OWNER=<owner> REPO=<repo> PR_NUMBER=<pr_number> bash "$SKILL_ROOT/scripts/write_iteration_metric.sh"
+LOOP_IDENTITY="$LOOP_IDENTITY" ITERATION="$LOOP_ITERATION" bash "$SKILL_ROOT/scripts/write_iteration_metric.sh"
 ```
 
-The append-history helper has already written the new `history[]` entry and advanced the top-level iteration counter; the metric script reads that updated `<git-dir>/pr-loop/state.json`, constructs the per-iteration record, and pipes it to `scripts/append_metric.py`. If the script exits non-zero, log to stderr and continue: a missing metric record is preferable to losing the iteration. Do not retry.
+The metric script reads the selected unfinished loop and skips the write if its latest iteration has changed. If the script exits non-zero, log to stderr and continue: a missing metric record is preferable to losing the iteration. Do not retry.
 
 ### Step 5: Post final summary comment
 
-Run Step 5 on every terminal status. Before routing, read `dry_run` from the matching unfinished loop state, including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field. With the effective `dry_run=true`, make no PR writes. Report the outcome and any collected findings locally, including partial partitions for an incomplete review. On a dry-run `SCOPE_SPLIT_RECOMMENDED` exit, report the saved split recommendation and remaining work from `pr_scope` in the session. With the effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one. `SETUP_ERROR` and `REVIEW_INCOMPLETE` print the failed operation locally. `DRY_RUN_COMPLETE` reports the synthesized partitions in the session.
+Run Step 5 on every terminal status. Before routing, read `dry_run` and summary inputs from the [matching unfinished snapshot](docs/step5-summary.md#terminal-metric-write-mandatory), including on Step 2 exits. Use the invocation value for a fresh run and the normal-run default for legacy state without the field. With the effective `dry_run=true`, make no PR writes. Report the outcome and any collected findings locally, including partial partitions for an incomplete review. On a dry-run `SCOPE_SPLIT_RECOMMENDED` exit, report the saved split recommendation and remaining work from `pr_scope` in the session. With a matching unfinished snapshot and effective `dry_run=false`, post one PR summary comment when the [routing table](docs/step5-summary.md#terminal-status-routing) calls for one. `SETUP_ERROR` and `REVIEW_INCOMPLETE` print the failed operation locally. `DRY_RUN_COMPLETE` reports the synthesized partitions in the session.
 
 **Contract:**
 
-- The comment is identified by the HTML marker `<!-- pr-review-loop-summary -->` on its first line. Update the existing one across iterations; never post multiple summary comments.
+- Put `<!-- pr-review-loop-summary -->` alone on the first line of the authenticated account's summary. Update that account's existing summary across runs.
 - The visible body must not claim attribution (no tool name, no "generated by", no "automated review", no signatures, no skill name, no persona names as tool identifiers, no internal status codes). Write it as a neutral review summary of what was checked, found, and addressed.
 - The summary lists the latest inline-comment ledger dispositions and acknowledges issue/review-level comments; reply and baseline mechanics live in [`docs/comment-handling.md`](docs/comment-handling.md).
 - Use the [routing table](docs/step5-summary.md#terminal-status-routing) to select the template.
 - Suggestion and nit bullets come from `scripts/collect_open_findings.py` (this iteration's partitions plus `history[]`), not from the last iteration alone: a delta-gated skip would otherwise drop an earlier one. Rule: [`docs/step5-summary.md`](docs/step5-summary.md#carrying-open-suggestions-and-nits).
-- Write the terminal metric only for a matching unfinished loop, after posting the summary or before returning on a local-only exit. It marks the loop completed. Log failures to stderr and continue. The invocation lives in [`docs/step5-summary.md`](docs/step5-summary.md#terminal-metric-write-mandatory).
+- Use the [terminal helper](docs/step5-summary.md#terminal-metric-write-mandatory) to publish and complete a matching loop. On local-only exits it records completion without contacting GitHub. Keep an unconfirmed publication pending for the next invocation.
 - **Never auto-merge.** Merge is always a human action.
 
 See [`docs/step5-summary.md`](docs/step5-summary.md) for the routing table, the per-template prose, the promoted-item provenance suffix rules, and the full rules list.
@@ -340,7 +361,7 @@ The **PR-scope gate** lives in `gates/pr-scope.md` and runs in Step 3.5. See the
 ## Safety rails (non-negotiable)
 
 - Operates in-place in the user's current repo; refuses if `origin` doesn't match the PR's `owner/repo`
-- Refuses to run with any uncommitted or staged changes in the working tree
+- Requires a clean working tree for setup and ordinary iteration resume. Pending-summary recovery applies its own checkout checks.
 - Never push to a protected branch (the Step 1 list; `scripts/safe_push.sh` refuses it)
 - Never force-push, amend, or use `--no-verify`
 - Abort if remote head changed externally between fetch and push

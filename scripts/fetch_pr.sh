@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # fetch_pr.sh: prepare the CURRENT repo to work on a PR.
-# Usage: fetch_pr.sh <owner> <repo> <pr_number>
+# Usage: LOOP_IDENTITY=<selection> fetch_pr.sh <owner> <repo> <pr_number>
+# Bound resumes also require the retained LOOP_ITERATION.
 #
 # Behavior:
-#   - Must be run inside a clean git working tree.
+#   - Fresh setup and iteration resume require a clean working tree.
 #   - Verifies `origin` remote matches <owner>/<repo>.
 #   - fresh runs check out the pr head branch; unfinished resumes never switch or pull.
-#   - Fails if there are any uncommitted, staged, or untracked-and-not-gitignored changes.
+#   - Pending summaries go to recovery before checking the working tree or heads.
 # Does NOT clone anywhere. Does NOT use /tmp/.
 #
 # Exits:
@@ -20,11 +21,20 @@
 #   12: EXTERNAL_PUSH on unsafe resume
 #   13: MAX_ITERATIONS on exhausted resume
 #   14: SCOPE_SPLIT_RECOMMENDED on recorded scope abort
+#   15: the selected loop changed or an iteration writer already holds it
+#   16: selected loop has a pending PR summary
 
 set -euo pipefail
+# gh formats JSON for a terminal when either is set, which breaks parsing.
+unset GH_FORCE_TTY CLICOLOR_FORCE
 
 if [[ $# -ne 3 ]]; then
   echo "Usage: $0 <owner> <repo> <pr_number>" >&2
+  exit 2
+fi
+
+if [[ -z "${LOOP_IDENTITY+x}" ]]; then
+  echo "fetch_pr: LOOP_IDENTITY is required. Reload the skill or restart the host." >&2
   exit 2
 fi
 
@@ -59,6 +69,8 @@ if ! git rev-parse --is-inside-work-tree >/dev/null; then
 fi
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=scripts/_git_remote_ref.sh
+source "${HERE}/_git_remote_ref.sh"
 cd "$(git rev-parse --show-toplevel)"
 
 ORIGIN_URL=$(git remote get-url origin) || exit 4
@@ -68,38 +80,43 @@ if [[ -z "$ORIGIN_URL" ]]; then
 fi
 
 EXPECTED_SLUG="${OWNER}/${REPO}"
-ORIGIN_PATH=""
-GITHUB_URL_PATTERN='^(https?|ssh|git|git\+ssh|ssh\+git)://([^/@?#]+@)?github\.com/(.+)$'
-# match the authority first; a suffix also accepts foreign hosts and paths.
-if [[ "$ORIGIN_URL" == git@github.com:* ]]; then
-  ORIGIN_PATH="${ORIGIN_URL#git@github.com:}"
-elif [[ "$ORIGIN_URL" =~ $GITHUB_URL_PATTERN ]]; then
-  ORIGIN_PATH="${BASH_REMATCH[3]}"
-fi
-if [[ "${ORIGIN_PATH%.git}" != "$EXPECTED_SLUG" ]]; then
-  echo "ERROR: origin remote ($ORIGIN_URL) does not match PR repo ($EXPECTED_SLUG)." >&2
+if ! github_origin_matches "$ORIGIN_URL" "$EXPECTED_SLUG"; then
+  echo "ERROR: origin remote does not match PR repo ($EXPECTED_SLUG)." >&2
   echo "Run this from a checkout of ${EXPECTED_SLUG}." >&2
   exit 5
 fi
 
-STATE_FILE="$(git rev-parse --git-dir)/pr-loop/state.json"
-RESUMING=false
-if [[ -f "$STATE_FILE" ]]; then
-  COMPLETED=$(python3 "${HERE}/pr_loop_state.py" completion-marker --state "$STATE_FILE") || exit 8
-  # a completed loop's state blocks nothing, whichever pr it was for: state_init.sh replaces it.
-  if [[ "$COMPLETED" == false ]]; then
-    if ! jq -e --arg owner "$OWNER" --arg repo "$REPO" --arg pr "$PR" '
-      .owner == $owner and .repo == $repo and (.pr_number | tostring) == $pr
-    ' "$STATE_FILE" >/dev/null; then
-      echo "error: invalid state, or an unfinished loop for a different pr: $STATE_FILE" >&2
-      exit 8
-    fi
-    if ! jq -e '.head_branch | type == "string" and length > 0' "$STATE_FILE" >/dev/null; then
-      echo "error: state has no recorded head branch" >&2
-      exit 8
-    fi
-    RESUMING=true
+GIT_DIR=$(git rev-parse --git-dir)
+ITERATION_FLAG=()
+if [[ "$LOOP_IDENTITY" != null && -n "${LOOP_ITERATION:-}" ]]; then
+  ITERATION_FLAG=(--iteration "$LOOP_ITERATION")
+fi
+SELECTION=$(python3 "${HERE}/pr_loop_state.py" select-loop \
+  --state "${GIT_DIR}/pr-loop/state.json" --owner "$OWNER" --repo "$REPO" --pr-number "$PR" \
+  ${ITERATION_FLAG[@]+"${ITERATION_FLAG[@]}"}) || {
+  result=$?
+  if [[ "$result" == 15 ]]; then
+    exit 15
   fi
+  exit 8
+}
+IDENTITY=$(jq -c '.identity' <<<"$SELECTION")
+echo "Loop identity: $IDENTITY"
+RESUMING=false
+if [[ "$IDENTITY" != null ]]; then
+  echo "Loop iteration: $(jq -r '.iteration' <<<"$SELECTION")"
+  if jq -e '.state.pending_summary != null' <<<"$SELECTION" >/dev/null; then
+    exit 16
+  fi
+  if jq -e '.state.iteration_reservation != null' <<<"$SELECTION" >/dev/null; then
+    echo "fetch_pr: an invocation owns the selected iteration" >&2
+    exit 15
+  fi
+  if ! RECORDED_BRANCH=$(jq -er '.state.head_branch | select(type == "string" and length > 0)' <<<"$SELECTION"); then
+    echo "error: state has no recorded head branch" >&2
+    exit 8
+  fi
+  RESUMING=true
 fi
 
 if ! git diff --quiet ||
@@ -117,17 +134,20 @@ fi
 
 if [[ "$RESUMING" == true ]]; then
   # validate before checkout or pull can hide a moved head.
-  if [[ "$(git rev-parse --abbrev-ref HEAD)" != "$(jq -r '.head_branch' "$STATE_FILE")" ]]; then
+  if [[ "$(git branch --show-current)" != "$RECORDED_BRANCH" ]]; then
     echo "EXTERNAL_PUSH: current branch differs from the recorded head branch" >&2
     exit 12
   fi
-  REMOTE_HEAD=""
-  if git fetch origin "refs/pull/${PR}/head" --quiet; then
-    REMOTE_HEAD=$(git rev-parse --verify FETCH_HEAD 2>/dev/null || true)
-  fi
+  REMOTE_HEAD=$(remote_ref_sha origin "refs/pull/${PR}/head") || REMOTE_HEAD=""
   DECISION=$(python3 "${HERE}/pr_loop_state.py" resume-decision \
-    --state "$STATE_FILE" --current-head "$(git rev-parse HEAD)" \
-    --remote-head "$REMOTE_HEAD") || exit 8
+    --live-state "${GIT_DIR}/pr-loop/state.json" \
+    --current-head "$(git rev-parse HEAD)" --remote-head "$REMOTE_HEAD" <<<"$SELECTION") || {
+    result=$?
+    if [[ "$result" == 15 || "$result" == 16 ]]; then
+      exit "$result"
+    fi
+    exit 8
+  }
   TERMINAL_STATUS=$(jq -r '.terminal_status // empty' <<<"$DECISION")
   if [[ -n "$TERMINAL_STATUS" ]]; then
     echo "$TERMINAL_STATUS: $(jq -r '.reason' <<<"$DECISION")" >&2
@@ -147,24 +167,24 @@ fi
 PR_META=$(gh pr view "$PR" --repo "${OWNER}/${REPO}" --json headRefName,baseRefName --jq '[.headRefName, .baseRefName] | @tsv')
 IFS=$'\t' read -r HEAD_BRANCH BASE_BRANCH <<<"$PR_META"
 
-CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
-
 if [[ "$RESUMING" == true ]]; then
+  CURRENT_BRANCH=$(git branch --show-current)
   if [[ "$CURRENT_BRANCH" != "$HEAD_BRANCH" ]]; then
     echo "EXTERNAL_PUSH: pr head branch differs from the recorded head branch" >&2
     exit 12
   fi
   echo "resuming '$CURRENT_BRANCH' at its recorded head"
   echo "next iteration: $(jq -r '.next_iteration' <<<"$DECISION")"
-elif [[ "$CURRENT_BRANCH" != "$HEAD_BRANCH" ]]; then
-  echo "Switching from '$CURRENT_BRANCH' to '$HEAD_BRANCH'..."
-  gh pr checkout "$PR" --repo "${OWNER}/${REPO}"
+  if [[ $(jq -r '.force_full_panel // false' <<<"$DECISION") == true ]]; then
+    echo "Force full panel: true"
+  fi
 else
-  echo "Already on '$HEAD_BRANCH'; fast-forwarding from origin..."
-  git pull --ff-only origin "$HEAD_BRANCH"
+  python3 "${HERE}/pr_loop_state.py" checkout-fresh-loop \
+    --state "${GIT_DIR}/pr-loop/state.json" --repository "${OWNER}/${REPO}" \
+    --pr-number "$PR" --head-branch "$HEAD_BRANCH"
 fi
 
-git fetch origin "$BASE_BRANCH:refs/remotes/origin/${BASE_BRANCH}" --quiet
+git fetch origin "refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" --quiet
 
 echo "Ready in: $(git rev-parse --show-toplevel)"
 echo "Head branch: $HEAD_BRANCH"

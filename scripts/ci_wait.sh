@@ -17,9 +17,11 @@
 #   5 — `gh` call failed (non-empty stderr); see message on stderr
 #
 # Writes JSON of the final check list (or error summary) to
-# <git-dir>/pr-loop/last_ci_status.json when run inside a git repo.
+# CI_SNAPSHOT when set, otherwise <git-dir>/pr-loop/last_ci_status.json in a repo.
 
 set -euo pipefail
+# gh formats JSON for a terminal when either is set, which breaks parsing.
+unset GH_FORCE_TTY CLICOLOR_FORCE
 
 REPO_FLAG=()
 if [[ "${1:-}" == "--repo" ]]; then
@@ -46,10 +48,12 @@ START=$(date +%s)
 COMMAND_ERR=$(mktemp) || exit 3
 trap 'rm -f "$COMMAND_ERR"' EXIT
 
-SUMMARY_FILE=""
+SUMMARY_FILE="${CI_SNAPSHOT:-}"
 if CHECK_GIT_DIR=$(git rev-parse --git-dir 2>"$COMMAND_ERR"); then
-  mkdir -p "${CHECK_GIT_DIR}/pr-loop" || exit 3
-  SUMMARY_FILE="${CHECK_GIT_DIR}/pr-loop/last_ci_status.json"
+  if [[ -z "$SUMMARY_FILE" ]]; then
+    mkdir -p "${CHECK_GIT_DIR}/pr-loop" || exit 3
+    SUMMARY_FILE="${CHECK_GIT_DIR}/pr-loop/last_ci_status.json"
+  fi
 elif [[ ${#REPO_FLAG[@]} -eq 0 ]]; then
   cat "$COMMAND_ERR" >&2 || exit 3
   echo "ERROR: not inside a git repository and no --repo given." >&2
@@ -97,14 +101,15 @@ while true; do
     | [
         length,
         (map(select(. == "pending")) | length),
-        (map(select(. == "fail" or . == "cancel")) | length)
+        (map(select(. == "fail" or . == "cancel")) | length),
+        (map(select(. == "pass")) | length)
       ]
     | @tsv
   ' <<<"$RAW") || {
     cat "$COMMAND_ERR" >&2 || true
     exit 3
   }
-  IFS=$'\t' read -r TOTAL PENDING FAILED <<<"$COUNTS"
+  IFS=$'\t' read -r TOTAL PENDING FAILED PASSED <<<"$COUNTS"
 
   if ((TOTAL == 0)); then
     empty_polls=$((empty_polls + 1))
@@ -134,7 +139,11 @@ while true; do
 
   if ((PENDING == 0)); then
     write_summary "$RAW"
-    echo "CI concluded: all checks passed."
+    if ((PASSED == 0)); then
+      echo "CI concluded: all checks were skipped."
+    else
+      echo "CI concluded: checks passed."
+    fi
     exit 0
   fi
 

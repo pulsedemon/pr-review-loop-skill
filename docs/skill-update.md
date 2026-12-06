@@ -22,6 +22,27 @@ start of Step 1**, before touching the user's PR checkout. The script fast-forwa
 the **skill install directory** (the git clone that `install.sh` symlinks into
 `~/.cursor/skills/pr-review-loop`, etc.), not the target repo.
 
+After a successful fast-forward, reload `SKILL.md` and its linked workflow
+before invoking a helper in the target repository. If the host caches its
+workflow, stop the current invocation and restart the host. A helper that
+reports a missing `LOOP_IDENTITY` needs the matching workflow.
+
+## First upgrade to loop identities
+
+Before updating, pin the old install or disable startup sync. Finish or
+stop all old runs across every checkout served by that install, including
+writers from separate host copies that can operate on the same checkouts.
+Wait for any commands those runs already started to exit. Update the
+install and refresh any affected copies. Reload or restart the hosts
+before restoring automatic sync or resuming saved state. Existing unfinished
+state can resume with the new workflow.
+
+Apply the same procedure when first upgrading to guarded summary publication.
+Let old Step 5 writes reach a confirmed outcome. If an old publisher stops
+with a request outstanding, hold the affected PR until there is evidence of
+that specific write or its definitive rejection. A pre-existing body match or
+an exited local command is insufficient to settle the request.
+
 ## Contract
 
 - **Best-effort:** sync failures never produce `SETUP_ERROR` and never block
@@ -74,8 +95,7 @@ re-run the installer.
 Sync runs on **fresh starts and mid-loop resumes**. Pulling mid-resume can
 change persona prompts or synthesis behavior while `<git-dir>/pr-loop/state.json`
 was written by an older skill version. That is an intentional tradeoff for
-staying current. If behavior diverges unexpectedly, delete
-`<git-dir>/pr-loop/state.json` and restart the loop.
+staying current. Use the matching workflow and helpers when resuming the saved state.
 
 ## Contributors
 

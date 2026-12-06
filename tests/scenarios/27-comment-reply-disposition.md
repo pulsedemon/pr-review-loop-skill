@@ -26,7 +26,8 @@ the lifecycle contract lives in
    edited root, reply, issue, and review bodies, changed review state, and an
    externally reopened thread receive the same treatment.
 3. unchanged content, response ordering, fetch timestamps, line movement,
-   resolution alone, and loop-marker activity do not restart review. a
+   resolution alone, and the first appearance or unchanged replay of an owned
+   loop artifact do not restart review. a
    reply-created verified review artifact on the final iteration does not
    restart review, while changed feedback at the iteration cap returns
    `MAX_ITERATIONS`.
@@ -34,7 +35,7 @@ the lifecycle contract lives in
    updating the owned reply. record the exact PATCH endpoint, reply id, full body,
    and pushed SHA. one marker reply remains.
 5. exercise POST for a root with no marker, PATCH for a changed owned body, and
-   no mutation for an identical body. foreign or duplicate markers stop writes.
+   no mutation for an identical body. duplicate owned markers stop writes.
 6. defer a root in iteration 1, then make a responsive code change in iteration 2
    with unchanged discussion text. §4i selects that ledgered root, rejects an
    omitted fresh receipt, and updates its reply and ledger to addressed. a code
@@ -43,9 +44,10 @@ the lifecycle contract lives in
    deferral. failed fetch, scan, or reply operations return `REVIEW_INCOMPLETE`
    without advancing the ledger or reviewed snapshot or posting a final comment.
 8. interrupt after a successful POST reply and its associated empty
-   `COMMENTED` review but before history append. the old snapshot remains;
-   resume stays on the same pending iteration, replay reuses the exact reply
-   without another POST or review, and then records the successful disposition.
+   `COMMENTED` review but before history append. follow the
+   [abandoned reservation procedure](../../docs/resume.md#iteration-writes).
+   resume the same pending iteration and check that replay reuses the exact
+   reply without another POST or review, then records the successful disposition.
    an unrecorded push still follows the existing resume refusal.
 9. the ledger, original pre-reply reviewed snapshot, and reply receipt advance
    in one successful append. the final fetch must not replace that snapshot. an

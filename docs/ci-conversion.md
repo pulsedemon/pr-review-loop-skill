@@ -5,8 +5,9 @@ This document owns the `ci_wait.sh` exit mapping and the conversion rules that
 
 ## `ci_wait.sh` exit codes (§4d.1)
 
-`scripts/ci_wait.sh` is the only CI wait in the loop; §4d.1 runs it after the
-reviewer panel approves. Map its exit code as follows:
+`scripts/ci_wait.sh` is the only CI wait within iterations; §4d.1 runs it after the
+reviewer panel approves. [Pending-summary recovery](step5-summary.md#recover-a-pending-summary)
+polls CI on its own. Map its exit code as follows:
 
 | Exit | Meaning | §4d.1 action |
 | --- | --- | --- |

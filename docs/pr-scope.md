@@ -7,6 +7,7 @@ This document owns the four-substep mechanics, the verdict-branch table, the non
 Skip entirely if `pr_scope=false`. Otherwise:
 
 - On a **fresh** start, run substeps 1–4 below.
+- On resume, read `pr_scope` from the [locked snapshot of the retained selection](step5-summary.md#terminal-metric-write-mandatory). A stale selection ends locally.
 - On **resume**, skip substeps when `pr_scope.user_decision` in state is `not_prompted`, `declined_agent`, `agent_failed`, or `continue` (honor it and proceed to Step 4 even if `<git-dir>/pr-loop/pr-scope.json` is missing after a state-first persist crash). If `user_decision` is missing or empty, re-run substep 2: `plan` with `--existing-pr-scope-json` from the persisted `pr_scope` record (state first, sidecar fallback), `--pr-scope-file-exists` from the sidecar probe, and reuse those counts (not `count_new_loc.sh`). If `user_decision` is `abort`, re-emit `SCOPE_SPLIT_RECOMMENDED` → Step 5.
 
 ## "Non-interactive" definition
@@ -17,7 +18,7 @@ Skip entirely if `pr_scope=false`. Otherwise:
 
 1. **Count new LOC.** Run `bash "$SKILL_ROOT/scripts/count_new_loc.sh" <base_branch>`, capturing stdout (line 1 = `new_loc_total`; lines 2+ = TSV `<added>\t<deleted>\t<path>`) and stderr (`# excluded: <path>` or `# excluded (binary): <path>` per excluded file). Pass `excluded_paths` through to the gate agent in step 3.
 
-2. **Compare to threshold.** Run `python3 "$SKILL_ROOT/scripts/pr_scope_step.py" plan` (fresh: `--count-stdout-file`/`--count-stderr-file`; resume: `--existing-pr-scope-json` from state `pr_scope`, `--pr-scope-file-exists` when sidecar exists), then `persist` so `state.json` and `<git-dir>/pr-loop/pr-scope.json` stay in sync (state first, then pr-scope):
+2. **Compare to threshold.** Run `python3 "$SKILL_ROOT/scripts/pr_scope_step.py" plan` (fresh: `--count-stdout-file`/`--count-stderr-file`; resume: `--existing-pr-scope-json` from state `pr_scope`, `--pr-scope-file-exists` when sidecar exists), then invoke `persist` with the retained `LOOP_IDENTITY` and `LOOP_ITERATION` in its environment so `state.json` and `<git-dir>/pr-loop/pr-scope.json` stay in sync (state first, then pr-scope):
    - `action: "continue"` with `verdict: "under_threshold"` and `user_decision: "not_prompted"` → Step 4 silently (**no prompt**), including resume after crash when `user_decision` is still missing.
    - `action: "prompt"` → step 3 (over threshold, or `pr_scope=true`).
 
@@ -42,5 +43,7 @@ Skip entirely if `pr_scope=false`. Otherwise:
    **Non-interactive default for `request_split`:** abort with terminal status `SCOPE_SPLIT_RECOMMENDED` (the **Abort to split** path).
 
 ## Sidecar persistence contract
+
+Exit 15 from `persist` ends locally when the selection changes, an iteration reservation exists, or a summary is pending.
 
 State is the source of truth. The sidecar at `<git-dir>/pr-loop/pr-scope.json` is a derived mirror used by `scripts/pr_scope_step.py` for fast plan-time inspection without re-parsing `state.json`. Persist order: **state first, then sidecar**, so a crash between writes leaves state authoritative and the sidecar regenerable.
