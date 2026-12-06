@@ -116,8 +116,7 @@ first recompute from the original reviewed `ENTRY`:
 set -eu
 {
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
-  COMMENT_CHECK_INPUT=$(jq -e '{phase:"comments",comments:.human_comments,
-       code_changed:(.head_sha_before != .head_sha_after)}' <<<"$ENTRY")
+  COMMENT_CHECK_INPUT=$(jq -e '{phase:"comments",entry:.}' <<<"$ENTRY")
   LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_RESERVATION="${LOOP_RESERVATION:-}" \
     python3 "$SKILL_ROOT/scripts/check_exit_conditions.py" \
     --state "$LOOP_GIT_DIR/pr-loop/state.json" --selected-iteration "$LOOP_ITERATION" \
@@ -127,7 +126,8 @@ set -eu
 
 Exit 15 ends locally if the selected loop or iteration changed, another invocation holds the
 iteration reservation, or a summary is pending.
-consume only `disposition_root_ids` here. the panel already reviewed this
+the checker decides whether code changed from `entry` with the same rule the
+append uses. consume only `disposition_root_ids` here. the panel already reviewed this
 envelope, so this call does not start another panel. the returned roots include
 every required root missing from the ledger. when code changed, they also
 include every ledgered root still present in the snapshot. this revalidation
