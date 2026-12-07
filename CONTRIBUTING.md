@@ -17,7 +17,7 @@ would: a host LLM reads them as instructions. Before editing, see
 surfaces, and validation command for each common edit, and `CLAUDE.md` for
 the architecture.
 
-The change map and the rest of `docs/` refer to the test suite as
+The change map and the rest of `docs/` write the bats suite as
 `bash tests/run.sh`. The `uv run` prefix shown below is only needed to use
 the uv-managed toolchain; both forms run the same suite.
 
@@ -38,6 +38,10 @@ Run all pre-commit hooks against every file:
 Run the bats test suite:
 
     uv run bash tests/run.sh
+
+Run the pytest suite, which `tests/run.sh` does not collect:
+
+    uv run python -m pytest -q
 
 Skip a hook for a single commit (use sparingly):
 

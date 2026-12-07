@@ -11,8 +11,9 @@ Practical consequence: most "code" here is Markdown that another LLM reads as in
 ## Commands
 
 ```bash
-bash tests/run.sh                 # full bats suite + SKILL.md drift guard (matcher-rule prose lives only in docs/synthesis.md)
+bash tests/run.sh                 # drift guards, then the full bats suite
 bats tests/bats/<file>.bats       # single test file
+python -m pytest -q               # pytest suite; tests/run.sh does not run it
 ruff check . && ruff format --check .   # Python lint/format (scripts/*.py, target py312, line length 100)
 python scripts/validate_metadata.py     # checks SKILL.md frontmatter (name/version/description + semver) and that templates/state.schema.json is valid JSON Schema
 scripts/regen.sh         # regenerate persona-derived surfaces (cog + regen_schema_enum.py)
