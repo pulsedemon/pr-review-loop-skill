@@ -151,14 +151,17 @@ LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/check_exit_condition
 
   ```bash
   set -euo pipefail
-  REVIEW_BASE=$(python3 "$SKILL_ROOT/scripts/pr_refs.py" <owner> <repo> <pr_number> | jq -ce .base)
-  BASE_BRANCH=$(jq -r .branch <<<"$REVIEW_BASE")
-  BASE_SHA=$(jq -r .sha <<<"$REVIEW_BASE")
-  git fetch origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" --quiet
-  git cat-file -e "$BASE_SHA^{commit}" || { echo "base $BASE_SHA is not available locally" >&2; exit 1; }
+  {
+    REVIEW_REFS=$(python3 "$SKILL_ROOT/scripts/pr_refs.py" <owner> <repo> <pr_number>)
+    REVIEW_BASE=$(jq -ce .base <<<"$REVIEW_REFS")
+    BASE_BRANCH=$(jq -r .branch <<<"$REVIEW_BASE")
+    BASE_SHA=$(jq -r .sha <<<"$REVIEW_BASE")
+    git fetch origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" --quiet
+    git cat-file -e "$BASE_SHA^{commit}" || { echo "base $BASE_SHA is not available locally" >&2; exit 1; }
+  } 2> "$REVIEW_BASE_DIAGNOSTIC"
   ```
 
-  A failed lookup exits `SETUP_ERROR` with its diagnostic before any reviewer runs.
+  Set `REVIEW_BASE_DIAGNOSTIC` to a private temporary file. A failed lookup exits `SETUP_ERROR` before any reviewer runs, passing the captured diagnostic and exit code to Step 5.
 
   Retain `REVIEW_BASE` as `review_base: {branch, sha}`.
 - Diff and changed files: use `git diff <base-sha>...<head-sha>` with both retained SHAs, adding `--name-only` for the file list.
