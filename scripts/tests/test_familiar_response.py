@@ -69,6 +69,15 @@ def test_trailing_witch_lines():
     assert last_object(suspended) == REVIEW
 
 
+def test_reply_kept_when_witch_fails_to_deliver_report():
+    failed = (
+        "\n\nFamiliar reporting failed: Coordination result unknown. Query peers before "
+        "doing work. The host did not reply before the deadline.\n"
+    )
+    assert last_object(REVIEW_TEXT + failed) == REVIEW
+    assert last_object(f"```json\n{REVIEW_TEXT}\n```{failed}") == REVIEW
+
+
 def test_pretty_printed():
     assert last_object("done.\n" + json.dumps(REVIEW, indent=2)) == REVIEW
 
