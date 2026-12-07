@@ -51,6 +51,14 @@ read_markdown_links() {
   python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" links "$@"
 }
 
+# echo the absolute path of each reviewer file in a personas_manifest.py list.
+reviewer_manifest_paths() {
+  local f
+  while read -r f; do
+    printf '%s\n' "${REPO_ROOT}/reviewers/${f}"
+  done < <(python3 "${SCRIPTS}/personas_manifest.py" --list "$1")
+}
+
 # resolve the first active link in the requested section, or in the whole file.
 resolve_markdown_link() {
   local source="$1" basename="$2" heading="${3:-}" index="${4:-}"
