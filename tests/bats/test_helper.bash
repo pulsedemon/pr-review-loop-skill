@@ -64,6 +64,14 @@ resolve_markdown_link() {
   fi
 }
 
+# isolate a fixture repo from the user's global git config. an inherited
+# commit.gpgsign=true would block every fixture commit.
+git_test_config() {
+  git -C "$1" config user.email "test@example.com"
+  git -C "$1" config user.name "test"
+  git -C "$1" config commit.gpgsign false
+}
+
 # Create a fresh temp git repo under BATS_TEST_TMPDIR/repo and cd into it.
 # Initializes an empty commit on branch "main" so HEAD is valid.
 make_tmp_repo() {
@@ -71,11 +79,7 @@ make_tmp_repo() {
   mkdir -p "$dir"
   cd "$dir" || return 1
   git init -q -b main
-  git config user.email "test@example.com"
-  git config user.name "test"
-  # isolate from the user's global signing config; an inherited
-  # commit.gpgsign=true would block the empty bootstrap commit below.
-  git config commit.gpgsign false
+  git_test_config .
   git config tag.gpgsign false
   git commit -q --allow-empty -m "init"
 }
@@ -126,9 +130,7 @@ copy_skill_tree() {
   rsync -a "${excludes[@]}" "${REPO_ROOT}/" "${dest}/"
   if ((with_git == 1)); then
     git -C "$dest" init -q
-    git -C "$dest" config user.email "test@example.com"
-    git -C "$dest" config user.name "test"
-    git -C "$dest" config commit.gpgsign false
+    git_test_config "$dest"
     git -C "$dest" add -A
     git -C "$dest" commit -q -m "snapshot" >/dev/null
   fi
