@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# run_local_validation.sh: detect repo stack and run its standard validation suite.
+# run_local_validation.sh: detect repo stack and run its static checks (lint,
+# typecheck, vet). It runs no tests; §4f runs the tests covering the change per
+# docs/local-validation.md.
 #
 # Usage:
 #   run_local_validation.sh
 #
 # Exits:
-#   0  - all detected validators passed (or nothing to run for a recognized stack)
+#   0  - all detected validators passed (or nothing to run for a recognized stack;
+#        a "# skip: <stack>: no static checks to run" line says so)
 #   1  - harness/setup error: cwd not a repo, internal error, or a stack was
-#        detected (e.g. package.json, go.mod, Cargo.toml, Gemfile, pyproject.toml)
-#        but the required toolchain is not on PATH. Treated as SETUP_ERROR by
-#        the caller: a false-green is worse than a clear failure.
+#        detected (package.json, go.mod, Cargo.toml, Gemfile) but its toolchain
+#        is not on PATH. Treated as SETUP_ERROR by the caller: a false-green is
+#        worse than a clear failure.
 #   2  - no recognized stack (treat as soft pass; skill should log and continue)
 #   3  - a validator failed; tail of its output is on stderr, all of it in the
 #        output file
@@ -46,25 +49,17 @@ fi
 
 # Capture combined stdout+stderr of a command and echo a one-line pass/fail
 # marker to stderr. On failure, append the whole output to OUTPUT_FILE and tail
-# its last 50 lines to stderr. Returns the command's exit code (or 0 if the code
-# is listed in RUN_CHECK_OK_RCS, a space-separated list of additional "OK" exit
-# codes, e.g. pytest's 5 = "no tests collected").
+# its last 50 lines to stderr. Returns the command's exit code.
 run_check() {
   local desc="$1"
   shift
-  local out rc ok_rc
+  local out rc
   out=$("$@" 2>&1)
   rc=$?
   if [[ "$rc" -eq 0 ]]; then
     echo "# pass: $desc" >&2
     return 0
   fi
-  for ok_rc in ${RUN_CHECK_OK_RCS:-}; do
-    if [[ "$rc" -eq "$ok_rc" ]]; then
-      echo "# skip: $desc (exit $rc)" >&2
-      return 0
-    fi
-  done
   if ! printf '# fail: %s (exit %s)\n%s\n# end fail: %s\n' "$desc" "$rc" "$out" "$desc" >>"$OUTPUT_FILE"; then
     echo "# setup-error: cannot write $OUTPUT_FILE" >&2
     exit 1
@@ -144,7 +139,6 @@ if [[ -f package.json ]]; then
       run_check "$PM run $script" "$PM" run --if-present "$script" || note_fail "$PM run $script"
     fi
   }
-  run_node_script test
   run_node_script lint
   run_node_script typecheck
 fi
@@ -155,15 +149,6 @@ if [[ -f pyproject.toml || -f setup.py || -f setup.cfg ]]; then
   echo "# stack: python" >&2
   PY_RAN=0
   PY_REASONS=()
-  if command -v pytest >/dev/null 2>&1; then
-    PY_RAN=1
-    # pytest exit 5 = "no tests collected". Happens when a repo has
-    # pyproject.toml only for tooling config (e.g. ruff) and tests live
-    # elsewhere (bats, etc). Treat as pass, not regression.
-    RUN_CHECK_OK_RCS=5 run_check "pytest" pytest -q || note_fail "pytest"
-  else
-    PY_REASONS+=("pytest not on PATH")
-  fi
   if command -v ruff >/dev/null 2>&1; then
     PY_RAN=1
     run_check "ruff check" ruff check . || note_fail "ruff check"
@@ -185,8 +170,7 @@ if [[ -f pyproject.toml || -f setup.py || -f setup.cfg ]]; then
     PY_REASONS+=("mypy not on PATH")
   fi
   if [[ "$PY_RAN" -eq 0 ]]; then
-    echo "# setup-error: no runnable Python validators (${PY_REASONS[*]+"${PY_REASONS[*]}"})" >&2
-    exit 1
+    echo "# skip: python: no static checks to run (${PY_REASONS[*]+"${PY_REASONS[*]}"})" >&2
   fi
 fi
 
@@ -198,7 +182,6 @@ if [[ -f go.mod ]]; then
     echo "# setup-error: go.mod present but go not on PATH" >&2
     exit 1
   fi
-  run_check "go test ./..." go test ./... || note_fail "go test"
   run_check "go vet ./..." go vet ./... || note_fail "go vet"
 fi
 
@@ -210,9 +193,10 @@ if [[ -f Cargo.toml ]]; then
     echo "# setup-error: Cargo.toml present but cargo not on PATH" >&2
     exit 1
   fi
-  run_check "cargo test" cargo test --quiet || note_fail "cargo test"
   if cargo clippy --help >/dev/null 2>&1; then
     run_check "cargo clippy" cargo clippy --no-deps -- -D warnings || note_fail "cargo clippy"
+  else
+    run_check "cargo check" cargo check --all-targets --quiet || note_fail "cargo check"
   fi
 fi
 
@@ -224,11 +208,10 @@ if [[ -f Gemfile ]]; then
     echo "# setup-error: Gemfile present but bundle not on PATH" >&2
     exit 1
   fi
-  if [[ -d spec ]]; then
-    run_check "bundle exec rspec" bundle exec rspec || note_fail "rspec"
-  fi
   if [[ -f .rubocop.yml ]]; then
     run_check "bundle exec rubocop" bundle exec rubocop || note_fail "rubocop"
+  else
+    echo "# skip: ruby: no static checks to run (no .rubocop.yml)" >&2
   fi
 fi
 

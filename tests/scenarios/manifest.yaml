@@ -213,7 +213,8 @@ scenarios:
     file: 33-local-validation-recovery.md
     title: Recover a local validation failure
     tier: manual_validated
-    reason: Dated host runs record the validation results and Git heads for each recovery outcome.
+    reason: Dated host runs record the helper and covering-test results, which test files ran and Git heads
+      for each recovery outcome.
   - number: 34
     file: 34-readability-preexisting-size.md
     title: Readability blocks only on size the PR introduces
