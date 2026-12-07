@@ -2,8 +2,10 @@
 """Print the response object from a Witch familiar report as JSON.
 
 The response is the last JSON object that is followed only by blank lines,
-Witch's `Permission denied:` lines or its `This run was suspended for ` note, and
-either starts a line outside a code fence or is the only content of a code fence.
+Witch's `Permission denied:` lines, its `This run was suspended for ` note or its
+`Familiar reporting failed: ` line, and either starts a line outside a code fence or
+is the only content of a code fence. Witch appends the last one when it fails to
+deliver the report to its host, which leaves a reply already written intact.
 Exits 1 when no object qualifies. The object is printed as decoded, never repaired.
 Contract: docs/model-overrides.md#witch.
 """
@@ -14,7 +16,11 @@ import sys
 from pathlib import Path
 
 FENCE = "```"
-WITCH_TRAILERS = ("Permission denied:", "This run was suspended for ")
+WITCH_TRAILERS = (
+    "Permission denied:",
+    "This run was suspended for ",
+    "Familiar reporting failed: ",
+)
 
 
 def _trailer_only(text: str) -> bool:
