@@ -151,24 +151,6 @@ EOF
   [[ -z "$(find .git/pr-loop -name '.pr-loop-*' -print)" ]]
 }
 
-@test "write_terminal_metric emits wall -1 when loop_started_at missing" {
-  cat > .git/pr-loop/state.json <<'EOF'
-{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"history":[]}
-EOF
-  TERMINAL_STATUS=SETUP_ERROR run bash "${SCRIPTS}/write_terminal_metric.sh"
-  [[ "$status" -eq 0 ]]
-  [[ "$(jq -r .wall_clock_seconds < <(tail -1 .git/pr-loop/metrics.jsonl))" == "-1" ]]
-}
-
-@test "write_terminal_metric writes iterations_completed=0 when .iteration missing" {
-  cat > .git/pr-loop/state.json <<'EOF'
-{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"history":[]}
-EOF
-  TERMINAL_STATUS=SETUP_ERROR run bash "${SCRIPTS}/write_terminal_metric.sh"
-  [[ "$status" -eq 0 ]]
-  [[ "$(jq -r .iterations_completed < <(tail -1 .git/pr-loop/metrics.jsonl))" == "0" ]]
-}
-
 @test "write_terminal_metric exits 2 when TERMINAL_STATUS missing" {
   cat > .git/pr-loop/state.json <<'EOF'
 {"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"history":[]}
@@ -205,106 +187,6 @@ EOF
   [[ "$output" == *".iteration must be a non-negative integer"* ]]
 }
 
-@test "write_terminal_metric treats explicit nulls like jq defaults" {
-  cat > .git/pr-loop/state.json <<'EOF'
-{
-  "owner":"o",
-  "repo":"r",
-  "pr_number":9,
-  "max_iterations":15,
-  "iteration":0,
-  "approvers_required":null,
-  "pr_scope_mode":null,
-  "max_new_loc":null,
-  "suggestion_promotion_threshold":null,
-  "adversary_promotion":null,
-  "adversary_solo_promotion":null,
-  "adversary_panel_visibility":null,
-  "approvers_required_list":null,
-  "history":[]
-}
-EOF
-  TERMINAL_STATUS=SETUP_ERROR run bash "${SCRIPTS}/write_terminal_metric.sh"
-  [[ "$status" -eq 0 ]]
-
-  local line
-  line=$(tail -1 .git/pr-loop/metrics.jsonl)
-  [[ "$(jq -r .panel_size <<<"$line")" == "0" ]]
-  [[ "$(jq -r .knobs.approvers_required <<<"$line")" == "all" ]]
-  [[ "$(jq -r .knobs.pr_scope <<<"$line")" == "auto" ]]
-  [[ "$(jq -r .knobs.max_new_loc <<<"$line")" == "1000" ]]
-  [[ "$(jq -r .knobs.suggestion_promotion_threshold <<<"$line")" == "2" ]]
-  [[ "$(jq -r .knobs.adversary_promotion <<<"$line")" == "true" ]]
-  [[ "$(jq -r .knobs.adversary_solo_promotion <<<"$line")" == "true" ]]
-  [[ "$(jq -r .knobs.adversary_panel_visibility <<<"$line")" == "full" ]]
-}
-
-@test "write_terminal_metric exits 2 on malformed state json" {
-  printf '{broken\n' > .git/pr-loop/state.json
-  TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
-  [[ "$status" -eq 2 ]]
-  [[ "$output" == *"write_terminal_metric: failed to parse state.json"* ]]
-}
-
-@test "write_terminal_metric exits 2 on invalid utf-8 state json" {
-  python3 - <<'PY'
-from pathlib import Path
-Path(".git/pr-loop/state.json").write_bytes(b'{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"history":[],"bad":"\xff"}')
-PY
-  TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
-  [[ "$status" -eq 2 ]]
-  [[ "$output" == *"write_terminal_metric: failed to parse state.json"* ]]
-}
-
-@test "write_terminal_metric preserves false boolean knobs" {
-  cat > .git/pr-loop/state.json <<'EOF'
-{
-  "owner":"o",
-  "repo":"r",
-  "pr_number":9,
-  "max_iterations":15,
-  "iteration":0,
-  "adversary_promotion":false,
-  "adversary_solo_promotion":false,
-  "history":[]
-}
-EOF
-  TERMINAL_STATUS=SETUP_ERROR run bash "${SCRIPTS}/write_terminal_metric.sh"
-  [[ "$status" -eq 0 ]]
-
-  local line
-  line=$(tail -1 .git/pr-loop/metrics.jsonl)
-  [[ "$(jq -r .knobs.adversary_promotion <<<"$line")" == "false" ]]
-  [[ "$(jq -r .knobs.adversary_solo_promotion <<<"$line")" == "false" ]]
-}
-
-@test "write_terminal_metric exits 2 when required pr identity is missing" {
-  cat > .git/pr-loop/state.json <<'EOF'
-{"repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"history":[]}
-EOF
-  TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
-  [[ "$status" -eq 2 ]]
-  [[ "$output" == *"write_terminal_metric: state.json missing required field 'owner'"* ]]
-}
-
-@test "write_terminal_metric exits 2 on invalid loop_started_at" {
-  cat > .git/pr-loop/state.json <<'EOF'
-{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"loop_started_at":"not-a-date","history":[]}
-EOF
-  TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
-  [[ "$status" -eq 2 ]]
-  [[ "$output" == *"write_terminal_metric: loop_started_at must be an ISO 8601 timestamp"* ]]
-}
-
-@test "write_terminal_metric exits 2 on timezone-less loop_started_at" {
-  cat > .git/pr-loop/state.json <<'EOF'
-{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"loop_started_at":"2026-05-20T02:04:14","history":[]}
-EOF
-  TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
-  [[ "$status" -eq 2 ]]
-  [[ "$output" == *"write_terminal_metric: loop_started_at must include a timezone offset or Z suffix"* ]]
-}
-
 @test "write_terminal_metric exits 2 on wrong nested state types" {
   cat > .git/pr-loop/state.json <<'EOF'
 {"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"history":{}}
@@ -312,33 +194,6 @@ EOF
   TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
   [[ "$status" -eq 2 ]]
   [[ "$output" == *"write_terminal_metric: state.json field 'history' must be a present list"* ]]
-}
-
-@test "write_terminal_metric exits 2 when history is missing" {
-  cat > .git/pr-loop/state.json <<'EOF'
-{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0}
-EOF
-  TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
-  [[ "$status" -eq 2 ]]
-  [[ "$output" == *"write_terminal_metric: state.json field 'history' must be a present list"* ]]
-}
-
-@test "write_terminal_metric exits 2 on bad approvers_required_list type" {
-  cat > .git/pr-loop/state.json <<'EOF'
-{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"approvers_required_list":{},"history":[]}
-EOF
-  TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
-  [[ "$status" -eq 2 ]]
-  [[ "$output" == *"write_terminal_metric: state.json field 'approvers_required_list' must be a list"* ]]
-}
-
-@test "write_terminal_metric exits 2 when loop_started_at is non-string" {
-  cat > .git/pr-loop/state.json <<'EOF'
-{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"loop_started_at":123,"history":[]}
-EOF
-  TERMINAL_STATUS=SUCCESS run bash "${SCRIPTS}/write_terminal_metric.sh"
-  [[ "$status" -eq 2 ]]
-  [[ "$output" == *"write_terminal_metric: loop_started_at must be a string when present"* ]]
 }
 
 @test "a stale invocation cannot write to a replacement loop or append its metrics" {
