@@ -16,9 +16,13 @@ setup() {
   export SCAN_FAIL="$TMP/scan-fail"
   export POST_FAIL="$TMP/post-fail"
   export PATCH_FAIL="$TMP/patch-fail"
+  export ARGV_LOG="$TMP/argv.log"
+  export REAL_JQ
+  REAL_JQ="$(command -v jq)"
   export GH_FORCE_TTY=1 CLICOLOR_FORCE=1
   printf 'loop-author\n' > "$CURRENT_USER_FILE"
   : > "$MUTATION_LOG"
+  : > "$ARGV_LOG"
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [[{"id":10,"user":{"login":"reviewer"},"body":"root feedback","path":"a.ts","line":1,"pull_request_review_id":77,"created_at":"2026-09-21T10:00:00Z"}]]
 JSON
@@ -26,6 +30,8 @@ JSON
   cat > "$FAKEBIN/gh" <<'GHEOF'
 #!/usr/bin/env bash
 [[ -z "${GH_FORCE_TTY+x}${CLICOLOR_FORCE+x}" ]] || { echo "terminal formatting reached gh" >&2; exit 97; }
+printf 'gh %s\n' "$*" >> "$ARGV_LOG"
+jq() { "$REAL_JQ" "$@"; }
 method=GET
 endpoint=""
 body=""
@@ -33,11 +39,12 @@ while (($#)); do
   case "$1" in
     api) shift ;;
     -X) method="$2"; shift 2 ;;
-    -f)
-      case "$2" in body=*) body="${2#body=}" ;; esac
+    --input)
+      [[ "$2" == - ]] || { echo "unexpected input: $2" >&2; exit 98; }
+      body=$(jq -j .body)
       shift 2
       ;;
-    -F) shift 2 ;;
+    -f|-F) shift 2 ;;
     --jq) shift 2 ;;
     --paginate|--slurp) shift ;;
     *)
@@ -59,6 +66,10 @@ if [[ "$method" == GET && "$endpoint" == "repos/owner/repo/pulls/1/comments" ]];
     mv "$MOVE_REPLY_BODY" "$MOVE_REPLY_BODY.moved"
   fi
   cat "$REMOTE_COMMENTS"
+  if [[ -n "${SWITCH_USER_AFTER_SCAN:-}" ]]; then
+    printf '%s\n' "$SWITCH_USER_AFTER_SCAN" > "$CURRENT_USER_FILE"
+  fi
+  [[ -z "${AUTH_FAIL_AFTER_SCAN:-}" ]] || touch "$AUTH_FAIL"
   exit 0
 fi
 
@@ -105,7 +116,8 @@ if [[ "$method" == POST && "$endpoint" == repos/owner/repo/pulls/1/comments/*/re
       submitted_at:"2026-09-21T10:01:00Z"}]
   ' "$REMOTE_REVIEWS" > "$REMOTE_REVIEWS.next"
   mv "$REMOTE_REVIEWS.next" "$REMOTE_REVIEWS"
-  echo '{"id":999}'
+  if [[ -n "${RECEIPT_OVERRIDE+x}" ]]; then printf '%s' "$RECEIPT_OVERRIDE"; exit 0; fi
+  jq -cn --arg user "$current_user" --arg body "$body" '{id:999,user:{login:$user},body:$body}'
   exit 0
 fi
 
@@ -116,14 +128,20 @@ if [[ "$method" == PATCH && "$endpoint" == repos/owner/repo/pulls/comments/* ]];
     map(map(if .id == $id then .body = $body else . end))
   ' "$REMOTE_COMMENTS" > "$REMOTE_COMMENTS.next"
   mv "$REMOTE_COMMENTS.next" "$REMOTE_COMMENTS"
-  jq -cn --argjson id "$comment_id" '{id:$id}'
+  if [[ -n "${RECEIPT_OVERRIDE+x}" ]]; then printf '%s' "$RECEIPT_OVERRIDE"; exit 0; fi
+  jq -c --argjson id "$comment_id" '[.[][] | select(.id == $id)][0]' "$REMOTE_COMMENTS"
   exit 0
 fi
 
 echo "unmocked: $method $endpoint" >&2
 exit 99
 GHEOF
-  chmod +x "$FAKEBIN/gh"
+  cat > "$FAKEBIN/jq" <<'JQEOF'
+#!/usr/bin/env bash
+printf 'jq %s\n' "$*" >> "$ARGV_LOG"
+exec "$REAL_JQ" "$@"
+JQEOF
+  chmod +x "$FAKEBIN/gh" "$FAKEBIN/jq"
   export PATH="$FAKEBIN:$PATH"
   SCRIPT="${SCRIPTS}/reply_pr_comments.sh"
   BODY="$TMP/body.md"
@@ -461,6 +479,82 @@ JSON
   jq -e -s 'length == 1 and .[0].method == "POST"' "$MUTATION_LOG"
   jq -e '[.[][] | select((.body // "") | startswith("<!-- pr-review-loop-reply -->"))] | length == 0' \
     "$REMOTE_COMMENTS"
+}
+
+@test "reply text reaches no gh or jq argument when posting, updating or reusing" {
+  printf '<!-- pr-review-loop-reply -->\nfirst-argv-probe\n' > "$BODY"
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 0 ]
+  printf '<!-- pr-review-loop-reply -->\nsecond-argv-probe\n' > "$BODY"
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 0 ]
+  run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 0 ]
+
+  grep -q '^jq ' "$ARGV_LOG"
+  [ "$(grep -c 'argv-probe' "$ARGV_LOG")" -eq 0 ]
+  jq -s -e 'map(.method) == ["POST","PATCH"]' "$MUTATION_LOG"
+  jq -e '.[][] | select(.id == 999) | .body == "<!-- pr-review-loop-reply -->\nsecond-argv-probe"' \
+    "$REMOTE_COMMENTS"
+}
+
+@test "an account switched after the scan exits 1 before posting or patching" {
+  local fixture
+  cp "$REMOTE_COMMENTS" "$TMP/fresh.json"
+  cat > "$TMP/owned.json" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nprior body","in_reply_to_id":10}]]
+JSON
+  for fixture in fresh owned; do
+    cp "$TMP/$fixture.json" "$REMOTE_COMMENTS"
+    printf 'loop-author\n' > "$CURRENT_USER_FILE"
+    SWITCH_USER_AFTER_SCAN=other-account run bash "$SCRIPT" owner repo 1 10 "$BODY"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"changed from loop-author to other-account after the scan"* ]]
+    [ ! -s "$MUTATION_LOG" ]
+  done
+}
+
+@test "a failed account lookup before the write exits 1 without writing" {
+  AUTH_FAIL_AFTER_SCAN=1 run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cannot confirm the account before the POST"* ]]
+  [ ! -s "$MUTATION_LOG" ]
+}
+
+@test "a write receipt naming another account exits 1 for a POST or a PATCH" {
+  RECEIPT_OVERRIDE='{"id":999,"user":{"login":"other-account"}}' run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"POST receipt does not confirm a reply by loop-author (receipt author: other-account"* ]]
+
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nprior body","in_reply_to_id":10}]]
+JSON
+  RECEIPT_OVERRIDE='{"id":55,"user":{"login":"other-account"}}' run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"PATCH receipt does not confirm a reply by loop-author as comment 55 (receipt author: other-account"* ]]
+}
+
+@test "a PATCH receipt for another comment exits 1" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nprior body","in_reply_to_id":10}]]
+JSON
+  RECEIPT_OVERRIDE='{"id":56,"user":{"login":"loop-author"}}' run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"as comment 55"* ]]
+}
+
+@test "a malformed or incomplete write receipt exits 1" {
+  local receipt
+  cp "$REMOTE_COMMENTS" "$TMP/comments-before"
+  for receipt in '' null 'not json' '{"id":0,"user":{"login":"loop-author"}}' '{"id":999}'; do
+    cp "$TMP/comments-before" "$REMOTE_COMMENTS"
+    RECEIPT_OVERRIDE="$receipt" run bash "$SCRIPT" owner repo 1 10 "$BODY"
+    [ "$status" -eq 1 ]
+    case "$receipt" in
+      '{'*) [[ "$output" == *"POST receipt does not confirm a reply by loop-author"* ]] ;;
+      *) [[ "$output" == *"POST receipt is not a JSON object"* ]] ;;
+    esac
+  done
 }
 
 @test "usage error when body file missing" {

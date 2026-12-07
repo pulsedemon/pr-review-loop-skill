@@ -178,9 +178,11 @@ bash "$SKILL_ROOT/scripts/reply_pr_comments.sh" \
 
 the helper independently authenticates and scans every REST page. it considers
 only owned marker replies and rejects duplicates. it posts a new reply or
-patches a changed one. reusing an exact owned body is a no-op, including a
-stored CRLF body. successful operations exit 0. exit 1 maps to
-`REVIEW_INCOMPLETE`. exit 2 for local setup failure and exit 7 for
+patches a changed one. it exits 1 before writing when the authenticated account
+changed after the scan, and after writing unless the receipt confirms a reply by
+that account, as the patched comment on a patch. reusing an exact owned body is
+a no-op, including a stored CRLF body. successful operations exit 0. exit 1
+maps to `REVIEW_INCOMPLETE`. exit 2 for local setup failure and exit 7 for
 missing `gh` map to `SETUP_ERROR`. the loop never resolves or reopens a thread.
 
 ## atomic append
