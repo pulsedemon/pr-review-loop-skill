@@ -20,7 +20,7 @@ path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
 PY
 }
 
-@test "filesystem-sync test fails and mentions phantom" {
+@test "filesystem-sync test fails, mentions phantom, and names personas.yaml" {
   # the public entrypoint initializes functions lost across parallel workers.
   run "${BATS_ROOT}/bin/bats" -f "filesystem matches the manifest" \
     "${SKILL}/tests/bats/test_reviewer_enum_filesystem_sync.bats"
@@ -30,6 +30,11 @@ PY
   }
   echo "$output" | grep -q "phantom" || {
     echo "expected output to mention 'phantom'; got:"
+    echo "$output"
+    return 1
+  }
+  echo "$output" | grep -qF "fix reviewers/personas.yaml" || {
+    echo "expected the mismatch diagnostic to name reviewers/personas.yaml; got:"
     echo "$output"
     return 1
   }
