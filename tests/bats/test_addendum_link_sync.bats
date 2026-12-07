@@ -133,7 +133,8 @@ EOF
   local source="${BATS_TEST_TMPDIR}/heading-link.md" target="${BATS_TEST_TMPDIR}/rules.md"
   touch "$target"
   printf '%s\n' '## [Context gathering](rules.md)' >"$source"
-  local expected="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/rules.md"
+  local expected
+  expected="$(cd "$BATS_TEST_TMPDIR" && pwd -P)/rules.md"
   [[ "$(resolve_markdown_link "$source" rules.md "## Context gathering")" == "$expected" ]]
   [[ "$(resolve_markdown_link "$source" rules.md)" == "$expected" ]]
 }
@@ -195,20 +196,13 @@ CONTEXT_ADDENDUM="_context_addendum.md"
 # silently.
 PERSONA_WORKING_TREE_MAX_LINES=5
 
-_panel_files() {
-  local f
-  while read -r f; do
-    printf '%s\n' "${REPO_ROOT}/reviewers/${f}"
-  done < <(python3 "${SCRIPTS}/personas_manifest.py" --list panel-files)
-}
-
 setup_file() {
   local file
   local files=()
   mkdir -p "${BATS_FILE_TMPDIR}/prose"
   while IFS= read -r file; do
     files+=("$file")
-  done < <(_panel_files)
+  done < <(reviewer_manifest_paths panel-files)
   files+=("${REPO_ROOT}/reviewers/adversary.md")
   write_markdown_prose_files "${BATS_FILE_TMPDIR}/prose" "${files[@]}" || return 1
   read_markdown_links "${files[@]}" >"${BATS_FILE_TMPDIR}/prompt-links.json"
@@ -259,7 +253,7 @@ _extract_section() {
 
 @test "addendums: every panel persona links the working-tree addendum, resolved on disk" {
   local files=()
-  while IFS= read -r line; do files+=("$line"); done < <(_panel_files)
+  while IFS= read -r line; do files+=("$line"); done < <(reviewer_manifest_paths panel-files)
 
   local f section resolved expected
   expected="${REPO_ROOT_PHYSICAL}/reviewers/${WORKING_TREE_ADDENDUM}"
@@ -321,7 +315,7 @@ _extract_section() {
 
 @test "addendums: every panel persona links each panel-only addendum, resolved on disk" {
   local files=()
-  while IFS= read -r line; do files+=("$line"); done < <(_panel_files)
+  while IFS= read -r line; do files+=("$line"); done < <(reviewer_manifest_paths panel-files)
 
   local f heading addendum section resolved expected
   for heading in "## Human comments addendum" "## Loop history addendum"; do
@@ -464,7 +458,7 @@ _extract_section() {
 
 @test "addendums: each persona's Working tree section stays at or below the size cap" {
   local files=()
-  while IFS= read -r line; do files+=("$line"); done < <(_panel_files)
+  while IFS= read -r line; do files+=("$line"); done < <(reviewer_manifest_paths panel-files)
   files+=("${REPO_ROOT}/reviewers/adversary.md")
 
   local f section nonblank
@@ -486,7 +480,7 @@ _extract_section() {
 
 @test "addendums: every panel persona links the output addendum, resolved on disk" {
   local files=()
-  while IFS= read -r line; do files+=("$line"); done < <(_panel_files)
+  while IFS= read -r line; do files+=("$line"); done < <(reviewer_manifest_paths panel-files)
 
   local f section resolved expected
   expected="${REPO_ROOT_PHYSICAL}/reviewers/${OUTPUT_ADDENDUM}"

@@ -11,10 +11,24 @@ install_fixture_skill() {
   printf '%s' "$skill_root"
 }
 
-git_quiet_config() {
-  git config user.email "test@example.com"
-  git config user.name "test"
-  git config commit.gpgsign false
+# push c1 (tracked.txt=v1 plus scripts/sync_skill.sh) and c2 (tracked.txt=v2)
+# to a new bare repo at <bare>. prints only c1's SHA.
+seed_origin_with_two_commits() {
+  local bare="$1" seed="${BATS_TEST_TMPDIR}/seed"
+  git init -q --bare "$bare"
+  make_tmp_repo "$seed" || return 1
+  mkdir -p scripts
+  cp "${SCRIPTS}/sync_skill.sh" scripts/sync_skill.sh
+  chmod +x scripts/sync_skill.sh
+  echo v1 >tracked.txt
+  git add tracked.txt scripts/sync_skill.sh
+  git commit -q -m "c1"
+  git rev-parse HEAD
+  git remote add origin "$bare"
+  git push -q -u origin main
+  echo v2 >tracked.txt
+  git commit -q -am "c2"
+  git push -q origin main
 }
 
 @test "exits 0 when skill root is not a git repo" {
@@ -28,9 +42,7 @@ git_quiet_config() {
 @test "skips when skill repo has local changes" {
   local skill_root
   skill_root=$(install_fixture_skill)
-  cd "$skill_root" || return 1
-  git init -q -b main
-  git_quiet_config
+  make_tmp_repo "$skill_root"
   echo "init" > README.md
   git add README.md
   git commit -q -m "init"
@@ -76,30 +88,8 @@ git_quiet_config() {
 }
 
 @test "fast-forwards from origin" {
-  local skill_root bare seed c1_sha
-  skill_root=$(install_fixture_skill)
-  bare="${BATS_TEST_TMPDIR}/origin.git"
-  seed="${BATS_TEST_TMPDIR}/seed"
-  git init -q --bare "$bare"
-
-  mkdir -p "$seed/scripts"
-  cp "${SCRIPTS}/sync_skill.sh" "${seed}/scripts/sync_skill.sh"
-  chmod +x "${seed}/scripts/sync_skill.sh"
-  cd "$seed" || return 1
-  git init -q -b main
-  git_quiet_config
-  echo v1 > tracked.txt
-  git add tracked.txt scripts/sync_skill.sh
-  git commit -q -m "c1"
-  c1_sha=$(git rev-parse HEAD)
-  git remote add origin "$bare"
-  git push -q -u origin main
-
-  echo v2 > tracked.txt
-  git commit -q -am "c2"
-  git push -q origin main
-
-  rm -rf "$skill_root"
+  local skill_root="${BATS_TEST_TMPDIR}/skill" bare="${BATS_TEST_TMPDIR}/origin.git" c1_sha
+  c1_sha=$(seed_origin_with_two_commits "$bare")
   git clone -q -b main "$bare" "$skill_root"
   git -C "$skill_root" reset --hard "$c1_sha"
 
@@ -114,9 +104,7 @@ git_quiet_config() {
 @test "skips when HEAD is detached" {
   local skill_root
   skill_root=$(install_fixture_skill)
-  cd "$skill_root" || return 1
-  git init -q -b main
-  git_quiet_config
+  make_tmp_repo "$skill_root"
   echo "init" > README.md
   git add README.md scripts/sync_skill.sh
   git commit -q -m "init"
@@ -129,9 +117,7 @@ git_quiet_config() {
 @test "skips when no origin remote" {
   local skill_root
   skill_root=$(install_fixture_skill)
-  cd "$skill_root" || return 1
-  git init -q -b main
-  git_quiet_config
+  make_tmp_repo "$skill_root"
   echo "init" > README.md
   git add README.md scripts/sync_skill.sh
   git commit -q -m "init"
@@ -141,36 +127,12 @@ git_quiet_config() {
 }
 
 @test "continues when pull --ff-only fails" {
-  local skill_root bare seed c1_sha
-  skill_root=$(install_fixture_skill)
-  bare="${BATS_TEST_TMPDIR}/origin.git"
-  seed="${BATS_TEST_TMPDIR}/seed"
-  git init -q --bare "$bare"
-
-  mkdir -p "$seed/scripts"
-  cp "${SCRIPTS}/sync_skill.sh" "${seed}/scripts/sync_skill.sh"
-  chmod +x "${seed}/scripts/sync_skill.sh"
-  cd "$seed" || return 1
-  git init -q -b main
-  git_quiet_config
-  echo v1 > tracked.txt
-  git add tracked.txt scripts/sync_skill.sh
-  git commit -q -m "c1"
-  c1_sha=$(git rev-parse HEAD)
-  git remote add origin "$bare"
-  git push -q -u origin main
-
-  echo v2 > tracked.txt
-  git commit -q -am "c2"
-  git push -q origin main
-
-  rm -rf "$skill_root"
+  local skill_root="${BATS_TEST_TMPDIR}/skill" bare="${BATS_TEST_TMPDIR}/origin.git" c1_sha
+  c1_sha=$(seed_origin_with_two_commits "$bare")
   git clone -q -b main "$bare" "$skill_root"
   git -C "$skill_root" reset --hard "$c1_sha"
   # Create a local diverging commit so ff-only fails
-  git -C "$skill_root" config user.email "test@example.com"
-  git -C "$skill_root" config user.name "test"
-  git -C "$skill_root" config commit.gpgsign false
+  git_test_config "$skill_root"
   echo "diverge" > "$skill_root/local.txt"
   git -C "$skill_root" add local.txt
   git -C "$skill_root" commit -q -m "local diverge"
@@ -183,9 +145,7 @@ git_quiet_config() {
 @test "continues when fetch fails" {
   local skill_root
   skill_root=$(install_fixture_skill)
-  cd "$skill_root" || return 1
-  git init -q -b main
-  git_quiet_config
+  make_tmp_repo "$skill_root"
   echo "init" > README.md
   git add README.md scripts/sync_skill.sh
   git commit -q -m "init"

@@ -2,6 +2,14 @@
 
 load test_helper
 
+# run a command with HOME and the two host config roots install.sh reads
+# pointed inside <fakehome>, so no test touches the real config dirs.
+run_in_fakehome() {
+  local fakehome="$1"
+  shift
+  HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" CODEX_HOME="$fakehome/.codex" run "$@"
+}
+
 @test "cursor copy fallback removes a partially hardlinked directory" {
   local src="${BATS_TEST_TMPDIR}/skill"
   local fakehome="${BATS_TEST_TMPDIR}/home"
@@ -18,7 +26,7 @@ load test_helper
     fi
     exec /bin/cp "$@"'
 
-  HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" CODEX_HOME="$fakehome/.codex" run bash "$src/install.sh" --cursor
+  run_in_fakehome "$fakehome" bash "$src/install.sh" --cursor
 
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"hardlink + copy"* ]]
@@ -35,7 +43,7 @@ load test_helper
   done
   cd "$REPO_ROOT" || return 1
 
-  HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" CODEX_HOME="$fakehome/.codex" run bash ./install.sh --uninstall
+  run_in_fakehome "$fakehome" bash ./install.sh --uninstall
 
   [[ "$status" -eq 0 ]]
   for host in .cursor .claude .codex .agents .config/opencode; do
@@ -51,7 +59,7 @@ load test_helper
   cp "${REPO_ROOT}/install.sh" "$src/install.sh"
   ln -s ../../../skill "$fakehome/.claude/skills/pr-review-loop"
 
-  HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" CODEX_HOME="$fakehome/.codex" run bash "$src/install.sh" --uninstall
+  run_in_fakehome "$fakehome" bash "$src/install.sh" --uninstall
 
   [[ "$status" -eq 0 ]]
   [[ ! -L "$fakehome/.claude/skills/pr-review-loop" ]]
@@ -63,7 +71,7 @@ load test_helper
   mkdir -p "${fakehome}/.cursor/skills" "${fakehome}/.claude/skills" "${fakehome}/.codex/skills"
   echo "user file" > "${fakehome}/.cursor/skills/pr-review-loop"
   echo "codex file" > "${fakehome}/.codex/skills/pr-review-loop"
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --uninstall
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --uninstall
   [[ "$status" -eq 0 ]]
   [[ -f "${fakehome}/.cursor/skills/pr-review-loop" ]]
   [[ ! -L "${fakehome}/.cursor/skills/pr-review-loop" ]]
@@ -78,7 +86,7 @@ load test_helper
 @test "cursor install creates hardlink tree with source marker" {
   local fakehome="${BATS_TEST_TMPDIR}/home"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --cursor
 
   [[ "$status" -eq 0 ]]
   [[ -d "${fakehome}/.cursor/skills/pr-review-loop" ]]
@@ -98,7 +106,7 @@ load test_helper
   ln -s "${REPO_ROOT}" "$logical/link"
   ln -s "$logical/link" "${fakehome}/.cursor/skills/pr-review-loop"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --uninstall
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --uninstall
   [[ "$status" -eq 0 ]]
   [[ ! -e "${fakehome}/.cursor/skills/pr-review-loop" ]]
   [[ "$output" == *"removed symlink:"* ]]
@@ -111,7 +119,7 @@ load test_helper
 
   ln -s "$other" "${fakehome}/.cursor/skills/pr-review-loop"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --uninstall
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --uninstall
   [[ "$status" -eq 0 ]]
   [[ -L "${fakehome}/.cursor/skills/pr-review-loop" ]]
   [[ "$(readlink "${fakehome}/.cursor/skills/pr-review-loop")" == "$other" ]]
@@ -129,11 +137,11 @@ load test_helper
   copy_skill_tree "$src"
   local added="${src}/.install-refresh-testfile"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
   touch "$added"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
   [[ -f "${fakehome}/.cursor/skills/pr-review-loop/.install-refresh-testfile" ]]
   [[ "$output" == *"refreshed ("* ]]
@@ -142,10 +150,10 @@ load test_helper
 @test "cursor reinstall is idempotent" {
   local fakehome="${BATS_TEST_TMPDIR}/home"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"already installed: ${fakehome}/.cursor/skills/pr-review-loop (Cursor)"* ]]
 }
@@ -157,7 +165,7 @@ load test_helper
   local src="${BATS_TEST_TMPDIR}/skill"
   copy_skill_tree "$src"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
 
   # Replace (not edit-in-place) a tracked file so it gets a fresh inode,
@@ -165,7 +173,7 @@ load test_helper
   rm "${src}/SKILL.md"
   printf 'replaced content\n' > "${src}/SKILL.md"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"refreshed ("* ]]
   [[ "$(<"${fakehome}/.cursor/skills/pr-review-loop/SKILL.md")" == "replaced content" ]]
@@ -176,12 +184,12 @@ load test_helper
   local src="${BATS_TEST_TMPDIR}/skill"
   copy_skill_tree "$src"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
 
   touch "${src}/reviewers/.install-nested-testfile"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"refreshed ("* ]]
   [[ -f "${fakehome}/.cursor/skills/pr-review-loop/reviewers/.install-nested-testfile" ]]
@@ -190,10 +198,10 @@ load test_helper
 @test "--force rebuilds the Cursor tree even when in sync" {
   local fakehome="${BATS_TEST_TMPDIR}/home"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --cursor --force
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --cursor --force
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"refreshed ("* ]]
   [[ -f "${fakehome}/.cursor/skills/pr-review-loop/SKILL.md" ]]
@@ -202,7 +210,7 @@ load test_helper
 @test "--force with no host flag installs all hosts" {
   local fakehome="${BATS_TEST_TMPDIR}/home"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --force
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --force
   [[ "$status" -eq 0 ]]
   [[ -d "${fakehome}/.cursor/skills/pr-review-loop" ]]
   [[ -L "${fakehome}/.claude/skills/pr-review-loop" ]]
@@ -214,10 +222,10 @@ load test_helper
 @test "cursor uninstall removes hardlink install without touching source" {
   local fakehome="${BATS_TEST_TMPDIR}/home"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --uninstall
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --uninstall
   [[ "$status" -eq 0 ]]
   [[ ! -e "${fakehome}/.cursor/skills/pr-review-loop" ]]
   [[ -f "${REPO_ROOT}/SKILL.md" ]]
@@ -229,7 +237,7 @@ load test_helper
   mkdir -p "${fakehome}/.cursor" "${fakehome}/.claude" "${fakehome}/.codex" \
     "${fakehome}/.config/opencode"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh"
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh"
   [[ "$status" -eq 0 ]]
   [[ -d "${fakehome}/.cursor/skills/pr-review-loop" ]]
   [[ -L "${fakehome}/.claude/skills/pr-review-loop" ]]
@@ -238,7 +246,7 @@ load test_helper
   [[ -L "${fakehome}/.config/opencode/agent/prl-strong.md" ]]
 
   # A host flag must not narrow a removal: --cursor --uninstall removes all.
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --cursor --uninstall
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --cursor --uninstall
   [[ "$status" -eq 0 ]]
   [[ ! -e "${fakehome}/.cursor/skills/pr-review-loop" ]]
   [[ ! -e "${fakehome}/.claude/skills/pr-review-loop" ]]
@@ -254,7 +262,7 @@ load test_helper
   mkdir -p "${fakehome}/.codex" "${fakehome}/.agents/skills" "$other"
   ln -s "$other" "$target"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh"
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh"
 
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"skipped (symlink points elsewhere): $target -> $other (Codex shared skills)"* ]]
@@ -263,7 +271,7 @@ load test_helper
   [[ "$(readlink "$target")" == "$other" ]]
   [[ "$(readlink "${fakehome}/.codex/skills/pr-review-loop")" == "${REPO_ROOT}" ]]
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --codex --force
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --codex --force
 
   [[ "$status" -eq 0 ]]
   [[ "$(readlink "$target")" == "${REPO_ROOT}" ]]
@@ -272,7 +280,7 @@ load test_helper
 @test "codex install links both discovery paths and is idempotent" {
   local fakehome="${BATS_TEST_TMPDIR}/home"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --codex
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --codex
 
   [[ "$status" -eq 0 ]]
   [[ -L "${fakehome}/.codex/skills/pr-review-loop" ]]
@@ -281,7 +289,7 @@ load test_helper
   [[ "$(readlink "${fakehome}/.agents/skills/pr-review-loop")" == "${REPO_ROOT}" ]]
   cmp "${REPO_ROOT}/SKILL.md" "${fakehome}/.agents/skills/pr-review-loop/SKILL.md"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --codex
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --codex
 
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"already linked: ${fakehome}/.agents/skills/pr-review-loop (Codex shared skills)"* ]]
@@ -307,7 +315,7 @@ load test_helper
   ln -s "${REPO_ROOT}" "${fakehome}/.codex/skills/pr-review-loop"
   ln -s "${REPO_ROOT}" "${fakehome}/.agents/skills/pr-review-loop"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --uninstall
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --uninstall
 
   [[ "$status" -eq 0 ]]
   [[ ! -e "${fakehome}/.codex/skills/pr-review-loop" ]]
@@ -325,7 +333,7 @@ load test_helper
   mkdir -p "${src}/.worktrees/some-branch"
   echo "local state" > "${src}/.worktrees/some-branch/file.md"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
   [[ ! -e "${fakehome}/.cursor/skills/pr-review-loop/.worktrees" ]]
   [[ -f "${fakehome}/.cursor/skills/pr-review-loop/SKILL.md" ]]
@@ -336,13 +344,13 @@ load test_helper
   local src="${BATS_TEST_TMPDIR}/skill"
   copy_skill_tree "$src"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
 
   # Stands in for a tree installed before .worktrees joined CURSOR_INSTALL_SKIP.
   mkdir -p "${fakehome}/.cursor/skills/pr-review-loop/.worktrees/stale"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"refreshed ("* ]]
   [[ ! -e "${fakehome}/.cursor/skills/pr-review-loop/.worktrees" ]]
@@ -353,14 +361,14 @@ load test_helper
   local src="${BATS_TEST_TMPDIR}/skill"
   copy_skill_tree "$src"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
 
   # cp -a preserves a symlink, so an older install.sh could leave one here.
   # -e alone is false when the target is gone, which would hide it from the guard.
   ln -s "${BATS_TEST_TMPDIR}/gone" "${fakehome}/.cursor/skills/pr-review-loop/.worktrees"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"refreshed ("* ]]
   [[ ! -L "${fakehome}/.cursor/skills/pr-review-loop/.worktrees" ]]
@@ -371,7 +379,7 @@ load test_helper
   local src="${BATS_TEST_TMPDIR}/skill"
   copy_skill_tree "$src"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
 
   # Break the hardlink without changing the bytes, the shape a copy-fallback
@@ -382,7 +390,7 @@ load test_helper
   rm "$installed"
   cp "${BATS_TEST_TMPDIR}/keep" "$installed"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"already installed"* ]]
 }
@@ -408,7 +416,7 @@ load test_helper
   touch "${src}/scripts/__pycache__/x.pyc" \
     "${src}/tools/recall-harness/tests/__pycache__/y.pyc"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
 
   local target="${fakehome}/.cursor/skills/pr-review-loop"
@@ -424,7 +432,7 @@ load test_helper
   mkdir -p "${src}/docs/superpowers/plans" "${src}/tools/recall-harness/corpus"
   touch "${src}/docs/superpowers/plans/p.md" "${src}/tools/recall-harness/corpus/c.json"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
 
   local target="${fakehome}/.cursor/skills/pr-review-loop"
@@ -440,7 +448,7 @@ load test_helper
   local src="${BATS_TEST_TMPDIR}/skill"
   copy_skill_tree "$src"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
 
   # Both sides of the path-set comparison prune this, so without a dedicated
@@ -449,7 +457,7 @@ load test_helper
   mkdir -p "${target}/scripts/__pycache__"
   touch "${target}/scripts/__pycache__/stale.pyc"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"refreshed ("* ]]
   [[ ! -e "${target}/scripts/__pycache__" ]]
@@ -463,7 +471,7 @@ load test_helper
   printf '*\n' >"${src}/.superpowers/sdd/.gitignore"
   printf 'execution scratch\n' >"${src}/.superpowers/sdd/session.md"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${src}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${src}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
 
   # Assert the result rather than the mechanism, so this stays valid if the
@@ -483,7 +491,7 @@ load test_helper
   local fakehome="${BATS_TEST_TMPDIR}/home"
   mkdir -p "${fakehome}/.claude"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh"
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh"
 
   [[ "$status" -eq 0 ]]
   [[ -L "${fakehome}/.claude/skills/pr-review-loop" ]]
@@ -496,7 +504,7 @@ load test_helper
   local fakehome="${BATS_TEST_TMPDIR}/home"
   mkdir -p "${fakehome}"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh"
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh"
 
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"no supported hosts detected"* ]]
@@ -508,7 +516,7 @@ load test_helper
 @test "opencode install forces targets without detection" {
   local fakehome="${BATS_TEST_TMPDIR}/home"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --opencode
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --opencode
 
   [[ "$status" -eq 0 ]]
   [[ -L "${fakehome}/.config/opencode/skills/pr-review-loop" ]]
@@ -522,10 +530,10 @@ load test_helper
 @test "opencode uninstall removes skill and tier agent links without touching source" {
   local fakehome="${BATS_TEST_TMPDIR}/home"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --opencode
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --opencode
   [[ "$status" -eq 0 ]]
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --uninstall
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --uninstall
   [[ "$status" -eq 0 ]]
   [[ ! -e "${fakehome}/.config/opencode/skills/pr-review-loop" ]]
   local agent
@@ -541,7 +549,7 @@ load test_helper
     "${fakehome}/.config/opencode"
   echo "user file" > "${fakehome}/.claude/skills/pr-review-loop"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh"
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh"
 
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"${fakehome}/.claude/skills/pr-review-loop exists and is not a symlink (Claude Code)."* ]]
@@ -556,7 +564,7 @@ load test_helper
   mkdir -p "${fakehome}/.config/opencode/agent"
   echo "user agent" > "${fakehome}/.config/opencode/agent/prl-cheap.md"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --opencode
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --opencode
 
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"opencode agent prl-cheap"* ]]
@@ -569,14 +577,14 @@ load test_helper
 @test "opencode reinstall is idempotent and --force relinks" {
   local fakehome="${BATS_TEST_TMPDIR}/home"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --opencode
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --opencode
   [[ "$status" -eq 0 ]]
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --opencode
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --opencode
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"already linked: ${fakehome}/.config/opencode/agent/prl-cheap.md"* ]]
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --opencode --force
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --opencode --force
   [[ "$status" -eq 0 ]]
   [[ "$output" == *"re-linked: ${fakehome}/.config/opencode/agent/prl-cheap.md"* ]]
 }
@@ -589,7 +597,7 @@ load test_helper
   ln -s "$other" "${fakehome}/.config/opencode/skills/pr-review-loop"
   ln -s "$other" "${fakehome}/.agents/skills/pr-review-loop"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --claude --codex --opencode
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --claude --codex --opencode
 
   [[ "$status" -eq 1 ]]
   [[ "$(readlink "${fakehome}/.claude/skills/pr-review-loop")" == "$other" ]]
@@ -599,7 +607,7 @@ load test_helper
   # the refusal must not stop the rest of the opencode host
   [[ -L "${fakehome}/.config/opencode/agent/prl-cheap.md" ]]
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --claude --codex --opencode --force
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --claude --codex --opencode --force
 
   [[ "$status" -eq 0 ]]
   [[ "$(readlink "${fakehome}/.claude/skills/pr-review-loop")" == "${REPO_ROOT}" ]]
@@ -614,7 +622,7 @@ load test_helper
   echo "user agent" > "$other/prl-cheap.md"
   ln -s "$other/prl-cheap.md" "${fakehome}/.config/opencode/agent/prl-cheap.md"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --opencode
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --opencode
 
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"skipped (symlink points elsewhere): ${fakehome}/.config/opencode/agent/prl-cheap.md"* ]]
@@ -629,7 +637,7 @@ load test_helper
   mkdir -p "${fakehome}/.claude/skills"
   chmod 555 "${fakehome}/.claude/skills"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --claude
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --claude
   local rc="$status"
   chmod 755 "${fakehome}/.claude/skills"
 
@@ -641,11 +649,11 @@ load test_helper
 @test "a failing agent-dir rm surfaces in the uninstall exit code" {
   local fakehome="${BATS_TEST_TMPDIR}/home"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --opencode
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --opencode
   [[ "$status" -eq 0 ]]
   chmod 555 "${fakehome}/.config/opencode/agent"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --uninstall
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --uninstall
   local rc=$status
   chmod 755 "${fakehome}/.config/opencode/agent"
 
@@ -665,7 +673,7 @@ load test_helper
   echo "user agent" > "$other/prl-cheap.md"
   ln -s "$other/prl-cheap.md" "${fakehome}/.config/opencode/agent/prl-cheap.md"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --uninstall
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --uninstall
 
   [[ "$status" -eq 0 ]]
   [[ "$(readlink "${fakehome}/.claude/skills/pr-review-loop")" == "$other" ]]
@@ -677,7 +685,7 @@ load test_helper
   mkdir -p "${fakehome}/.config/opencode/agent"
   chmod 555 "${fakehome}/.config/opencode/agent"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --opencode
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --opencode
   local rc=$status
   chmod 755 "${fakehome}/.config/opencode/agent"
 
@@ -719,7 +727,7 @@ load test_helper
   ln -s "${REPO_ROOT}" "${fakehome}/.claude/skills/pr-review-loop"
   chmod 555 "${fakehome}/.claude/skills"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --uninstall
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --uninstall
   local rc=$status
   chmod 755 "${fakehome}/.claude/skills"
 
@@ -732,11 +740,11 @@ load test_helper
 @test "a failing cursor uninstall rm -rf surfaces in the exit code" {
   local fakehome="${BATS_TEST_TMPDIR}/home"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
   chmod 555 "${fakehome}/.cursor/skills"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --uninstall
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --uninstall
   local rc=$status
   # Non-recursive restore on purpose: only skills is restricted, and a
   # guard-skipped rm -rf leaves the hardlinked tree intact, where chmod -R
@@ -752,11 +760,11 @@ load test_helper
 @test "a failing cursor force-rebuild rm -rf surfaces in the exit code" {
   local fakehome="${BATS_TEST_TMPDIR}/home"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
   chmod 555 "${fakehome}/.cursor/skills"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --cursor --force
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --cursor --force
   local rc=$status
   chmod 755 "${fakehome}/.cursor/skills"
 
@@ -771,7 +779,7 @@ load test_helper
   ln -s "${REPO_ROOT}" "${fakehome}/.cursor/skills/pr-review-loop"
   chmod 555 "${fakehome}/.cursor/skills"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --uninstall
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --uninstall
   local rc=$status
   chmod 755 "${fakehome}/.cursor/skills"
 
@@ -783,12 +791,12 @@ load test_helper
 @test "a failing cursor marker write surfaces in the exit code" {
   local fakehome="${BATS_TEST_TMPDIR}/home"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --cursor
   [[ "$status" -eq 0 ]]
   rm "${fakehome}/.cursor/skills/pr-review-loop/.pr-review-loop-source"
   chmod 555 "${fakehome}/.cursor/skills/pr-review-loop"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --cursor
   local rc=$status
   chmod 755 "${fakehome}/.cursor/skills/pr-review-loop"
 
@@ -806,7 +814,7 @@ load test_helper
   ln -s "$other/somewhere" "${fakehome}/.config/opencode/agent/prl-cheap.md"
   chmod 555 "${fakehome}/.claude/skills" "${fakehome}/.config/opencode/agent"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --claude --opencode --force
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --claude --opencode --force
   local rc=$status
   chmod 755 "${fakehome}/.claude/skills" "${fakehome}/.config/opencode/agent"
 
@@ -823,7 +831,7 @@ load test_helper
   ln -s "${REPO_ROOT}" "${fakehome}/.cursor/skills/pr-review-loop"
   chmod 555 "${fakehome}/.cursor/skills"
 
-  HOME="${fakehome}" XDG_CONFIG_HOME="${fakehome}/.config" CODEX_HOME="${fakehome}/.codex" run "${REPO_ROOT}/install.sh" --cursor
+  run_in_fakehome "$fakehome" "${REPO_ROOT}/install.sh" --cursor
   local rc=$status
   chmod 755 "${fakehome}/.cursor/skills"
 
@@ -843,7 +851,7 @@ load test_helper
 
   for args in "--cursor" "--cursor --force" "--uninstall"; do
     # shellcheck disable=SC2086
-    HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" CODEX_HOME="$fakehome/.codex" run bash "$checkout/install.sh" $args
+    run_in_fakehome "$fakehome" bash "$checkout/install.sh" $args
 
     [[ "$status" -eq 0 ]]
     [[ "$output" == *"skipped (target is this source checkout): ${checkout} (Cursor)"* ]]
@@ -861,7 +869,7 @@ load test_helper
   printf 'fixture\n' >"$checkout/SKILL.md"
 
   for args in "--claude" "--uninstall"; do
-    HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" CODEX_HOME="$fakehome/.codex" run bash "$checkout/install.sh" "$args"
+    run_in_fakehome "$fakehome" bash "$checkout/install.sh" "$args"
 
     [[ "$status" -eq 0 ]]
     [[ "$output" == *"skipped (target is this source checkout): ${checkout} (Claude Code)"* ]]
@@ -878,7 +886,7 @@ load test_helper
   cp -R "${REPO_ROOT}/hosts/opencode/agent" "$checkout/hosts/opencode/agent"
   printf 'fixture\n' >"$checkout/SKILL.md"
 
-  HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" CODEX_HOME="$fakehome/.codex" run bash "$checkout/install.sh" --opencode
+  run_in_fakehome "$fakehome" bash "$checkout/install.sh" --opencode
 
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"ERROR: ${checkout} exists and is not a symlink (opencode agent prl-cheap). Remove it manually."* ]]

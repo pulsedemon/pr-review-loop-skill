@@ -66,8 +66,7 @@ setup_remote() {
   # Someone else pushes a commit on top of the branch.
   clone="${BATS_TEST_TMPDIR}/other"
   git clone -q --branch feat/x "${BATS_TEST_TMPDIR}/remote.git" "$clone"
-  git -C "$clone" config user.email "other@example.com"
-  git -C "$clone" config user.name "other"
+  git_test_config "$clone"
   git -C "$clone" commit -q --allow-empty -m "someone else's commit"
   git -C "$clone" push -q origin feat/x
 

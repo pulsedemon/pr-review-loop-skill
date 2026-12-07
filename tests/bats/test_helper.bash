@@ -8,15 +8,10 @@
 #     `stub_cmd <name> <script body>`.
 
 REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
-# Physical path — matches install.sh SOURCE_DIR (pwd -P) for marker assertions.
+# Physical path, matching install.sh SOURCE_DIR (pwd -P) for marker assertions.
 # shellcheck disable=SC2034  # used by *.bats files that `load` this helper
 REPO_ROOT_PHYSICAL="$(cd "${REPO_ROOT}" && pwd -P)"
 
-# Match install.sh inode_of: GNU -c first, then BSD -f.
-inode_of() {
-  local path="$1"
-  stat -c '%i' "$path" 2>/dev/null || stat -f '%i' "$path"
-}
 # shellcheck disable=SC2034  # used by *.bats files that `load` this helper
 SCRIPTS="${REPO_ROOT}/scripts"
 
@@ -56,6 +51,14 @@ read_markdown_links() {
   python3 "${REPO_ROOT}/tests/bats/markdown_contracts.py" links "$@"
 }
 
+# echo the absolute path of each reviewer file in a personas_manifest.py list.
+reviewer_manifest_paths() {
+  local f
+  while read -r f; do
+    printf '%s\n' "${REPO_ROOT}/reviewers/${f}"
+  done < <(python3 "${SCRIPTS}/personas_manifest.py" --list "$1")
+}
+
 # resolve the first active link in the requested section, or in the whole file.
 resolve_markdown_link() {
   local source="$1" basename="$2" heading="${3:-}" index="${4:-}"
@@ -69,6 +72,14 @@ resolve_markdown_link() {
   fi
 }
 
+# isolate a fixture repo from the user's global git config. an inherited
+# commit.gpgsign=true would block every fixture commit.
+git_test_config() {
+  git -C "$1" config user.email "test@example.com"
+  git -C "$1" config user.name "test"
+  git -C "$1" config commit.gpgsign false
+}
+
 # Create a fresh temp git repo under BATS_TEST_TMPDIR/repo and cd into it.
 # Initializes an empty commit on branch "main" so HEAD is valid.
 make_tmp_repo() {
@@ -76,19 +87,15 @@ make_tmp_repo() {
   mkdir -p "$dir"
   cd "$dir" || return 1
   git init -q -b main
-  git config user.email "test@example.com"
-  git config user.name "test"
-  # isolate from the user's global signing config; an inherited
-  # commit.gpgsign=true would block the empty bootstrap commit below.
-  git config commit.gpgsign false
+  git_test_config .
   git config tag.gpgsign false
   git commit -q --allow-empty -m "init"
 }
 
 # Copy the skill repo into a temp dir for tests that mutate skill files
 # (e.g. corrupting a schema, stripping a version) and then run a script
-# against the copy. Excludes dev-only trees — chiefly the 50 MB .venv,
-# but also .git and lint caches — none of which any skill script reads.
+# against the copy. Excludes dev-only trees: chiefly the 50 MB .venv,
+# but also .git and lint caches, none of which any skill script reads.
 # A plain `cp -r "$REPO_ROOT"` copies all of it and dominates those tests'
 # runtime. Defaults the destination to $BATS_TEST_TMPDIR/skill.
 #
@@ -108,7 +115,7 @@ copy_skill_tree() {
   local dest="${1:-${BATS_TEST_TMPDIR}/skill}"
   mkdir -p "$dest"
   # `.git` (no trailing slash) excludes the entry whether it is a directory
-  # (normal clone) or a file (a git worktree's gitdir pointer) — a trailing
+  # (normal clone) or a file (a git worktree's gitdir pointer). A trailing
   # slash would match only the directory form and leak the worktree pointer.
   # Generated from manifests/dev-trees.yaml; an array rather than inline flags
   # because a cog marker inside a backslash-continued command would terminate
@@ -131,9 +138,7 @@ copy_skill_tree() {
   rsync -a "${excludes[@]}" "${REPO_ROOT}/" "${dest}/"
   if ((with_git == 1)); then
     git -C "$dest" init -q
-    git -C "$dest" config user.email "test@example.com"
-    git -C "$dest" config user.name "test"
-    git -C "$dest" config commit.gpgsign false
+    git_test_config "$dest"
     git -C "$dest" add -A
     git -C "$dest" commit -q -m "snapshot" >/dev/null
   fi
@@ -160,18 +165,49 @@ EOF
   export PATH
 }
 
+# validate a state file against templates/state.schema.json. prints one
+# `loc: message` line per error to stderr, sorted by location; tests match it.
+validate_state() {
+  python3 - "${REPO_ROOT}/templates/state.schema.json" "$1" <<'PY'
+import json, sys
+from jsonschema import Draft202012Validator
+schema = json.load(open(sys.argv[1]))
+data = json.load(open(sys.argv[2]))
+errors = sorted(Draft202012Validator(schema).iter_errors(data), key=lambda e: list(e.absolute_path))
+if errors:
+    for e in errors:
+        loc = "/".join(str(p) for p in e.absolute_path) or "<root>"
+        print(f"{loc}: {e.message}", file=sys.stderr)
+    sys.exit(1)
+PY
+}
+
+# pipe a reviewer JSON payload into a skill tree's validate_reviewer_output.py.
+#   validate_reviewer_json "$payload" [skill_root] [--reviewer <name>]
+validate_reviewer_json() {
+  printf '%s' "$1" | python3 "${2:-$REPO_ROOT}/scripts/validate_reviewer_output.py" "${@:3}"
+}
+
+# create <dir> holding symlinks to only the named commands found on PATH, for
+# tests that run a script under PATH="<dir>" to simulate missing tools.
+restricted_path() {
+  local dir="$1" cmd
+  shift
+  mkdir -p "$dir"
+  for cmd in "$@"; do
+    if command -v "$cmd" >/dev/null 2>&1; then
+      ln -sf "$(command -v "$cmd")" "$dir/$cmd"
+    fi
+  done
+}
+
 # Shared sonar prerequisite tests. Accepts the script path relative to $SCRIPTS.
 # Usage in a @test: assert_sonar_exits_2_missing_cli "fetch_sonar.sh"
 # shellcheck disable=SC2154  # $status and $output are set by bats `run`
 assert_sonar_exits_2_missing_cli() {
   local script="$1"
   local p="${BATS_TEST_TMPDIR}/no-sonar"
-  mkdir -p "$p"
-  for cmd in bash git jq sed awk grep dirname cat; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-      ln -sf "$(command -v "$cmd")" "$p/$cmd"
-    fi
-  done
+  restricted_path "$p" bash git jq sed awk grep dirname cat
   PATH="$p" run bash "${SCRIPTS}/${script}" 42
   [[ "$status" -eq 2 ]]
   [[ "$output" == *"sonar"* ]]

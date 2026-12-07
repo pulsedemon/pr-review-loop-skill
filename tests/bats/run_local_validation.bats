@@ -58,12 +58,7 @@ EOF
   # paths the script already uses (git is resolved via the repo, command builtin
   # works without PATH for itself, etc.).
   local p="${BATS_TEST_TMPDIR}/no-pm"
-  mkdir -p "$p"
-  for cmd in bash git sed awk grep; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-      ln -sf "$(command -v "$cmd")" "$p/$cmd"
-    fi
-  done
+  restricted_path "$p" bash git sed awk grep
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"setup-error"* ]]
@@ -77,13 +72,8 @@ EOF
   git add package.json pnpm-lock.yaml
   git commit -q -m "add lockfile"
   local p="${BATS_TEST_TMPDIR}/no-pnpm"
-  mkdir -p "$p"
   # provide npm and friends but NOT pnpm; the script must refuse to fall back to npm.
-  for cmd in bash git sed awk grep npm; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-      ln -sf "$(command -v "$cmd")" "$p/$cmd"
-    fi
-  done
+  restricted_path "$p" bash git sed awk grep npm
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"pnpm-lock.yaml"* ]]
@@ -97,13 +87,8 @@ EOF
   git add package.json yarn.lock
   git commit -q -m "add yarn lockfile"
   local p="${BATS_TEST_TMPDIR}/no-yarn"
-  mkdir -p "$p"
   # provide npm but NOT yarn; the script must refuse to fall back to npm.
-  for cmd in bash git sed awk grep npm; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-      ln -sf "$(command -v "$cmd")" "$p/$cmd"
-    fi
-  done
+  restricted_path "$p" bash git sed awk grep npm
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"yarn.lock"* ]]
@@ -138,12 +123,7 @@ EOF
   git add pyproject.toml
   git commit -q -m "add pyproject.toml"
   local p="${BATS_TEST_TMPDIR}/no-py"
-  mkdir -p "$p"
-  for cmd in bash git sed awk grep; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-      ln -sf "$(command -v "$cmd")" "$p/$cmd"
-    fi
-  done
+  restricted_path "$p" bash git sed awk grep
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"no runnable Python validators"* ]]
@@ -183,12 +163,7 @@ EOF
   git add go.mod
   git commit -q -m "add go.mod"
   local p="${BATS_TEST_TMPDIR}/no-go"
-  mkdir -p "$p"
-  for cmd in bash git sed awk grep; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-      ln -sf "$(command -v "$cmd")" "$p/$cmd"
-    fi
-  done
+  restricted_path "$p" bash git sed awk grep
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"go.mod present but go not on PATH"* ]]
@@ -214,12 +189,7 @@ EOF
   git add Cargo.toml
   git commit -q -m "add Cargo.toml"
   local p="${BATS_TEST_TMPDIR}/no-cargo"
-  mkdir -p "$p"
-  for cmd in bash git sed awk grep; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-      ln -sf "$(command -v "$cmd")" "$p/$cmd"
-    fi
-  done
+  restricted_path "$p" bash git sed awk grep
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"Cargo.toml present but cargo not on PATH"* ]]
@@ -245,12 +215,7 @@ EOF
   git add Gemfile
   git commit -q -m "add Gemfile"
   local p="${BATS_TEST_TMPDIR}/no-bundle"
-  mkdir -p "$p"
-  for cmd in bash git sed awk grep; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-      ln -sf "$(command -v "$cmd")" "$p/$cmd"
-    fi
-  done
+  restricted_path "$p" bash git sed awk grep
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"Gemfile present but bundle not on PATH"* ]]
@@ -367,12 +332,7 @@ EOF
   git add pyproject.toml
   git commit -q -m "add pyproject.toml without mypy config"
   local p="${BATS_TEST_TMPDIR}/mypy-no-cfg"
-  mkdir -p "$p"
-  for cmd in bash git sed awk grep; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-      ln -sf "$(command -v "$cmd")" "$p/$cmd"
-    fi
-  done
+  restricted_path "$p" bash git sed awk grep
   cat > "$p/mypy" <<'EOFM'
 #!/usr/bin/env bash
 exit 0
@@ -394,13 +354,8 @@ EOF
   git add package.json yarn.lock
   git commit -q -m "add yarn lockfile"
   local p="${BATS_TEST_TMPDIR}/yarn-no-jq"
-  mkdir -p "$p"
   # restricted PATH: coreutils + a yarn stub, but no jq
-  for cmd in bash git sed awk grep; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-      ln -sf "$(command -v "$cmd")" "$p/$cmd"
-    fi
-  done
+  restricted_path "$p" bash git sed awk grep
   cat > "$p/yarn" <<'EOFY'
 #!/usr/bin/env bash
 exit 0
