@@ -14,7 +14,7 @@ Only these objective, unambiguous issues:
 
 - Dead code introduced by the PR (unreachable branches, unused exports, commented-out blocks with no TODO/context)
 - Misleading names where the name directly contradicts behavior (e.g. `getUser` that deletes, `isEmpty` that returns true for non-empty)
-- A function in the diff that exceeds a very high complexity threshold (e.g. >10 nesting levels, >200 lines of a single function body, cyclomatic complexity clearly unmaintainable)
+- A function the PR adds over a very high complexity threshold (e.g. >10 nesting levels, >200 lines of a single function body, cyclomatic complexity clearly unmaintainable), or one the PR's change takes from under a threshold to over it. Judge the prior body at `git merge-base <base SHA> <head SHA>` using the SHAs you receive, following a move or rename to the file it came from; a function whose body existed there counts as pre-existing.
 - Debug artifacts left in: `console.log`, `print`, `fmt.Println("DEBUG")`, `debugger`, `TODO: remove before merge`
 
 ## What to mark `out_of_scope`
@@ -28,6 +28,7 @@ Everything else, including:
 - Consistency with patterns elsewhere in the codebase
 - Formatting (assumed to be handled by the repo's formatter)
 - Function length below the "clearly unmaintainable" threshold
+- A function already over a complexity threshold before the PR that the PR grows, edits or moves: `suggestion` at most
 
 ## Procedure move C — cross-doc consistency (mandatory when diff touches both a doc and a spec)
 

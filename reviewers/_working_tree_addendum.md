@@ -10,7 +10,7 @@ You share one checkout with the other reviewers running in parallel and with the
 
 If you need to write scratch output, write it outside the repo, under a `mktemp -d` directory. Return your findings as JSON in your result, not as a file.
 
-Mutation testing stays expected where your persona calls for it. Do it on a copy, never in place. You receive the head SHA; write the copy outside the repo and mutate that:
+Mutation testing stays expected where your persona calls for it. Do it on a copy, never in place. You receive the head SHA (panel reviewers also receive the PR's base SHA); write the copy outside the repo and mutate that:
 
 ```bash
 scratch=$(mktemp -d)

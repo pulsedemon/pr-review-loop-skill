@@ -171,7 +171,7 @@ When `delta_gate=true` and `iteration >= 2`, select a subset of the panel to run
 Launch the panel as one batch: build every persona's prompt first, then issue one subagent call per persona in `panel_selection.ran`, all inside a single message, and await results only after the last launch. Launches spread over several messages run serially, so a batch is one message. Apply model routing per [`docs/model-overrides.md`](docs/model-overrides.md). Stop waiting on the panel at the [reviewer budget](docs/reviewer-orchestration.md#reviewer-budget). When the host cannot spawn subagents in parallel, launch sequentially and keep those outputs independent until synthesis. On iteration 1, during a forced pre-approval full sweep, or when `delta_gate=false`, that list is the full panel, or the `approvers_required` subset if set. Each subagent receives:
 
 - PR metadata + body + linked ticket content
-- The diff, changed file list and this iteration's head SHA (§4a); see [`reviewers/_working_tree_addendum.md`](reviewers/_working_tree_addendum.md)
+- The diff, changed file list, this iteration's head SHA and `review_base.sha` (§4a); see [`reviewers/_working_tree_addendum.md`](reviewers/_working_tree_addendum.md)
 - Its persona prompt from `reviewers/<name>.md` and the `loop_history` computed in §4a, including on a forced full sweep (rules in [the loop history addendum](reviewers/_loop_history_addendum.md))
 
 Each reviewer MUST return strict JSON matching `reviewers/output.schema.json` (object: `reviewer`, `verdict` ∈ {`approve`, `request_changes`, `comment`}, `findings[]`). The schema is canonical for required-vs-optional finding fields, including the `scope == "in_scope"` rule that requires `file`/`line`/`detail`. §4c validates each response with `scripts/validate_reviewer_output.py --reviewer <dispatched persona>` before synthesis; receipt and failure handling: [`docs/reviewer-orchestration.md`](docs/reviewer-orchestration.md#completed-reviewer-responses).
@@ -194,7 +194,7 @@ cog.outl(M.render())
 
 When a move fires, the finding carries an optional `finding_evidence` object (`file`, `line`, plus `symbol` and/or `snippet`). This is distinct from the top-level reviewer `evidence` (which feeds shallow-review detection only). `finding_evidence` is read by §4d.0.5 for the evidence-gated solo-adversary promotion path. See `reviewers/output.schema.json` for the exact shape. Move A and Move B procedures live in each persona's prompt file (their wording is tuned per persona). Move C's wording is identical across the `move_c` personas (declared in `reviewers/personas.yaml`) and lives canonically in [`docs/procedure-moves.md`](docs/procedure-moves.md); personas link there. The adversary persona inherits all four moves (A, A.1, B, C) on its single per-iteration run (§4d.0).
 
-**Scope discipline (hard rule):** any finding whose rationale is "consistency with a pattern elsewhere" or "style preference not in the PR description/linked ticket" MUST be marked `scope: out_of_scope` and `severity: suggestion` at most. Only objective correctness, security, and test-coverage issues may be `blocker`.
+**Scope discipline (hard rule):** any finding whose rationale is "consistency with a pattern elsewhere" or "style preference not in the PR description/linked ticket" MUST be marked `scope: out_of_scope` and `severity: suggestion` at most. Only objective correctness, security, and test-coverage issues, or an objective defect the PR introduces that the reporting persona lists as a blocker, may be `blocker`.
 
 #### 4c. Synthesize
 
