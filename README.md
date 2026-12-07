@@ -169,7 +169,7 @@ The hard-coded, non-overridable rails (no force-push, no amend, no `--no-verify`
 
 ## Scope discipline
 
-Reviewer personas are prompted with a strict scope rule: only flag as `blocker` things that are objectively wrong (correctness, security, test coverage) or that violate an explicit requirement in the PR body or linked ticket. Style preferences, "consistency with the pattern elsewhere", and inferred requirements are recorded as deferred questions for humans, not fixed automatically, unless higher-priority instructions require small flaws a review reveals to be fixed ([§4e](SKILL.md#4e-apply-changes)).
+Only objective defects block; style preferences, "consistency with the pattern elsewhere" and inferred requirements become deferred questions for humans. The rule is the scope hard rule in [§4b](SKILL.md#4b-run-reviewers-in-parallel). Higher-priority instructions can still require small flaws a review reveals to be fixed ([§4e](SKILL.md#4e-apply-changes)).
 
 ## Layout
 

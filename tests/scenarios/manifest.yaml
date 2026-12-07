@@ -214,3 +214,10 @@ scenarios:
     title: Recover a local validation failure
     tier: manual_validated
     reason: Dated host runs record the validation results and Git heads for each recovery outcome.
+  - number: 34
+    file: 34-readability-preexisting-size.md
+    title: Readability blocks only on size the PR introduces
+    tier: manual_validated
+    reason: a dated comparison records the readability persona blocking on an already-oversized
+      function before the change and leaving it a suggestion after, while still blocking on a new
+      or newly oversized function.
