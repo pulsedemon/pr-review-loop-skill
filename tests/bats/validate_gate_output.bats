@@ -2,8 +2,9 @@
 
 load test_helper
 
+# pass a skill root as $2 to run a copied tree's validator.
 validate() {
-  echo "$1" | python3 "${SCRIPTS}/validate_gate_output.py"
+  echo "$1" | python3 "${2:-$REPO_ROOT}/scripts/validate_gate_output.py"
 }
 
 @test "well-formed relevant=true output passes" {
@@ -19,7 +20,7 @@ validate() {
 @test "missing gate schema exits 2 with schema-load error" {
   copy_skill_tree
   rm "${BATS_TEST_TMPDIR}/skill/reviewers/gate.schema.json"
-  run bash -c "echo '{\"reviewer\":\"security\",\"relevant\":true,\"reason\":\"x\"}' | python3 ${BATS_TEST_TMPDIR}/skill/scripts/validate_gate_output.py"
+  run validate '{"reviewer":"security","relevant":true,"reason":"x"}' "${BATS_TEST_TMPDIR}/skill"
   [ "$status" -eq 2 ]
   [[ "$output" == *"cannot load schema"* ]]
 }
@@ -40,7 +41,7 @@ from pathlib import Path
 p = Path("${BATS_TEST_TMPDIR}/skill/reviewers/gate.schema.json")
 p.write_text(json.dumps({"type": "object", "properties": 1}))
 PY
-  run bash -c "echo '{\"reviewer\":\"security\",\"relevant\":true,\"reason\":\"x\"}' | python3 ${BATS_TEST_TMPDIR}/skill/scripts/validate_gate_output.py"
+  run validate '{"reviewer":"security","relevant":true,"reason":"x"}' "${BATS_TEST_TMPDIR}/skill"
   [ "$status" -eq 2 ]
   [[ "$output" == *"schema is malformed"* ]]
 }
