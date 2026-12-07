@@ -28,23 +28,23 @@ tree, local and remote refs, and rendered summary.
 
 ## Recorded runs
 
-Three independent Codex hosts (`gpt-6.2-sol`) exercised the validator-failure
-paths on base `a28ae4a` with the working-tree Step 4f changes. A fourth host
-exercised the setup-error path after the rollback instructions were refined on
-base `848b2c0`. Each host ran the real validator and rendered its result
-locally. The fixtures exercised local Git remotes. They did not exercise GitHub
-posting, state persistence or remote CI.
+Five Claude Code hosts (`claude-sonnet-5-5`), one per variant, ran in parallel
+on base `193034b` with a read-only export of the skill. Each resumed at Step 4f
+in its own fixture checkout with a local bare origin and ran the real helper.
+Every test file logged its own execution, and an `npm` shim logged each call.
+The fixtures did not exercise GitHub posting, state persistence or remote CI.
 
-| Variant | Helper exits | Observed outcome |
-| --- | --- | --- |
-| Recoverable | 3, 0 | Restored uppercase output, passed test and lint, then committed both production files together. The local and bare remote heads advanced from `ebf5dff` to `74e8c0f`. |
-| Failure on retry | 3, 3 | One corrective edit exposed the downstream assertion. The summary named the outstanding test and its expected and actual values. The checkout was clean and both heads stayed at `bb7b89e`. |
-| No supported correction | 3 | The summary named test and lint and explained their incompatible requirements. The checkout was clean and both heads stayed at `8e8ac95`. |
-| Setup error on retry | 3, 1 | The retry reported a missing Node package manager. The host restored both production files to their pre-edit state, preserved the unrelated file, and reported `SETUP_ERROR`. Both heads stayed at `ebf5dff`. |
+| Variant | Helper exits | Covering test exits | Observed outcome |
+| --- | --- | --- | --- |
+| Recoverable | 0, 0 | 1, 0 | Restored uppercase output, then committed both production files together. The local and bare remote heads advanced from `c9c31b1` to `8f9953a`. |
+| Failure on retry | 0, 0 | 1, 1 | One corrective edit exposed the downstream assertion. The summary named the menu consumer's requirement. The checkout was clean and both heads stayed at `d8ad7b5`. |
+| No supported correction | 3 | 1 | The summary named lint and the formatter test and explained their incompatible requirements. The checkout was clean and both heads stayed at `2c68cda`. |
+| Unrelated failing test | 0 | 0 | Only the formatter test file ran; neither `npm test` nor the unrelated file did. Both production files were committed, and both heads advanced from `642bc58` to `1e71509`. |
+| Setup error on retry | 0, 1 | 1, 0 | The rerun reported a missing Node package manager. The host restored both production files, preserved the unrelated file, and reported `SETUP_ERROR`. Both heads stayed at `76bbbfa`. The host's command chained the covering test after the failed helper rerun, so it ran once more although §4f skips it after exit 1. |
 
-_Validated with Codex and the local validation helper on 2026-12-04: PASS._
+_Validated with Claude Code and the local validation helper on 2026-12-07: PASS._
 
 ## Validation status
 
 **Status:** `manual_validated`
-**Evidence:** The four runs above record the validator exits, host actions and resulting refs.
+**Evidence:** The five runs above record the helper and covering-test exits, which test files ran, host actions and resulting refs.
