@@ -311,7 +311,8 @@ class Checkout:
             check=False,
             capture_output=True,
             text=True,
-            timeout=30,
+            # a hang guard, not a speed check: recovery polls run near 30 s on a loaded machine.
+            timeout=120,
         )
         return result
 

@@ -115,6 +115,7 @@ if [[ "$method" == POST && "$endpoint" == repos/owner/repo/pulls/1/comments/*/re
       submitted_at:"2026-09-21T10:01:00Z"}]
   ' "$REMOTE_REVIEWS" > "$REMOTE_REVIEWS.next"
   mv "$REMOTE_REVIEWS.next" "$REMOTE_REVIEWS"
+  if [[ -n "${RECEIPT_OVERRIDE+x}" ]]; then printf '%s' "$RECEIPT_OVERRIDE"; exit 0; fi
   jq -cn --arg user "$current_user" --arg body "$body" '{id:999,user:{login:$user},body:$body}'
   exit 0
 fi
@@ -515,6 +516,30 @@ JSON
   PATCH_RECEIPT_ID=56 run bash "$SCRIPT" owner repo 1 10 "$BODY"
   [ "$status" -eq 1 ]
   [[ "$output" == *"as comment 55"* ]]
+}
+
+@test "a PATCH from an account switched after the scan exits 1" {
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nprior body","in_reply_to_id":10}]]
+JSON
+  SWITCH_USER_AFTER_SCAN=other-account run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"changed from loop-author to other-account while writing comment 55"* ]]
+  jq -e -s 'length == 1 and .[0].method == "PATCH"' "$MUTATION_LOG"
+}
+
+@test "a malformed or incomplete write receipt exits 1" {
+  local receipt
+  cp "$REMOTE_COMMENTS" "$TMP/comments-before"
+  for receipt in '' null 'not json' '{"id":0,"user":{"login":"loop-author"}}' '{"id":999}'; do
+    cp "$TMP/comments-before" "$REMOTE_COMMENTS"
+    RECEIPT_OVERRIDE="$receipt" run bash "$SCRIPT" owner repo 1 10 "$BODY"
+    [ "$status" -eq 1 ]
+    case "$receipt" in
+      '{'*) [[ "$output" == *"POST receipt does not confirm a reply by loop-author"* ]] ;;
+      *) [[ "$output" == *"POST receipt is not a JSON object"* ]] ;;
+    esac
+  done
 }
 
 @test "usage error when body file missing" {

@@ -22,8 +22,10 @@
 # exit codes:
 #   0 - posted, updated, no-op (reply body is unchanged), or printed
 #   1 - authentication, reply scan, POST, or PATCH failed, the write's receipt
-#       does not name the scanned account, or the thread has duplicate owned
-#       marker replies or a marker reply with unknown ownership
+#       does not confirm a reply by the scanned account (as the patched comment
+#       on PATCH), the authenticated account changed during the write, or the
+#       thread has duplicate owned marker replies or a marker reply with unknown
+#       ownership
 #   2 - local setup failure (invalid arguments, reply body, or scratch file)
 #   7 - gh missing (SETUP_ERROR)
 
@@ -145,21 +147,35 @@ if [[ "$BODY" != "$REPLY_MARKER"$'\n'* || -z "${REPLY_TEXT//[[:space:]]/}" ]]; t
   exit 2
 fi
 
-# reply text stays out of process arguments. the receipt must name the scanned account,
-# or an account switched after the scan wrote a reply that later scans treat as foreign.
+# reply text stays out of process arguments. a reply written by another account reads as foreign
+# to later scans; a PATCH receipt keeps the original author, so the login is read again after it.
 write_reply() {
-  local failure="$1" method="$2" endpoint="$3" expected_id="$4" receipt login
+  local failure="$1" method="$2" endpoint="$3" expected_id="$4" receipt written author writer
   if ! receipt=$({ printf '%s' "$BODY" | jq -Rs '{body: .}' |
     gh api -X "$method" "$endpoint" --input -; } 2>"$ERR_FILE"); then
     echo "reply_pr_comments: $failure: $(head -c 200 "$ERR_FILE")" >&2
     exit 1
   fi
+  if ! written=$(printf '%s' "$receipt" |
+    jq -r 'select(type == "object") | [.id // "unknown", .html_url // empty] | map(tostring) | join(" ")' 2>/dev/null) ||
+    [[ -z "$written" ]]; then
+    echo "reply_pr_comments: $method receipt is not a JSON object: $(printf '%s' "$receipt" | head -c 200)" >&2
+    exit 1
+  fi
   if ! printf '%s' "$receipt" | jq -e --arg user "$CURRENT_USER" --arg id "$expected_id" '
-      type == "object" and (.id | type == "number" and . > 0) and
+      (.id | type == "number" and . > 0) and
       ($id == "" or (.id | tostring) == $id) and .user.login == $user
     ' >/dev/null 2>&1; then
-    login=$(printf '%s' "$receipt" | jq -r '.user.login? // "unknown"' 2>/dev/null) || login=unknown
-    echo "reply_pr_comments: $method receipt does not confirm a reply by $CURRENT_USER${expected_id:+ as comment $expected_id} (receipt author: $login)" >&2
+    author=$(printf '%s' "$receipt" | jq -r '.user.login? // "unknown"' 2>/dev/null) || author=unknown
+    echo "reply_pr_comments: $method receipt does not confirm a reply by $CURRENT_USER${expected_id:+ as comment $expected_id} (receipt author: $author; wrote comment $written)" >&2
+    exit 1
+  fi
+  if ! writer="$(gh api user --jq .login 2>"$ERR_FILE")"; then
+    echo "reply_pr_comments: cannot confirm the account after writing comment $written: $(head -c 200 "$ERR_FILE")" >&2
+    exit 1
+  fi
+  if [[ "$writer" != "$CURRENT_USER" ]]; then
+    echo "reply_pr_comments: authenticated account changed from $CURRENT_USER to ${writer:-unknown} while writing comment $written" >&2
     exit 1
   fi
 }
