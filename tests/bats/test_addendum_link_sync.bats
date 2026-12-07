@@ -523,8 +523,31 @@ _extract_section() {
   }
 }
 
-@test "addendums: output addendum names exactly the schema's keys at each level" {
+# Asserts the output addendum has exactly one line starting with $1, and that the
+# backticked values on it are exactly the strings jq filter $2 yields from the schema.
+_assert_addendum_line_matches_schema() {
+  local prefix="$1" filter="$2"
   local canonical="${REPO_ROOT}/reviewers/${OUTPUT_ADDENDUM}"
+  local schema="${REPO_ROOT}/reviewers/output.schema.json"
+  local count line listed expected
+
+  count=$(grep -cF -- "$prefix" "$canonical" || true)
+  [[ "$count" -eq 1 ]] || {
+    echo "expected one addendum line starting '$prefix', found $count"
+    return 1
+  }
+  line=$(grep -F -- "$prefix" "$canonical")
+  listed=$(printf '%s\n' "${line#"$prefix"}" | grep -oE '`[^`]+`' | tr -d '`' | sort)
+  expected=$(jq -r "${filter} | .[]" "$schema" | sort)
+  [[ -n "$expected" && "$listed" = "$expected" ]] || {
+    echo "addendum line '$prefix' does not match the schema at ${filter}"
+    echo "addendum: $(echo "$listed" | tr '\n' ' ')"
+    echo "schema:   $(echo "$expected" | tr '\n' ' ')"
+    return 1
+  }
+}
+
+@test "addendums: output addendum names exactly the schema's keys at each level" {
   local schema="${REPO_ROOT}/reviewers/output.schema.json"
 
   local pairs=(
@@ -534,25 +557,11 @@ _extract_section() {
     '- `finding_evidence`:|.properties.findings.items.properties.finding_evidence'
   )
 
-  local pair prefix object line count listed expected
+  local pair prefix object
   for pair in "${pairs[@]}"; do
     prefix="${pair%%|*}"
     object="${pair#*|}"
-
-    count=$(grep -cF -- "$prefix" "$canonical" || true)
-    [[ "$count" -eq 1 ]] || {
-      echo "expected one addendum line starting '$prefix', found $count"
-      return 1
-    }
-    line=$(grep -F -- "$prefix" "$canonical")
-    listed=$(printf '%s\n' "${line#"$prefix"}" | grep -oE '`[^`]+`' | tr -d '`' | sort)
-    expected=$(jq -r "${object} | .properties | keys[]" "$schema" | sort)
-    [[ "$listed" = "$expected" ]] || {
-      echo "addendum line '$prefix' does not match the schema keys at ${object}"
-      echo "addendum: $(echo "$listed" | tr '\n' ' ')"
-      echo "schema:   $(echo "$expected" | tr '\n' ' ')"
-      return 1
-    }
+    _assert_addendum_line_matches_schema "$prefix" "${object} | .properties | keys"
 
     # "rejects any key it does not list" is only true of a closed object.
     jq -e "${object} | .additionalProperties == false" "$schema" >/dev/null || {
@@ -563,11 +572,27 @@ _extract_section() {
   done
 }
 
-@test "addendums: output addendum keeps its no-prose and no-top-level-summary canaries" {
+@test "addendums: output addendum names the schema's required keys and severity/scope values" {
+  local items='.properties.findings.items'
+
+  _assert_addendum_line_matches_schema '- Required at top level:' '.required'
+  _assert_addendum_line_matches_schema '- Required in each finding:' "${items}.required"
+  # Lists only the keys then.required adds to the finding's own required.
+  _assert_addendum_line_matches_schema '- Also required when `scope` is `in_scope`:' \
+    "${items}.required as \$base | ${items}.then.required - \$base"
+  _assert_addendum_line_matches_schema '- `severity` is one of:' "${items}.properties.severity.enum"
+  _assert_addendum_line_matches_schema '- `scope` is one of:' "${items}.properties.scope.enum"
+}
+
+@test "addendums: output addendum keeps its no-prose, no-null and no-top-level-summary canaries" {
   local canonical="${REPO_ROOT}/reviewers/${OUTPUT_ADDENDUM}"
 
   grep -qF 'the first character is' "$canonical" || {
     echo "output addendum no longer says the reply starts with the object"
+    return 1
+  }
+  grep -qF 'No key accepts `null`. Leave out an optional key you have no value for.' "$canonical" || {
+    echo "output addendum no longer tells reviewers to omit an unused key instead of sending null"
     return 1
   }
   grep -qF 'There is no top-level' "$canonical" || {
