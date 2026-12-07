@@ -1,6 +1,6 @@
 # Adversary pass: Mechanics
 
-This document owns the mechanics for the §4d.0 adversarial pass and the §4d.0.5 re-synthesis step. `SKILL.md` keeps only the inputs/outputs/branches/knobs contract; everything below moved here from the original SKILL.
+This document owns the mechanics for the §4d.0 adversarial pass and the §4d.0.5 re-synthesis step. `SKILL.md` keeps only the inputs/outputs/branches/knobs contract.
 
 ## Adversary inputs (§4d.0)
 
@@ -13,7 +13,7 @@ Spawn one subagent using `reviewers/adversary.md`. Inputs in the order the promp
 5. **Panel data**, in the form configured by `adversary_panel_visibility`:
    - `"blind"`: omit this item entirely.
    - `"verdicts_only"`: per-reviewer `{name, verdict}` pairs only. Not the findings or reasoning.
-   - `"full"` (default): raw reviewer JSON including findings. Default raised from `"verdicts_only"` to `"full"` in the recall-improvements PR (2026-05); see `SKILL.md` Inputs for the rationale.
+   - `"full"` (default): raw reviewer JSON including findings.
 
 The list stays at five items. The adversary does NOT receive `human_comments` or `loop_history`: both are panel-only by design (see `SKILL.md` §4a / §4b).
 
@@ -127,7 +127,7 @@ If the merged blocker set is still 0:
 
 ### `adversary_promotion` (default `false`)
 
-Whether an adversary endorsement promotes a matched panel suggestion, with `promotion_reason: "adversary_endorsed"`, regardless of `suggestion_promotion_threshold`. Setting it to `false` disables that promotion path and keeps the adversary running. Explicit blockers follow the merge behavior above. Earlier versions also let this switch suppress an adversary blocker matched to a nit; the switch now controls suggestion endorsement only.
+Whether an adversary endorsement promotes a matched panel suggestion, with `promotion_reason: "adversary_endorsed"`, regardless of `suggestion_promotion_threshold`. Setting it to `false` disables that promotion path and keeps the adversary running. Explicit blockers follow the merge behavior above. The switch controls suggestion endorsement only.
 
 ### `adversary_solo_promotion` (default `false`)
 
@@ -141,4 +141,4 @@ What the adversary in §4d.0 sees of the panel's outputs. Values:
 - `"verdicts_only"`: per-reviewer verdict pairs only (name + verdict, no findings or reasoning).
 - `"full"`: raw reviewer JSON including findings and reasoning.
 
-Default raised from `"verdicts_only"` to `"full"` in the recall-improvements PR (2026-05). The existing §4d.0.5 evidence gate and endorsement-match rule constrain promotion noise, and `"full"` improves the adversary's chance of catching what the panel obscured by approving. Set back to `"verdicts_only"` if a measured false-positive uptick is attributed to the change.
+`"full"` is the default because the §4d.0.5 evidence gate and endorsement-match rule constrain promotion noise, and `"full"` improves the adversary's chance of catching what the panel obscured by approving. Use `"verdicts_only"` if false positives measurably rise under `"full"`.

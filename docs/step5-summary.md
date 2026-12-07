@@ -186,7 +186,7 @@ New entries carry `findings_recorded`, so an empty saved approval can establish 
 
 ### What this does not accumulate
 
-`deferred[]` is still rendered from the last iteration's partition. An item a later iteration re-raised as `out_of_scope` therefore leaves the open sets (its owner did look again and re-tiered it) and appears under **Deferred** only if that happened in the final iteration. Out-of-scope findings are the deferral section's to accumulate, and #116 scoped the fix to the two partitions that had no venue at all; carrying deferrals is the same shape of work on a third partition. Omit a deferred item whose `fixed_from` record its iteration's `history[]` entry carries: it was fixed, not deferred.
+`deferred[]` is still rendered from the last iteration's partition. An item a later iteration re-raised as `out_of_scope` therefore leaves the open sets (its owner did look again and re-tiered it) and appears under **Deferred** only if that happened in the final iteration. Only the suggestion and nit partitions accumulate, because they have no other venue; carrying deferrals would be the same work on a third partition. Omit a deferred item whose `fixed_from` record its iteration's `history[]` entry carries: it was fixed, not deferred.
 
 ### Rendering the open sets
 

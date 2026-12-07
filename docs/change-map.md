@@ -122,8 +122,7 @@ dependent surfaces and caveats. Edits not listed here are routed by the
   the marker, the attribution rule) and links out for the rest.
 - **A partition with no section is invisible.** `promote_findings.py` partitions
   every finding and `pr_loop_state.py` counts it, so a severity that no template
-  renders is counted and then dropped; that was the nit tier before #115 and
-  in-scope suggestions before #116. Adding a severity means adding a section.
+  renders is counted and then dropped. Adding a severity means adding a section.
 - **Suggestion and nit bullets come from `scripts/collect_open_findings.py`,**
   not from the last iteration's partitions: a delta-gated iteration skips
   personas, so an earlier finding whose owner did not run again is still open.
@@ -149,9 +148,8 @@ dependent surfaces and caveats. Edits not listed here are routed by the
   `CAP_GREP_EXCLUDES` in `tests/run.sh`, `copy_skill_tree`'s rsync excludes
   in `tests/bats/test_helper.bash`, and the leading `_GREP_EXCLUDES` entries
   in `scripts/regen_move_a1_enum.py`.
-- **Dependent surfaces:** never edit the generated blocks directly. These
-  four lists drifted five ways by hand, which is how `.worktrees` ended up
-  shipping into the Cursor install.
+- **Dependent surfaces:** never edit the generated blocks directly; the next
+  `scripts/regen.sh` run overwrites them.
 - **Not for content-specific excludes.** `docs/superpowers` and
   `tools/recall-harness/*` mean different things to each consumer
   (not-installable vs not-cap-scannable vs not-enum-scannable) and stay
