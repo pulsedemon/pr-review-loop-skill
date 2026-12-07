@@ -12,24 +12,25 @@ setup() {
   [[ "$output" == *"no recognized stack"* ]]
 }
 
-@test "node stack with passing test exits 0" {
+@test "node stack does not run the test script" {
   cat > package.json <<'EOF'
-{ "name": "t", "scripts": { "test": "exit 0" } }
+{ "name": "t", "scripts": { "test": "touch TEST_RAN && exit 1", "lint": "exit 0" } }
 EOF
-  # Need npm on PATH for the script to run; skip if absent.
   if ! command -v npm >/dev/null 2>&1; then skip "npm not installed"; fi
   run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 0 ]]
+  [[ ! -e TEST_RAN ]]
+  [[ "$output" != *"run test"* ]]
 }
 
-@test "node stack with failing test exits 3" {
+@test "node stack with failing lint exits 3" {
   cat > package.json <<'EOF'
-{ "name": "t", "scripts": { "test": "echo BOOM && exit 1" } }
+{ "name": "t", "scripts": { "lint": "echo BOOM && exit 1" } }
 EOF
   if ! command -v npm >/dev/null 2>&1; then skip "npm not installed"; fi
   run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 3 ]]
-  [[ "$output" == *"npm run test"* ]]
+  [[ "$output" == *"# fail: npm run lint"* ]]
 }
 
 @test "exits 1 outside a git repo" {
@@ -94,25 +95,28 @@ EOF
   [[ "$output" == *"yarn.lock"* ]]
 }
 
-@test "python stack with passing pytest exits 0" {
+@test "python stack does not run pytest" {
   : > pyproject.toml
-  stub_cmd pytest 'exit 0'
+  stub_cmd pytest 'touch "$PWD/PYTEST_RAN"; exit 1'
+  stub_cmd ruff 'exit 0'
   run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 0 ]]
+  [[ ! -e PYTEST_RAN ]]
+  [[ "$output" == *"# pass: ruff check"* ]]
 }
 
-@test "python stack with failing pytest exits 3" {
+@test "python stack with failing ruff exits 3" {
   : > pyproject.toml
-  stub_cmd pytest 'echo BOOM; exit 1'
+  stub_cmd ruff 'echo BOOM; exit 1'
   run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 3 ]]
-  [[ "$output" == *"pytest"* ]]
+  [[ "$output" == *"# fail: ruff check"* ]]
 }
 
 @test "a failing validator's full output reaches the reported file past the stderr tail" {
   bats_require_minimum_version 1.5.0
   : > pyproject.toml
-  stub_cmd pytest '
+  stub_cmd ruff '
     for i in $(seq 1 80); do echo "FAILED tests/test_mod.py::test_case_$i"; done
     echo "=== 80 failed ==="
     exit 1
@@ -131,10 +135,10 @@ EOF
 
 @test "each run replaces the previous run's full output" {
   : > pyproject.toml
-  stub_cmd pytest 'echo FIRST_RUN; exit 1'
+  stub_cmd ruff 'echo FIRST_RUN; exit 1'
   run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 3 ]]
-  stub_cmd pytest 'echo SECOND_RUN; exit 1'
+  stub_cmd ruff 'echo SECOND_RUN; exit 1'
   run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 3 ]]
   local file
@@ -144,25 +148,18 @@ EOF
   [[ "$output" == 0 ]]
 }
 
-@test "python stack with pytest exit 5 (no tests collected) exits 0" {
-  : > pyproject.toml
-  stub_cmd pytest 'echo "no tests ran"; exit 5'
-  run bash "${SCRIPTS}/run_local_validation.sh"
-  [[ "$status" -eq 0 ]]
-  [[ "$output" == *"# skip: pytest (exit 5)"* ]]
-  [[ "$output" != *"# fail: pytest"* ]]
-}
-
-@test "python stack with no py tools on PATH is a setup error (exit 1)" {
+@test "python stack with only pytest passes with a skip marker" {
   : > pyproject.toml
   git add pyproject.toml
   git commit -q -m "add pyproject.toml"
   local p="${BATS_TEST_TMPDIR}/no-py"
   restricted_path "$p" bash git sed awk grep mkdir rm
+  printf '#!/usr/bin/env bash\ntouch "$PWD/PYTEST_RAN"; exit 1\n' > "$p/pytest"
+  chmod +x "$p/pytest"
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
-  [[ "$status" -eq 1 ]]
-  [[ "$output" == *"no runnable Python validators"* ]]
-  [[ "$output" == *"pytest not on PATH"* ]]
+  [[ "$status" -eq 0 ]]
+  [[ ! -e PYTEST_RAN ]]
+  [[ "$output" == *"# skip: python: no static checks to run"* ]]
   [[ "$output" == *"ruff not on PATH"* ]]
   [[ "$output" == *"mypy not on PATH"* ]]
 }
@@ -172,7 +169,6 @@ EOF
 [tool.mypy]
 strict = true
 EOF
-  stub_cmd pytest 'exit 0'
   stub_cmd mypy 'exit 0'
   run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 0 ]]
@@ -184,7 +180,6 @@ EOF
 [project]
 name = "x"
 EOF
-  stub_cmd pytest 'exit 0'
   # mypy stubbed to fail; if it were called, the overall run would exit 3.
   stub_cmd mypy 'echo "should not be called"; exit 1'
   run bash "${SCRIPTS}/run_local_validation.sh"
@@ -204,19 +199,21 @@ EOF
   [[ "$output" == *"go.mod present but go not on PATH"* ]]
 }
 
-@test "go stack with passing go test exits 0" {
+@test "go stack runs go vet and not go test" {
   : > go.mod
-  stub_cmd go 'exit 0'
+  local argv="${BATS_TEST_TMPDIR}/go.argv"
+  stub_cmd go "echo \"\$*\" >> '${argv}'"
   run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 0 ]]
+  [[ "$(cat "$argv")" == "vet ./..." ]]
 }
 
-@test "go stack with failing go test exits 3" {
+@test "go stack with failing go vet exits 3" {
   : > go.mod
   stub_cmd go 'echo BOOM; exit 1'
   run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 3 ]]
-  [[ "$output" == *"go test"* ]]
+  [[ "$output" == *"# fail: go vet"* ]]
 }
 
 @test "rust stack with cargo not on PATH is a setup error (exit 1)" {
@@ -230,19 +227,27 @@ EOF
   [[ "$output" == *"Cargo.toml present but cargo not on PATH"* ]]
 }
 
-@test "rust stack with passing cargo test exits 0" {
+@test "rust stack does not run cargo test" {
   : > Cargo.toml
-  stub_cmd cargo 'exit 0'
+  local argv="${BATS_TEST_TMPDIR}/cargo.argv"
+  stub_cmd cargo "echo \"\$*\" >> '${argv}'"
   run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 0 ]]
+  grep -qx 'clippy --no-deps -- -D warnings' "$argv"
+  run grep -c '^test' "$argv"
+  [[ "$output" == 0 ]]
 }
 
-@test "rust stack with failing cargo test exits 3" {
+@test "rust stack without clippy runs cargo check" {
   : > Cargo.toml
-  stub_cmd cargo 'echo BOOM; exit 1'
+  local argv="${BATS_TEST_TMPDIR}/cargo.argv"
+  stub_cmd cargo "[[ \"\$1\" == clippy ]] && exit 1
+echo \"\$*\" >> '${argv}'
+echo BOOM; exit 1"
   run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 3 ]]
-  [[ "$output" == *"cargo test"* ]]
+  [[ "$output" == *"# fail: cargo check"* ]]
+  [[ "$(cat "$argv")" == "check --all-targets --quiet" ]]
 }
 
 @test "ruby stack with bundle not on PATH is a setup error (exit 1)" {
@@ -256,21 +261,26 @@ EOF
   [[ "$output" == *"Gemfile present but bundle not on PATH"* ]]
 }
 
-@test "ruby stack with passing rspec exits 0" {
+@test "ruby stack with a spec dir runs rubocop and not rspec" {
   : > Gemfile
   mkdir spec
-  stub_cmd bundle 'exit 0'
+  : > .rubocop.yml
+  local argv="${BATS_TEST_TMPDIR}/bundle.argv"
+  stub_cmd bundle "echo \"\$*\" >> '${argv}'"
   run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 0 ]]
+  [[ "$(cat "$argv")" == "exec rubocop" ]]
 }
 
-@test "ruby stack with failing rspec exits 3" {
+@test "ruby stack without .rubocop.yml passes with a skip marker" {
   : > Gemfile
   mkdir spec
-  stub_cmd bundle 'echo BOOM; exit 1'
+  local argv="${BATS_TEST_TMPDIR}/bundle.argv"
+  stub_cmd bundle "echo \"\$*\" >> '${argv}'; exit 1"
   run bash "${SCRIPTS}/run_local_validation.sh"
-  [[ "$status" -eq 3 ]]
-  [[ "$output" == *"rspec"* ]]
+  [[ "$status" -eq 0 ]]
+  [[ "$output" == *"# skip: ruby: no static checks to run"* ]]
+  [[ ! -e "$argv" ]]
 }
 
 @test "rust stack: clippy runs and is reported on pass" {
@@ -281,7 +291,7 @@ EOF
   [[ "$output" == *"pass: cargo clippy"* ]]
 }
 
-@test "rust stack: clippy failure (cargo test passes) exits 3" {
+@test "rust stack: clippy failure exits 3" {
   : > Cargo.toml
   stub_cmd cargo '
 if [[ "$1" == "clippy" && "$2" == "--no-deps" ]]; then echo "warn"; exit 1; fi
@@ -355,7 +365,6 @@ EOF
 [mypy]
 ignore_missing_imports = True
 EOF
-  stub_cmd pytest 'exit 0'
   stub_cmd mypy 'exit 0'
   run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 0 ]]
@@ -374,11 +383,11 @@ exit 0
 EOFM
   chmod +x "$p/mypy"
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
-  [[ "$status" -eq 1 ]]
-  [[ "$output" == *"no runnable Python validators"* ]]
+  [[ "$status" -eq 0 ]]
+  [[ "$output" == *"# skip: python: no static checks to run"* ]]
   [[ "$output" == *"mypy installed but no [mypy]/[tool.mypy] section"* ]]
-  [[ "$output" == *"pytest not on PATH"* ]]
   [[ "$output" == *"ruff not on PATH"* ]]
+  [[ "$output" != *"pass: mypy"* ]]
 }
 
 @test "yarn stack without jq is a setup error (exit 1)" {
