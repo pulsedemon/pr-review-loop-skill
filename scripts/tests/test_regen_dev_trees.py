@@ -14,6 +14,14 @@ from regen_dev_trees import _rsync_pattern
 GENERATOR = Path(__file__).resolve().parents[1] / "regen_dev_trees.py"
 
 
+def _check(manifest: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(GENERATOR), "--check", "--manifest", str(manifest)],
+        capture_output=True,
+        text=True,
+    )
+
+
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
@@ -34,11 +42,7 @@ def test_rsync_pattern_slashes_only_directories(name: str, expected: str) -> Non
 def test_manifest_without_dev_trees_key_exits_3(tmp_path: Path) -> None:
     manifest = tmp_path / "dev-trees.yaml"
     manifest.write_text("other_key: [a]\n")
-    proc = subprocess.run(
-        [sys.executable, str(GENERATOR), "--check", "--manifest", str(manifest)],
-        capture_output=True,
-        text=True,
-    )
+    proc = _check(manifest)
     assert proc.returncode == 3
     assert "manifest error" in proc.stderr
 
@@ -57,11 +61,7 @@ def test_manifest_without_dev_trees_key_exits_3(tmp_path: Path) -> None:
 def test_unsafe_manifest_entry_exits_3(tmp_path: Path, entry: str) -> None:
     manifest = tmp_path / "dev-trees.yaml"
     manifest.write_text(yaml.safe_dump({"dev_trees": [entry]}))
-    proc = subprocess.run(
-        [sys.executable, str(GENERATOR), "--check", "--manifest", str(manifest)],
-        capture_output=True,
-        text=True,
-    )
+    proc = _check(manifest)
     assert proc.returncode == 3
     assert "single path components" in proc.stderr
 
@@ -80,11 +80,7 @@ def test_non_list_manifest_value_exits_3(tmp_path: Path, body: str, label: str) 
     # find -name pattern matches every directory.
     manifest = tmp_path / "dev-trees.yaml"
     manifest.write_text(body)
-    proc = subprocess.run(
-        [sys.executable, str(GENERATOR), "--check", "--manifest", str(manifest)],
-        capture_output=True,
-        text=True,
-    )
+    proc = _check(manifest)
     assert proc.returncode == 3, label
     assert "manifest error" in proc.stderr
 
@@ -92,11 +88,7 @@ def test_non_list_manifest_value_exits_3(tmp_path: Path, body: str, label: str) 
 def test_duplicate_manifest_entries_exit_3(tmp_path: Path) -> None:
     manifest = tmp_path / "dev-trees.yaml"
     manifest.write_text("dev_trees:\n  - .git\n  - .git\n")
-    proc = subprocess.run(
-        [sys.executable, str(GENERATOR), "--check", "--manifest", str(manifest)],
-        capture_output=True,
-        text=True,
-    )
+    proc = _check(manifest)
     assert proc.returncode == 3
     assert "duplicate" in proc.stderr
 
