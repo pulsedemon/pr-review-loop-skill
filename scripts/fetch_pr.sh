@@ -184,7 +184,7 @@ else
     --pr-number "$PR" --head-branch "$HEAD_BRANCH"
 fi
 
-git fetch origin "refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" --quiet
+git fetch origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" --quiet
 
 echo "Ready in: $(git rev-parse --show-toplevel)"
 echo "Head branch: $HEAD_BRANCH"
