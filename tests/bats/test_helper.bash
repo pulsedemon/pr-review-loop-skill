@@ -157,6 +157,23 @@ EOF
   export PATH
 }
 
+# validate a state file against templates/state.schema.json. prints one
+# `loc: message` line per error to stderr, sorted by location; tests match it.
+validate_state() {
+  python3 - "${REPO_ROOT}/templates/state.schema.json" "$1" <<'PY'
+import json, sys
+from jsonschema import Draft202012Validator
+schema = json.load(open(sys.argv[1]))
+data = json.load(open(sys.argv[2]))
+errors = sorted(Draft202012Validator(schema).iter_errors(data), key=lambda e: list(e.absolute_path))
+if errors:
+    for e in errors:
+        loc = "/".join(str(p) for p in e.absolute_path) or "<root>"
+        print(f"{loc}: {e.message}", file=sys.stderr)
+    sys.exit(1)
+PY
+}
+
 # Shared sonar prerequisite tests. Accepts the script path relative to $SCRIPTS.
 # Usage in a @test: assert_sonar_exits_2_missing_cli "fetch_sonar.sh"
 # shellcheck disable=SC2154  # $status and $output are set by bats `run`

@@ -32,25 +32,6 @@ write_state_with_shallow_review() {
 JSON
 }
 
-validate_state() {
-  python3 - "$1" <<'PY'
-import json, sys
-from jsonschema import Draft202012Validator
-schema = json.load(open("templates/state.schema.json"))
-data = json.load(open(sys.argv[1]))
-errors = sorted(Draft202012Validator(schema).iter_errors(data), key=lambda e: list(e.absolute_path))
-if errors:
-    for e in errors:
-        loc = "/".join(str(p) for p in e.absolute_path) or "<root>"
-        print(f"{loc}: {e.message}", file=sys.stderr)
-    sys.exit(1)
-PY
-}
-
-setup() {
-  cd "${REPO_ROOT}"
-}
-
 @test "history entry with shallow_review array validates" {
   write_state_with_shallow_review
   run validate_state "${BATS_TEST_TMPDIR}/state.json"
