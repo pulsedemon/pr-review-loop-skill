@@ -21,8 +21,9 @@
 #
 # exit codes:
 #   0 - posted, updated, no-op (reply body is unchanged), or printed
-#   1 - authentication, reply scan, POST, or PATCH failed, or the thread has
-#       duplicate owned marker replies or a marker reply with unknown ownership
+#   1 - authentication, reply scan, POST, or PATCH failed, the write's receipt
+#       does not name the scanned account, or the thread has duplicate owned
+#       marker replies or a marker reply with unknown ownership
 #   2 - local setup failure (invalid arguments, reply body, or scratch file)
 #   7 - gh missing (SETUP_ERROR)
 
@@ -127,7 +128,7 @@ fi
 
 if [[ "$OWNED_COUNT" -eq 1 ]]; then
   if ! UNCHANGED=$(printf '%s' "$OWNED" |
-    jq -r --arg body "$BODY" --arg original "$ORIGINAL_BODY" \
+    jq -r --rawfile body <(printf '%s' "$BODY") --rawfile original <(printf '%s' "$ORIGINAL_BODY") \
       '.[0].body == $body or .[0].body == $original' 2>"$ERR_FILE"); then
     echo "reply_pr_comments: owned marker reply comparison failed: $(head -c 200 "$ERR_FILE")" >&2
     exit 1
@@ -144,20 +145,33 @@ if [[ "$BODY" != "$REPLY_MARKER"$'\n'* || -z "${REPLY_TEXT//[[:space:]]/}" ]]; t
   exit 2
 fi
 
+# reply text stays out of process arguments. the receipt must name the scanned account,
+# or an account switched after the scan wrote a reply that later scans treat as foreign.
+write_reply() {
+  local failure="$1" method="$2" endpoint="$3" expected_id="$4" receipt login
+  if ! receipt=$({ printf '%s' "$BODY" | jq -Rs '{body: .}' |
+    gh api -X "$method" "$endpoint" --input -; } 2>"$ERR_FILE"); then
+    echo "reply_pr_comments: $failure: $(head -c 200 "$ERR_FILE")" >&2
+    exit 1
+  fi
+  if ! printf '%s' "$receipt" | jq -e --arg user "$CURRENT_USER" --arg id "$expected_id" '
+      type == "object" and (.id | type == "number" and . > 0) and
+      ($id == "" or (.id | tostring) == $id) and .user.login == $user
+    ' >/dev/null 2>&1; then
+    login=$(printf '%s' "$receipt" | jq -r '.user.login? // "unknown"' 2>/dev/null) || login=unknown
+    echo "reply_pr_comments: $method receipt does not confirm a reply by $CURRENT_USER${expected_id:+ as comment $expected_id} (receipt author: $login)" >&2
+    exit 1
+  fi
+}
+
 if [[ "$OWNED_COUNT" -eq 1 ]]; then
   if ! EXISTING_ID="$(printf '%s' "$OWNED" | jq -r '.[0].id' 2>"$ERR_FILE")"; then
     echo "reply_pr_comments: owned marker reply parse failed: $(head -c 200 "$ERR_FILE")" >&2
     exit 1
   fi
-  if ! gh api -X PATCH "repos/$OWNER/$REPO/pulls/comments/$EXISTING_ID" \
-    -f body="$BODY" >/dev/null 2>"$ERR_FILE"; then
-    echo "reply_pr_comments: reply update failed for comment $EXISTING_ID: $(head -c 200 "$ERR_FILE")" >&2
-    exit 1
-  fi
+  write_reply "reply update failed for comment $EXISTING_ID" PATCH \
+    "repos/$OWNER/$REPO/pulls/comments/$EXISTING_ID" "$EXISTING_ID"
 else
-  if ! gh api -X POST "repos/$OWNER/$REPO/pulls/$PR/comments/$COMMENT_ID/replies" \
-    -f body="$BODY" >/dev/null 2>"$ERR_FILE"; then
-    echo "reply_pr_comments: reply POST failed for comment $COMMENT_ID: $(head -c 200 "$ERR_FILE")" >&2
-    exit 1
-  fi
+  write_reply "reply POST failed for comment $COMMENT_ID" POST \
+    "repos/$OWNER/$REPO/pulls/$PR/comments/$COMMENT_ID/replies" ""
 fi
