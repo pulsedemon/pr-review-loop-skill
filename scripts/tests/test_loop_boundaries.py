@@ -16,23 +16,13 @@ def comment(comment_id: str, body: str = "feedback") -> dict[str, object]:
     return {"id": comment_id, "body": body, "author": "reviewer"}
 
 
-def thread(
-    root: str = "1",
-    *,
-    body: str = "root feedback",
-    resolved: bool = False,
-    replied: bool = False,
-    replies: list[dict[str, object]] | None = None,
-) -> dict[str, object]:
-    reply_rows = (
-        replies if replies is not None else ([comment(f"{root}-reply", "reply")] if replied else [])
-    )
+def thread(*, resolved: bool = False, replied: bool = False) -> dict[str, object]:
     return {
-        "root_comment_id": root,
-        "root_comment": comment(root, body),
-        "replies": reply_rows,
+        "root_comment_id": "1",
+        "root_comment": comment("1", "root feedback"),
+        "replies": [comment("1-reply", "reply")] if replied else [],
         "is_resolved": resolved,
-        "has_reply": replied or bool(reply_rows),
+        "has_reply": replied,
     }
 
 

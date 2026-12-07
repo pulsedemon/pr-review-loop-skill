@@ -21,20 +21,15 @@ def comment(comment_id: str, body: str, author: str = "reviewer") -> dict[str, o
 
 
 def thread(
-    root_id: str = "root-1",
-    *,
-    body: str = "root body",
-    replies: list[dict[str, object]] | None = None,
-    resolved: bool = False,
-    has_reply: bool | None = None,
+    root_id: str = "root-1", *, replies: list[dict[str, object]] | None = None
 ) -> dict[str, object]:
     reply_rows = replies if replies is not None else [comment("reply-1", "first reply")]
     return {
         "root_comment_id": root_id,
-        "root_comment": comment(root_id, body),
+        "root_comment": comment(root_id, "root body"),
         "replies": reply_rows,
-        "is_resolved": resolved,
-        "has_reply": bool(reply_rows) if has_reply is None else has_reply,
+        "is_resolved": False,
+        "has_reply": bool(reply_rows),
         "comment_ids": [root_id, *(row["id"] for row in reply_rows)],
     }
 
