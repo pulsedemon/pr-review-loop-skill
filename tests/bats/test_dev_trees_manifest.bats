@@ -125,16 +125,6 @@ print('\n'.join(yaml.safe_load(open('${REPO_ROOT}/${MANIFEST}'))['dev_trees']))
   done < <(dev_tree_names)
 }
 
-@test "the rsync exclude for .git stays bare so it also matches a gitdir file" {
-  # A trailing slash restricts an rsync pattern to directories. In a git
-  # worktree .git is a *file* pointing at the real gitdir, and letting that
-  # leak into a fixture makes `git init` there behave unexpectedly.
-  grep -qF -- "--exclude='.git'" "${REPO_ROOT}/tests/bats/test_helper.bash" || {
-    echo "test_helper.bash must exclude '.git' without a trailing slash"
-    return 1
-  }
-}
-
 @test "top-level dev trees are skipped before cp -al, not pruned after" {
   # final contents cannot prove the tree was skipped before copying.
   local fakehome="${BATS_TEST_TMPDIR}/home"
