@@ -32,7 +32,7 @@ write_state_with_shallow_review() {
 JSON
 }
 
-@test "history entry with shallow_review array validates" {
+@test "history entry with shallow_review array and shallow_adversary_runs integer validates" {
   write_state_with_shallow_review
   run validate_state "${BATS_TEST_TMPDIR}/state.json"
   [[ "$status" -eq 0 ]]
@@ -92,12 +92,6 @@ JSON
   ]
 }
 JSON
-  run validate_state "${BATS_TEST_TMPDIR}/state.json"
-  [[ "$status" -eq 0 ]]
-}
-
-@test "top-level shallow_adversary_runs integer validates" {
-  write_state_with_shallow_review
   run validate_state "${BATS_TEST_TMPDIR}/state.json"
   [[ "$status" -eq 0 ]]
 }
