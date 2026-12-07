@@ -40,9 +40,9 @@ Each persona's prompt requires it to read changed files in full, grep for caller
 
 ## Why this prose is load-bearing
 
-The "never pre-create an empty file" rule prevents a real concurrent-write failure mode: when multiple reviewer subagents run in parallel and each tries to overwrite a pre-created empty file, every parallel `Write` call refuses (because none have `Read` it) and the iteration loses every reviewer's output at once. This rule is the reason reviewers have stricken empty-file pre-creation in past PRs.
+The "never pre-create an empty file" rule prevents a real concurrent-write failure mode: when multiple reviewer subagents run in parallel and each tries to overwrite a pre-created empty file, every parallel `Write` call refuses (because none have `Read` it) and the iteration loses every reviewer's output at once.
 
-The shared working tree is the same class of hazard, one layer down. Reviewers run in parallel with each other and with the orchestrator's §4e edit phase, in one checkout, so a reviewer that writes to the tree or "cleans" it can destroy an edit in progress. That happened: a reviewer read a dirty tree as stale drift and reverted it with `git checkout --`, twice, losing the §4e edit silently. The rules reviewers get are canonical in [`reviewers/_working_tree_addendum.md`](../reviewers/_working_tree_addendum.md), linked from every persona and the adversary; `tests/bats/test_addendum_link_sync.bats` pins that delivery.
+The shared working tree is the same class of hazard, one layer down. Reviewers run in parallel with each other and with the orchestrator's §4e edit phase, in one checkout, so a reviewer that writes to the tree or "cleans" it can destroy an edit in progress. A reviewer that reads a dirty tree as stale drift and reverts it with `git checkout --` loses the §4e edit silently. The rules reviewers get are canonical in [`reviewers/_working_tree_addendum.md`](../reviewers/_working_tree_addendum.md), linked from every persona and the adversary; `tests/bats/test_addendum_link_sync.bats` pins that delivery.
 
 ## See also
 

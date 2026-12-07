@@ -41,12 +41,10 @@ dependent surfaces and caveats. Edits not listed here are routed by the
 ## Add/remove/rename a persona
 
 - **Source of truth:** `reviewers/personas.yaml`
-- **Dependent surfaces:** SKILL.md "Reviewer personas" list, the `reviewer`
-  enum in `reviewers/output.schema.json`, the SKILL.md §4b Move A / A.1 /
-  B / C bullets (from the `move_a`/`move_a1`/`move_b`/`move_c` flags), and
-  panel-count phrases inside `<!-- regen:panel-count-* -->` regions
-  across `SKILL.md`, `tests/scenarios/*.md`, and `reviewers/*.md`
-  (all generator-managed via `scripts/regen.sh`); the `reviewers/<name>.md`
+- **Dependent surfaces:** the generated ones, which `scripts/regen.sh`
+  rewrites and
+  [`docs/editing-personas.md`](editing-personas.md#what-the-generator-manages-vs-not)
+  lists; the `reviewers/<name>.md`
   file remains manual and is caught by a sync test, as is the agreement
   between each `move_*` flag and the `## Procedure move` headings on disk
   (`tests/bats/test_skill_moves_persona_sync.bats`)
@@ -124,8 +122,7 @@ dependent surfaces and caveats. Edits not listed here are routed by the
   the marker, the attribution rule) and links out for the rest.
 - **A partition with no section is invisible.** `promote_findings.py` partitions
   every finding and `pr_loop_state.py` counts it, so a severity that no template
-  renders is counted and then dropped; that was the nit tier before #115 and
-  in-scope suggestions before #116. Adding a severity means adding a section.
+  renders is counted and then dropped. Adding a severity means adding a section.
 - **Suggestion and nit bullets come from `scripts/collect_open_findings.py`,**
   not from the last iteration's partitions: a delta-gated iteration skips
   personas, so an earlier finding whose owner did not run again is still open.
@@ -151,9 +148,8 @@ dependent surfaces and caveats. Edits not listed here are routed by the
   `CAP_GREP_EXCLUDES` in `tests/run.sh`, `copy_skill_tree`'s rsync excludes
   in `tests/bats/test_helper.bash`, and the leading `_GREP_EXCLUDES` entries
   in `scripts/regen_move_a1_enum.py`.
-- **Dependent surfaces:** never edit the generated blocks directly. These
-  four lists drifted five ways by hand, which is how `.worktrees` ended up
-  shipping into the Cursor install.
+- **Dependent surfaces:** never edit the generated blocks directly; the next
+  `scripts/regen.sh` run overwrites them.
 - **Not for content-specific excludes.** `docs/superpowers` and
   `tools/recall-harness/*` mean different things to each consumer
   (not-installable vs not-cap-scannable vs not-enum-scannable) and stay
@@ -193,19 +189,18 @@ dependent surfaces and caveats. Edits not listed here are routed by the
 
 - **Source of truth:** `install.sh` (detection predicates, target paths) and
   the `### <host>` section of `docs/model-overrides.md` (tier mapping)
-- **Dependent surfaces:** the "Works with" line, install table, and per-host
+- **Dependent surfaces:** the "Installs into" line, install table, and per-host
   setup sections in `README.md`; the shipped-artifact paragraph in `CLAUDE.md`;
   opencode's tier agent files under `hosts/opencode/agent/`; the install-smoke
   job in `.github/workflows/ci.yml`; the auto-update sections in
   [`docs/skill-update.md`](skill-update.md)
 - **Validate:** `bash tests/run.sh`, then install into a clean fake HOME and
-  reload the host once (opencode needs a restart; config has no hot reload)
-- *Caveat:* opencode's `task` tool has no per-invocation model parameter, so
-  tiers there resolve to installed agent definitions via `subagent_type`.
-  opencode is the only host where routing is necessarily config-time rather
-  than spawn-time. A
-  host flag must keep forcing its host past detection, and `--force` alone must
-  keep installing every host regardless of detection.
+  reload the host once (opencode needs a restart)
+- *Caveat:* opencode routes tiers through installed agent files, not
+  spawn-time arguments; see the `### opencode` section of
+  [`docs/model-overrides.md`](model-overrides.md#opencode). A host flag must
+  keep forcing its host past detection, and `--force` alone must keep
+  installing every host regardless of detection.
 - **See:** [`docs/model-overrides.md`](model-overrides.md)
 
 ## Change reviewer/delta-gate fan-out orchestration contract
@@ -253,23 +248,18 @@ dependent surfaces and caveats. Edits not listed here are routed by the
 - **Source of truth:** `docs/procedure-moves.md` for Move C (its wording is
   identical across personas); the persona's own `reviewers/*.md` file for
   Move A / A.1 / B (wording is tuned per domain)
-- **Dependent surfaces:** the SKILL.md §4b paraphrase of the Move C rule;
-  `move_c: true` personas that link to `docs/procedure-moves.md`
+- **Dependent surfaces:** the severity reminder in each `move_c: true`
+  persona's `## Procedure move C` section (manual); the SKILL.md §4b Move C
+  bullet, rendered by `_move_c` in `scripts/_move_c_bullet_for_cog.py` (run
+  `scripts/regen.sh`)
 - **Validate:** `bash tests/run.sh` (the Move C and Move A.1 drift guards)
 - **Evaluation:** [Evaluating reviewer changes](editing-personas.md#evaluating-reviewer-changes).
-- *Caveat:* on a persona that has both an applicability gate and procedure
-  moves, the gate must name the **independently triggered** moves it does not
-  override, or the prompt instructs both `approve` and a blocker on the same
-  diff. `requirements` does this for Move C, and `blind_spots` for Move A and
-  Move C; both are pinned by `tests/bats/test_applicability_gate_text.bats`.
-  Move B needs no conjunct: it fires only after a finding exists, so it cannot
-  reach the early-exit path.
-- *Caveat:* on a persona whose applicability gate early-exits above the
-  severity sections (`yagni`, `blind_spots`), a severity rule must cite the
-  gate surface id(s) that admit it, e.g. `- (c) ...`, or `- (b)(c)(d) ...` for a
-  rule that spans surfaces. A rule naming a surface the gate does not list is
-  unreachable: the persona exits above it. Pinned by
-  `tests/bats/test_gate_rule_reachability.bats`.
+- *Caveat:* on a gated persona, a severity rule must cite the gate surface
+  that admits it, and the gate must name the independently triggered moves it
+  does not override. See
+  [`docs/editing-personas.md`](editing-personas.md#severity-rule-reachability-on-gated-personas);
+  `tests/bats/test_gate_rule_reachability.bats` and
+  `tests/bats/test_applicability_gate_text.bats` pin both.
 - **See:** [`docs/procedure-moves.md`](procedure-moves.md),
   [`docs/editing-personas.md`](editing-personas.md)
 

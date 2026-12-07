@@ -17,13 +17,13 @@ would: a host LLM reads them as instructions. Before editing, see
 surfaces, and validation command for each common edit, and `CLAUDE.md` for
 the architecture.
 
-The change map and the rest of `docs/` refer to the test suite as
+The change map and the rest of `docs/` write the bats suite as
 `bash tests/run.sh`. The `uv run` prefix shown below is only needed to use
 the uv-managed toolchain; both forms run the same suite.
 
 ## One-time setup
 
-Create the [locked Python environment](README.md#python-environment-if-needed), even if your host already meets the runtime requirements, then install git hooks:
+Create the [locked Python environment](README.md#python-environment-if-needed), even if your host already meets the runtime requirements. It holds the Python tools only; the header of `tests/run.sh` lists the native tools the bats suite also needs. Then install git hooks:
 
     uv run pre-commit install
 
@@ -38,6 +38,10 @@ Run all pre-commit hooks against every file:
 Run the bats test suite:
 
     uv run bash tests/run.sh
+
+Run the pytest suite, which `tests/run.sh` does not collect:
+
+    uv run python -m pytest -q
 
 Skip a hook for a single commit (use sparingly):
 
@@ -64,6 +68,9 @@ in the `actionlint` job in `.github/workflows/ci.yml`.
 
 If you bump shfmt in `.pre-commit-config.yaml`, also update `SHFMT_VERSION` in the
 `shfmt` job in `.github/workflows/ci.yml`.
+
+If you bump shellcheck-py in `.pre-commit-config.yaml`, also update the `version:` pin
+in the `shellcheck` job in `.github/workflows/ci.yml` to the ShellCheck release it installs.
 
 ## Policy
 

@@ -1,6 +1,6 @@
 # PR-scope check mechanics (SKILL.md §3.5)
 
-This document owns the four-substep mechanics, the verdict-branch table, the non-interactive defaults, and the resume contract for `SKILL.md` §3.5. `SKILL.md` keeps only the user-visible automation contract (when prompts are allowed; the abort path → `SCOPE_SPLIT_RECOMMENDED`); everything below moved here from the original SKILL.
+This document owns the four-substep mechanics, the verdict-branch table, the non-interactive defaults, and the resume contract for `SKILL.md` §3.5. `SKILL.md` keeps only the user-visible automation contract (when prompts are allowed; the abort path → `SCOPE_SPLIT_RECOMMENDED`).
 
 ## When this step runs
 

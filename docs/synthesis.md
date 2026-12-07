@@ -1,6 +1,6 @@
 # Synthesis: Mechanics
 
-This document owns the mechanics for the §4c synthesis step. `SKILL.md` keeps only the inputs/outputs/branches/knobs contract for §4c; everything below moved here from the original SKILL.
+This document owns the mechanics for the §4c synthesis step. `SKILL.md` keeps only the inputs/outputs/branches/knobs contract for §4c.
 
 ## Matcher
 
@@ -90,4 +90,4 @@ Number of distinct reviewer outputs that must surface the same `in_scope: sugges
 
 The threshold only governs the multi-source path. Adversary endorsement (§4d.0.5) and the evidence-gated solo-adversary path use independent gates owned by the adversary knobs in [`docs/adversary.md`](adversary.md#adversary-knobs).
 
-To select the previous automatic-promotion policy explicitly, set `suggestion_promotion_threshold=2`, `adversary_promotion=true`, and `adversary_solo_promotion=true`. Existing runs retain their recorded settings and historical promotion provenance. The explicit-blocker merge behavior is independent of these opt-ins.
+To turn on all three promotion paths (reviewer agreement, adversary endorsement and the evidence-gated solo adversary), set `suggestion_promotion_threshold=2`, `adversary_promotion=true`, and `adversary_solo_promotion=true`. Existing runs retain their recorded settings and historical promotion provenance. The explicit-blocker merge behavior is independent of these opt-ins.
