@@ -85,21 +85,13 @@ Install the skill and the tier agents with:
 ./install.sh --opencode
 ```
 
-Restart opencode afterwards: it reads config, skills, and agents once at
-startup, with no hot reload. The three `prl-*` agent files ship without a
-`model` field, so every phase inherits the session model, exactly like
-`inherit`, until you set `model: <provider>/<model-id>` in each installed
-agent file under
-`${XDG_CONFIG_HOME:-~/.config}/opencode/agent/` to activate tiered routing (see
-[`docs/model-overrides.md`](docs/model-overrides.md)). The agent files are
-symlinks into this checkout, so that edit keeps the clone dirty and pauses the
-startup-sync fast-forward until you commit or revert it. opencode also
-auto-loads skills from `~/.claude/skills`, so a Claude Code install is already
-visible there; the native install keeps opencode working independently of it.
-
-Note that opencode's `task` tool has no per-invocation model parameter, unlike
-the other hosts: model tiers are realized through the installed agent
-definitions, not through spawn-time arguments.
+Restart opencode afterwards. Every phase runs on the session model until you
+set `model:` in the installed `prl-*` agent files; the
+[opencode section of `docs/model-overrides.md`](docs/model-overrides.md#opencode)
+covers the tiers, the restart, and why that edit pauses startup sync. opencode
+also auto-loads skills from `~/.claude/skills`, so a Claude Code install is
+already visible there; the native install keeps opencode working independently
+of it.
 
 ## Validation scope
 

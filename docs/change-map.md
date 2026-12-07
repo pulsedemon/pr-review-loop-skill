@@ -197,13 +197,12 @@ dependent surfaces and caveats. Edits not listed here are routed by the
   job in `.github/workflows/ci.yml`; the auto-update sections in
   [`docs/skill-update.md`](skill-update.md)
 - **Validate:** `bash tests/run.sh`, then install into a clean fake HOME and
-  reload the host once (opencode needs a restart; config has no hot reload)
-- *Caveat:* opencode's `task` tool has no per-invocation model parameter, so
-  tiers there resolve to installed agent definitions via `subagent_type`.
-  opencode is the only host where routing is necessarily config-time rather
-  than spawn-time. A
-  host flag must keep forcing its host past detection, and `--force` alone must
-  keep installing every host regardless of detection.
+  reload the host once (opencode needs a restart)
+- *Caveat:* opencode routes tiers through installed agent files, not
+  spawn-time arguments; see the `### opencode` section of
+  [`docs/model-overrides.md`](model-overrides.md#opencode). A host flag must
+  keep forcing its host past detection, and `--force` alone must keep
+  installing every host regardless of detection.
 - **See:** [`docs/model-overrides.md`](model-overrides.md)
 
 ## Change reviewer/delta-gate fan-out orchestration contract

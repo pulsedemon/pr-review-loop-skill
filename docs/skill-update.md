@@ -70,12 +70,9 @@ regardless of which symlink path invoked it.
 
 ## opencode restart semantics
 
-The opencode install is symlinked (skill dir and each `prl-*` agent file), so
-`sync_skill.sh` fast-forwarding the clone keeps the on-disk content current,
-but opencode reads config, skills, and agents once at startup and never
-hot-reloads. A running opencode session keeps using the previously loaded
-skill version until it is restarted. Same rule after editing an agent file:
-restart to reload it.
+`sync_skill.sh` keeps the symlinked opencode install current on disk, but a
+running opencode session keeps the skill and agents it loaded at startup until
+it is restarted ([opencode](model-overrides.md#opencode) has no hot reload).
 
 ## Hardlink (Cursor) installs
 
