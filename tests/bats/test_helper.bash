@@ -8,15 +8,10 @@
 #     `stub_cmd <name> <script body>`.
 
 REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
-# Physical path — matches install.sh SOURCE_DIR (pwd -P) for marker assertions.
+# Physical path, matching install.sh SOURCE_DIR (pwd -P) for marker assertions.
 # shellcheck disable=SC2034  # used by *.bats files that `load` this helper
 REPO_ROOT_PHYSICAL="$(cd "${REPO_ROOT}" && pwd -P)"
 
-# Match install.sh inode_of: GNU -c first, then BSD -f.
-inode_of() {
-  local path="$1"
-  stat -c '%i' "$path" 2>/dev/null || stat -f '%i' "$path"
-}
 # shellcheck disable=SC2034  # used by *.bats files that `load` this helper
 SCRIPTS="${REPO_ROOT}/scripts"
 
@@ -87,8 +82,8 @@ make_tmp_repo() {
 
 # Copy the skill repo into a temp dir for tests that mutate skill files
 # (e.g. corrupting a schema, stripping a version) and then run a script
-# against the copy. Excludes dev-only trees — chiefly the 50 MB .venv,
-# but also .git and lint caches — none of which any skill script reads.
+# against the copy. Excludes dev-only trees: chiefly the 50 MB .venv,
+# but also .git and lint caches, none of which any skill script reads.
 # A plain `cp -r "$REPO_ROOT"` copies all of it and dominates those tests'
 # runtime. Defaults the destination to $BATS_TEST_TMPDIR/skill.
 #
@@ -108,7 +103,7 @@ copy_skill_tree() {
   local dest="${1:-${BATS_TEST_TMPDIR}/skill}"
   mkdir -p "$dest"
   # `.git` (no trailing slash) excludes the entry whether it is a directory
-  # (normal clone) or a file (a git worktree's gitdir pointer) — a trailing
+  # (normal clone) or a file (a git worktree's gitdir pointer). A trailing
   # slash would match only the directory form and leak the worktree pointer.
   # Generated from manifests/dev-trees.yaml; an array rather than inline flags
   # because a cog marker inside a backslash-continued command would terminate
