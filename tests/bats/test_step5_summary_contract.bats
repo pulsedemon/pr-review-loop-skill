@@ -48,6 +48,7 @@ _summary_routing_instruction() {
 
 @test "iteration entry and completion compare the same base branch tip" {
   local entry completion origin head tip other forced diagnostic="${BATS_TEST_TMPDIR}/completion.err"
+  local base_diagnostic="${BATS_TEST_TMPDIR}/review-base.err"
   local after=$'\nprintf "AFTER %s %s\\n" "$REVIEW_BASE" "$BASE_SHA"'
   entry=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "#### 4a. Gather context for this iteration")
   entry=${entry//<owner>/owner}
@@ -79,7 +80,7 @@ _summary_routing_instruction() {
         baseRefName:\$name,baseRefOid:\"3333333333333333333333333333333333333333\",
         baseRef:{target:{oid:\$tip}}}}}}"
   '
-  export GH_FORCE_TTY=1 CLICOLOR_FORCE=1
+  export GH_FORCE_TTY=1 CLICOLOR_FORCE=1 REVIEW_BASE_DIAGNOSTIC="$base_diagnostic"
 
   run env HEAD_SHA="$head" BASE_NAME=main BASE_TIP="$tip" SKILL_ROOT="$REPO_ROOT" bash -c "$entry$after"
   [[ "$status" -eq 0 && "$output" == "AFTER {\"branch\":\"main\",\"sha\":\"$tip\"} $tip" ]]
@@ -127,10 +128,11 @@ PY
   # a tip that exists nowhere must stop the block; plain bash adds no errexit.
   run env HEAD_SHA="$head" BASE_NAME=main BASE_TIP=4444444444444444444444444444444444444444 \
     SKILL_ROOT="$REPO_ROOT" bash -c "$entry$after"
-  [[ "$status" -ne 0 && "$output" != *AFTER* ]]
+  [[ "$status" -ne 0 && -z "$output" ]]
+  [[ "$(cat "$base_diagnostic")" == *"base 4444444444444444444444444444444444444444 is not available locally" ]]
 
   run env GH_FAIL=1 HEAD_SHA="$head" BASE_NAME=main BASE_TIP="$tip" SKILL_ROOT="$REPO_ROOT" bash -c "$entry$after"
-  [[ "$status" -ne 0 && "$output" == *"github unavailable"* && "$output" != *AFTER* ]]
+  [[ "$status" -eq 1 && -z "$output" && "$(cat "$base_diagnostic")" == "pr_refs: github unavailable" ]]
 }
 
 @test "terminal routing rejects a formatted duplicate status in a grouped row" {

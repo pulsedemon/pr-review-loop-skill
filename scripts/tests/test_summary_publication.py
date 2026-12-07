@@ -1855,6 +1855,13 @@ def test_pr_refs_cli_reports_refs_or_fails_cleanly(checkout):
     assert result.stderr.startswith("pr_refs: ")
 
 
+@pytest.mark.parametrize("args", [("o", "r", "notanumber"), ("o", "r")])
+def test_pr_refs_cli_rejects_bad_arguments_with_usage(checkout, args):
+    result = checkout.run("python3", "pr_refs.py", *args)
+    assert (result.returncode, result.stdout) == (2, "")
+    assert result.stderr.startswith("usage: pr_refs.py ")
+
+
 def test_approval_accepts_a_valid_nonbreaking_space_base(checkout):
     snapshot = approval_snapshot(checkout, branch="\u00a0")
     expect(
