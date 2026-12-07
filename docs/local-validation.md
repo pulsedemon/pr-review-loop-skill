@@ -31,7 +31,9 @@ CI runs the full suite: a failed check becomes a blocker through
 ## Failures
 
 A failing covering-test command is a failing local check under §4f exit 3, with the same single
-correction, rerun and rollback rules. Keep each failing command's complete output in its own file
+correction, rerun and rollback rules. Decide on the correction only after reading every failing
+check from both parts; when any of them has no supported in-scope correction, make none and roll
+back. Keep each failing command's complete output in its own file
 under `<git-dir>/pr-loop/`, not in the helper's output file, which each helper run deletes. Read
 it in full, as for the helper's failures. It stays local.
 
