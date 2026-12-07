@@ -271,12 +271,12 @@ Implement each blocker in the plan. When higher-priority instructions require fi
 bash "$SKILL_ROOT/scripts/run_local_validation.sh" 2> <diagnostic_file>
 ```
 
-The script detects the repo stack (Node, Python, Go, Rust, Ruby) and runs the standard test/lint/typecheck commands for it. Stderr carries a per-check pass/fail marker plus the tail of any failing output and a `# full output: <path>` line naming the file that holds every failing check's complete output.
+The script detects the repo stack (Node, Python, Go, Rust, Ruby) and runs its static checks (lint, typecheck, vet), never its tests. Stderr carries a per-check pass/fail marker plus the tail of any failing output and a `# full output: <path>` line naming the file that holds every failing check's complete output. On exits 0, 2 and 3, then run the [covering tests](docs/local-validation.md#covering-tests); a failing one follows exit 3.
 
-- **0**: all detected validators passed (or nothing to run). Continue to 4g.
+- **0**: all detected validators passed (or nothing to run). Continue to 4g once the covering tests pass.
 - **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.
-- **2**: no recognized stack. Soft pass: log a note in state's history entry under `addressed` (e.g., `"local validation skipped: no recognized stack"`) and continue to 4g.
-- **3**: a validator failed. Read each failed command and its complete output from the reported file, not just the tail. Inspect this iteration’s diff and the failing behavior. If the evidence supports an in-scope correction, correct or replace the edit once in this iteration, preserving the original fix and validator coverage. Rerun the full helper. Continue to 4g only on exit 0 after confirming every previously failing check actually ran and passed (npm/pnpm `--if-present` can silently skip a removed script).
+- **2**: no recognized stack. Soft pass: log a note in state's history entry under `addressed` (e.g., `"local validation skipped: no recognized stack"`) and continue to 4g once the covering tests pass.
+- **3**: a validator or [covering test](docs/local-validation.md#failures) failed. Read each failed command and its complete output from its file, not just the tail. Inspect this iteration’s diff and the failing behavior. If the evidence supports an in-scope correction, correct or replace the edit once in this iteration, preserving the original fix and validator coverage. Rerun the helper and the covering tests. Continue to 4g only on exit 0 after confirming every previously failing check actually ran and passed (npm/pnpm `--if-present` can silently skip a removed script).
 
 If no correction is supported or recovery fails, retain the outstanding check names and concise diagnostics, including checks skipped on rerun. Undo only the recorded edits and remove only files created by this iteration. Preserve pre-existing or concurrent changes and report any overlap that prevents safe restoration. On retry exit 1, report the setup diagnostic via `SETUP_ERROR`. Otherwise record `tests_regressed: true` and exit `TESTS_REGRESSED` directly to Step 5.
 

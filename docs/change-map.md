@@ -27,6 +27,7 @@ dependent surfaces and caveats. Edits not listed here are routed by the
 | [Skip another dev-only tree](#skip-another-dev-only-tree) | `manifests/dev-trees.yaml` | `scripts/regen.sh` then `bash tests/run.sh` |
 | [Change a loop exit condition](#change-a-loop-exit-condition) | `scripts/check_exit_conditions.py` | `bash tests/run.sh` then `uv run python -m pytest -q` |
 | [Change what the Step 5 summary shows](#change-what-the-step-5-summary-shows) | `docs/step5-summary.md` + `templates/summary_*.md` | `bash tests/run.sh` then `uv run python -m pytest -q` |
+| [Change §4f local validation](#change-4f-local-validation) | `scripts/run_local_validation.sh` + `docs/local-validation.md` | `bats tests/bats/run_local_validation.bats` + Scenario 33 host run |
 | [Add a CI integration](#add-a-ci-integration) | new `ci-integrations/<name>.md` | `bash tests/run.sh` |
 | [Add or change host support](#add-or-change-host-support) | `install.sh` + `docs/model-overrides.md` | `bash tests/run.sh` + `bats tests/bats/install_uninstall.bats` |
 | [Change reviewer/delta-gate fan-out orchestration contract](#change-reviewerdelta-gate-fan-out-orchestration-contract) | `SKILL.md` | `bash tests/run.sh` + Scenario 26 manual check |
@@ -172,6 +173,17 @@ dependent surfaces and caveats. Edits not listed here are routed by the
   against the schema `maximum`; the host enforces the cap at the §4d gate in `SKILL.md`. Where the literal may
   appear is listed in [`docs/adversary.md`](adversary.md#cap-source-of-truth).
 - **See:** [`docs/adversary.md`](adversary.md), [`docs/generators.md`](generators.md)
+
+## Change §4f local validation
+
+- **Source of truth:** `scripts/run_local_validation.sh` for the static
+  checks per stack, `docs/local-validation.md` for how the host picks and
+  runs the covering tests
+- **Dependent surfaces:** `SKILL.md` §4f; Scenario 33
+  (`tests/scenarios/33-local-validation-recovery.md`)
+- **Validate:** `bats tests/bats/run_local_validation.bats`, then a Scenario 33
+  host run for a change to the covering-test procedure or §4f routing
+- **See:** [`docs/local-validation.md`](local-validation.md)
 
 ## Add a CI integration
 
