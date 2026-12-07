@@ -182,18 +182,26 @@ if errors:
 PY
 }
 
+# create <dir> holding symlinks to only the named commands found on PATH, for
+# tests that run a script under PATH="<dir>" to simulate missing tools.
+restricted_path() {
+  local dir="$1" cmd
+  shift
+  mkdir -p "$dir"
+  for cmd in "$@"; do
+    if command -v "$cmd" >/dev/null 2>&1; then
+      ln -sf "$(command -v "$cmd")" "$dir/$cmd"
+    fi
+  done
+}
+
 # Shared sonar prerequisite tests. Accepts the script path relative to $SCRIPTS.
 # Usage in a @test: assert_sonar_exits_2_missing_cli "fetch_sonar.sh"
 # shellcheck disable=SC2154  # $status and $output are set by bats `run`
 assert_sonar_exits_2_missing_cli() {
   local script="$1"
   local p="${BATS_TEST_TMPDIR}/no-sonar"
-  mkdir -p "$p"
-  for cmd in bash git jq sed awk grep dirname cat; do
-    if command -v "$cmd" >/dev/null 2>&1; then
-      ln -sf "$(command -v "$cmd")" "$p/$cmd"
-    fi
-  done
+  restricted_path "$p" bash git jq sed awk grep dirname cat
   PATH="$p" run bash "${SCRIPTS}/${script}" 42
   [[ "$status" -eq 2 ]]
   [[ "$output" == *"sonar"* ]]
