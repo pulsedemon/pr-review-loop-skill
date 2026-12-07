@@ -2,7 +2,7 @@
 
 This directory has two layers of test coverage:
 
-- **`bats/`**: automated bats tests for the helper scripts in `scripts/`. Run with `bash tests/run.sh`. Requires [bats-core](https://github.com/bats-core/bats-core) (`brew install bats-core` on macOS, `apt-get install -y bats` on Ubuntu), `python3` with the `pyyaml` and `jsonschema` packages (`pip install pyyaml jsonschema`), plus `jq` and `git`. Wired into CI in `.github/workflows/ci.yml`.
+- **`bats/`**: automated bats tests for the helper scripts in `scripts/`. Run with `bash tests/run.sh`; its header lists the prerequisites, and [CONTRIBUTING.md](../CONTRIBUTING.md#one-time-setup) sets up the Python ones. Wired into CI in `.github/workflows/ci.yml`.
 - **`scenarios/`**: pressure-test fixtures for the agent-level behavior of the loop. `tests/scenarios/manifest.yaml` is the source of truth for each scenario's validation tier: `ci_trusted`, `manual_validated`, or `design_only`. The scenario files remain the human-readable fixtures and traceability docs.
 
 The two layers are complementary: bats covers the deterministic plumbing, scenarios cover the agent's discipline.

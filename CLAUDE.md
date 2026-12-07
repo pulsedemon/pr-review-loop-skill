@@ -22,7 +22,7 @@ scripts/regen-check.sh         # --check companion; CI gate, exits 5 on drift
 
 The `personas.yaml ↔ filesystem ↔ schema` invariants are not checked by `validate_metadata.py`; they are enforced by the bats sync tests (via `scripts/personas_manifest.py`) and by `scripts/regen-check.sh`.
 
-`tests/run.sh` requires `bats-core >= 1.7`, `jq`, `git`, and `python3` with `pyyaml` + `jsonschema`. Older Ubuntu `bats` 1.2.x is rejected by the script.
+The header of `tests/run.sh` lists its prerequisites; the `uv` setup in `CONTRIBUTING.md` installs only the Python ones.
 
 CI (`.github/workflows/ci.yml`) runs: shellcheck, markdownlint (config in `.markdownlint.json`), `validate_metadata.py`, ruff, the bats suite, and an install-smoke test. The toolchain is Markdown, Bash, and Python.
 

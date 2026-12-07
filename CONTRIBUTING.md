@@ -23,7 +23,7 @@ the uv-managed toolchain; both forms run the same suite.
 
 ## One-time setup
 
-Create the [locked Python environment](README.md#python-environment-if-needed), even if your host already meets the runtime requirements, then install git hooks:
+Create the [locked Python environment](README.md#python-environment-if-needed), even if your host already meets the runtime requirements. It holds the Python tools only; the header of `tests/run.sh` lists the native tools the bats suite also needs. Then install git hooks:
 
     uv run pre-commit install
 
