@@ -6,7 +6,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from scenario_validation import (  # type: ignore[import-not-found]
+from scenario_validation import (
     ValidationError,
     _main,
     extract_validation_status,

@@ -760,6 +760,25 @@ def run_cli(payload, state, extra_args=()):
     )
 
 
+def _promote(findings):
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT.with_name("promote_findings.py"))],
+        input=json.dumps(
+            {
+                "findings": findings,
+                "suggestion_promotion_threshold": 2,
+                "adversary_promotion": True,
+                "adversary_solo_promotion": True,
+                "demoted": [],
+            }
+        ),
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout)
+
+
 @pytest.fixture
 def state_file(tmp_path):
     path = tmp_path / "state.json"
@@ -1048,38 +1067,25 @@ def test_the_real_synthesizers_output_flows_straight_into_the_collector(tmp_path
     shipped requiring a per-finding `reviewer` no synthesized finding carries:
     a contract mismatch a hand-built fixture cannot see.
     """
-    panel = {
-        "findings": [
-            {
-                "severity": "suggestion",
-                "scope": "in_scope",
-                "file": "src/a.py",
-                "line": 10,
-                "summary": "the retry budget is not reset between attempts",
-                "source_reviewers": ["correctness"],
-            },
-            {
-                "severity": "nit",
-                "scope": "in_scope",
-                "file": "src/b.py",
-                "line": 4,
-                "summary": "the log message says user when it means account",
-                "source_reviewers": ["comments"],
-            },
-        ],
-        "suggestion_promotion_threshold": 2,
-        "adversary_promotion": True,
-        "adversary_solo_promotion": True,
-        "demoted": [],
-    }
-    synthesized = subprocess.run(
-        [sys.executable, str(SCRIPT.parent / "promote_findings.py")],
-        input=json.dumps(panel),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    partitions = json.loads(synthesized.stdout)
+    findings = [
+        {
+            "severity": "suggestion",
+            "scope": "in_scope",
+            "file": "src/a.py",
+            "line": 10,
+            "summary": "the retry budget is not reset between attempts",
+            "source_reviewers": ["correctness"],
+        },
+        {
+            "severity": "nit",
+            "scope": "in_scope",
+            "file": "src/b.py",
+            "line": 4,
+            "summary": "the log message says user when it means account",
+            "source_reviewers": ["comments"],
+        },
+    ]
+    partitions = _promote(findings)
     assert not any("reviewer" in f for f in partitions["suggestions"] + partitions["nits"])
 
     state = tmp_path / "state.json"
@@ -1190,30 +1196,10 @@ def test_current_deferral_retires_a_skipped_owners_finding(tmp_path, evidence_fa
             "line": 10,
             "snippet": "cache.clear()",
         }
-    promotion = subprocess.run(
-        [sys.executable, str(SCRIPT.with_name("promote_findings.py"))],
-        input=json.dumps(
-            {
-                "findings": [raw],
-                "suggestion_promotion_threshold": 2,
-                "adversary_promotion": True,
-                "adversary_solo_promotion": True,
-                "demoted": [],
-            }
-        ),
-        text=True,
-        capture_output=True,
-    )
-    assert promotion.returncode == 0, promotion.stderr
-    partitions = json.loads(promotion.stdout)
+    partitions = _promote([raw])
     assert len(partitions["deferred"]) == 1
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--state", str(state)],
-        input=json.dumps(
-            {**partitions, "iteration": 2, "findings": [raw], "panel_ran": ["correctness"]}
-        ),
-        text=True,
-        capture_output=True,
+    result = run_cli(
+        {**partitions, "iteration": 2, "findings": [raw], "panel_ran": ["correctness"]}, state
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"suggestions": [], "nits": [], "carried": 0}

@@ -6,7 +6,7 @@ import io
 import json
 
 import pytest
-from validate_pr_scope_output import (  # type: ignore[import-not-found]
+from validate_pr_scope_output import (
     PrScopeOutputValidationError,
     _main,
     validate_pr_scope_output,
@@ -100,22 +100,27 @@ def make_payload(**updates: object) -> dict[str, object]:
     return payload
 
 
-def test_validate_pr_scope_output_accepts_complete_partition() -> None:
+def _validate(
+    *,
+    payload: dict[str, object],
+    per_file: list[dict[str, object]] = PER_FILE,
+    excluded_paths: list[str] = EXCLUDED_PATHS,
+    new_loc_total: int = NEW_LOC_TOTAL,
+) -> None:
     validate_pr_scope_output(
-        payload=make_payload(),
-        per_file=PER_FILE,
-        excluded_paths=EXCLUDED_PATHS,
-        new_loc_total=NEW_LOC_TOTAL,
+        payload=payload,
+        per_file=per_file,
+        excluded_paths=excluded_paths,
+        new_loc_total=new_loc_total,
     )
+
+
+def test_validate_pr_scope_output_accepts_complete_partition() -> None:
+    _validate(payload=make_payload())
 
 
 def test_validate_pr_scope_output_accepts_atomic_verdict() -> None:
-    validate_pr_scope_output(
-        payload={"gate": "pr-scope", "verdict": "atomic", "summary": "PR is already atomic."},
-        per_file=PER_FILE,
-        excluded_paths=EXCLUDED_PATHS,
-        new_loc_total=NEW_LOC_TOTAL,
-    )
+    _validate(payload={"gate": "pr-scope", "verdict": "atomic", "summary": "PR is already atomic."})
 
 
 @pytest.mark.parametrize(
@@ -145,37 +150,22 @@ def test_validate_pr_scope_output_rejects_atomic_shape_extras(
     payload: dict[str, object],
 ) -> None:
     with pytest.raises(PrScopeOutputValidationError, match="atomic payload"):
-        validate_pr_scope_output(
-            payload=payload,
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
-        )
+        _validate(payload=payload)
 
 
 def test_validate_pr_scope_output_rejects_request_split_top_level_extras() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="request_split payload"):
-        validate_pr_scope_output(
-            payload=make_payload(extra=True),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
-        )
+        _validate(payload=make_payload(extra=True))
 
 
 def test_validate_pr_scope_output_rejects_split_extras() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="split has unexpected"):
-        validate_pr_scope_output(
-            payload=make_payload(splits=[{**CATALOG_SPLIT, "extra": True}, INVOICE_SPLIT]),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
-        )
+        _validate(payload=make_payload(splits=[{**CATALOG_SPLIT, "extra": True}, INVOICE_SPLIT]))
 
 
 def test_validate_pr_scope_output_rejects_partial_file_extras() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="partial file entry"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 splits=[
                     CATALOG_SPLIT,
@@ -195,9 +185,6 @@ def test_validate_pr_scope_output_rejects_partial_file_extras() -> None:
                 ],
                 remaining_in_original=REMAINING_PATHS,
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
@@ -210,12 +197,7 @@ def test_validate_pr_scope_output_rejects_wrong_gate(gate: object) -> None:
         payload["gate"] = gate
 
     with pytest.raises(PrScopeOutputValidationError, match="payload.gate"):
-        validate_pr_scope_output(
-            payload=payload,
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
-        )
+        _validate(payload=payload)
 
 
 @pytest.mark.parametrize("verdict", [None, "bogus"])
@@ -227,12 +209,7 @@ def test_validate_pr_scope_output_rejects_invalid_verdict(verdict: object) -> No
         payload["verdict"] = verdict
 
     with pytest.raises(PrScopeOutputValidationError, match="payload.verdict"):
-        validate_pr_scope_output(
-            payload=payload,
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
-        )
+        _validate(payload=payload)
 
 
 @pytest.mark.parametrize(
@@ -253,17 +230,12 @@ def test_validate_pr_scope_output_rejects_missing_or_blank_summary(
     payload: dict[str, object],
 ) -> None:
     with pytest.raises(PrScopeOutputValidationError, match="payload.summary"):
-        validate_pr_scope_output(
-            payload=payload,
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
-        )
+        _validate(payload=payload)
 
 
 def test_validate_pr_scope_output_rejects_more_than_four_splits() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="more than 4 splits"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 summary="Too many splits.",
                 splits=[
@@ -307,50 +279,36 @@ def test_validate_pr_scope_output_rejects_more_than_four_splits() -> None:
                 ],
                 remaining_in_original=[],
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
 def test_validate_pr_scope_output_rejects_duplicate_split_names() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="split.name 'duplicate'"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 splits=[
                     {**CATALOG_SPLIT, "name": "duplicate"},
                     {**INVOICE_SPLIT, "name": "duplicate"},
                 ],
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
 def test_validate_pr_scope_output_rejects_unknown_split_dependency() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="unknown split 'missing'"):
-        validate_pr_scope_output(
-            payload=make_payload(splits=[{**CATALOG_SPLIT, "depends_on": ["missing"]}]),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
-        )
+        _validate(payload=make_payload(splits=[{**CATALOG_SPLIT, "depends_on": ["missing"]}]))
 
 
 def test_validate_pr_scope_output_rejects_null_dependency_before_persistence() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="depends_on must be a list"):
-        validate_pr_scope_output(
-            payload=make_payload(splits=[{**CATALOG_SPLIT, "depends_on": None}, INVOICE_SPLIT]),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
+        _validate(
+            payload=make_payload(splits=[{**CATALOG_SPLIT, "depends_on": None}, INVOICE_SPLIT])
         )
 
 
 def test_validate_pr_scope_output_rejects_self_dependency() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="cannot reference itself"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 splits=[
                     {
@@ -360,16 +318,13 @@ def test_validate_pr_scope_output_rejects_self_dependency() -> None:
                     INVOICE_SPLIT,
                 ],
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
 def validate_three_split_dependencies(
     *, catalog: list[str], invoice: list[str], strings: list[str]
 ) -> None:
-    validate_pr_scope_output(
+    _validate(
         payload=make_payload(
             splits=[
                 {**CATALOG_SPLIT, "depends_on": catalog},
@@ -378,9 +333,6 @@ def validate_three_split_dependencies(
             ],
             remaining_in_original=["docs/changelog.md"],
         ),
-        per_file=PER_FILE,
-        excluded_paths=EXCLUDED_PATHS,
-        new_loc_total=NEW_LOC_TOTAL,
     )
 
 
@@ -421,7 +373,7 @@ def test_validate_pr_scope_output_rejects_partial_split_missing_from_remaining()
         PrScopeOutputValidationError,
         match="partial-file split paths must also remain",
     ):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 summary="Partial split without remainder.",
                 splits=[
@@ -439,14 +391,11 @@ def test_validate_pr_scope_output_rejects_partial_split_missing_from_remaining()
                     "docs/changelog.md",
                 ],
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
 def test_validate_pr_scope_output_accepts_reasonable_partial_split() -> None:
-    validate_pr_scope_output(
+    _validate(
         payload=make_payload(
             summary="Whole-file splits plus a partial move out of strings.",
             splits=[
@@ -461,15 +410,12 @@ def test_validate_pr_scope_output_accepts_reasonable_partial_split() -> None:
             ],
             remaining_in_original=REMAINING_PATHS,
         ),
-        per_file=PER_FILE,
-        excluded_paths=EXCLUDED_PATHS,
-        new_loc_total=NEW_LOC_TOTAL,
     )
 
 
 def test_validate_pr_scope_output_rejects_blank_partial_hunk() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="non-empty string 'hunks' list"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 splits=[
                     CATALOG_SPLIT,
@@ -482,9 +428,6 @@ def test_validate_pr_scope_output_rejects_blank_partial_hunk() -> None:
                     },
                 ],
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
@@ -493,7 +436,7 @@ def test_validate_pr_scope_output_rejects_whole_file_overcount_in_partial_split(
         PrScopeOutputValidationError,
         match="implies whole-file splits exceed",
     ):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 splits=[
                     {
@@ -522,7 +465,7 @@ def test_validate_pr_scope_output_rejects_whole_and_partial_same_path() -> None:
         PrScopeOutputValidationError,
         match="cannot be both whole-file and partial-file assigned",
     ):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 summary="Same path as whole and partial.",
                 splits=[
@@ -539,9 +482,6 @@ def test_validate_pr_scope_output_rejects_whole_and_partial_same_path() -> None:
                 ],
                 remaining_in_original=REMAINING_PATHS,
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
@@ -556,27 +496,24 @@ def test_validate_pr_scope_output_rejects_duplicate_per_file_paths() -> None:
     ]
 
     with pytest.raises(PrScopeOutputValidationError, match="per_file\\[8\\].path"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(),
             per_file=duplicate_per_file,
-            excluded_paths=EXCLUDED_PATHS,
             new_loc_total=NEW_LOC_TOTAL + 4,
         )
 
 
 def test_validate_pr_scope_output_rejects_new_loc_total_mismatch() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="new_loc_total must equal"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
             new_loc_total=NEW_LOC_TOTAL + 1,
         )
 
 
 def test_validate_pr_scope_output_rejects_excluded_path_in_split() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="excluded path"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 summary="Bad split.",
                 splits=[
@@ -589,15 +526,12 @@ def test_validate_pr_scope_output_rejects_excluded_path_in_split() -> None:
                 ],
                 remaining_in_original=[entry["path"] for entry in PER_FILE],
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
 def test_validate_pr_scope_output_rejects_duplicate_whole_file_assignment() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="assigned more than once"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 summary="Duplicates a file.",
                 splits=[
@@ -620,15 +554,12 @@ def test_validate_pr_scope_output_rejects_duplicate_whole_file_assignment() -> N
                     if entry["path"] != "apps/web/server/middleware/catalog-preview.ts"
                 ],
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
 def test_validate_pr_scope_output_rejects_whole_file_split_remaining_overlap() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="cannot appear in both"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 summary="Keeps split file in original PR.",
                 remaining_in_original=[
@@ -636,15 +567,12 @@ def test_validate_pr_scope_output_rejects_whole_file_split_remaining_overlap() -
                     *REMAINING_PATHS,
                 ],
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
 def test_validate_pr_scope_output_rejects_duplicate_partial_assignment() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="assigned more than once"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 summary="Duplicates a partial path.",
                 splits=[
@@ -668,15 +596,12 @@ def test_validate_pr_scope_output_rejects_duplicate_partial_assignment() -> None
                 ]
                 + ["apps/web/utils/strings.ts"],
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
 def test_validate_pr_scope_output_rejects_duplicate_remaining_entry() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="listed more than once"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 summary="Duplicates remaining path.",
                 remaining_in_original=[
@@ -686,15 +611,12 @@ def test_validate_pr_scope_output_rejects_duplicate_remaining_entry() -> None:
                     "docs/changelog.md",
                 ],
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
 def test_validate_pr_scope_output_rejects_missing_file_coverage() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="missing changed files"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 summary="Misses changelog.",
                 remaining_in_original=[
@@ -702,15 +624,12 @@ def test_validate_pr_scope_output_rejects_missing_file_coverage() -> None:
                     "apps/web/utils/strings.test.ts",
                 ],
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
 def test_validate_pr_scope_output_rejects_loc_mismatch_without_partial_splits() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="estimated_new_loc total"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(
                 summary="Bad math.",
                 splits=[
@@ -718,9 +637,6 @@ def test_validate_pr_scope_output_rejects_loc_mismatch_without_partial_splits() 
                     {**INVOICE_SPLIT, "estimated_new_loc": 500},
                 ],
             ),
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
@@ -729,7 +645,7 @@ def test_validate_pr_scope_output_rejects_gross_loc_mismatch_with_partial_split(
         PrScopeOutputValidationError,
         match="exceeds the partials' total LOC",
     ):
-        validate_pr_scope_output(
+        _validate(
             payload={
                 "gate": "pr-scope",
                 "verdict": "request_split",
@@ -746,15 +662,12 @@ def test_validate_pr_scope_output_rejects_gross_loc_mismatch_with_partial_split(
                 ],
                 "remaining_in_original": [entry["path"] for entry in PER_FILE],
             },
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
 def test_validate_pr_scope_output_rejects_zero_loc_partial_split() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="positive estimated_new_loc"):
-        validate_pr_scope_output(
+        _validate(
             payload={
                 "gate": "pr-scope",
                 "verdict": "request_split",
@@ -771,15 +684,12 @@ def test_validate_pr_scope_output_rejects_zero_loc_partial_split() -> None:
                 ],
                 "remaining_in_original": [entry["path"] for entry in PER_FILE],
             },
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
 def test_validate_pr_scope_output_rejects_malformed_split_shape() -> None:
     with pytest.raises(PrScopeOutputValidationError, match="split.name must be a non-empty string"):
-        validate_pr_scope_output(
+        _validate(
             payload={
                 "gate": "pr-scope",
                 "verdict": "request_split",
@@ -796,9 +706,6 @@ def test_validate_pr_scope_output_rejects_malformed_split_shape() -> None:
                     if entry["path"] != "apps/web/server/middleware/catalog-preview.ts"
                 ],
             },
-            per_file=PER_FILE,
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
@@ -806,11 +713,9 @@ def test_validate_pr_scope_output_rejects_per_file_entry_missing_path_cleanly() 
     malformed_per_file = [{"added": 10, "deleted": 0}]
 
     with pytest.raises(PrScopeOutputValidationError, match="per_file\\[0\\].path"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(),
             per_file=malformed_per_file,  # type: ignore[arg-type]
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
@@ -821,11 +726,9 @@ def test_validate_pr_scope_output_rejects_malformed_per_file_added_cleanly(
     malformed_per_file = [{"path": "apps/web/utils/strings.ts", "added": added}]
 
     with pytest.raises(PrScopeOutputValidationError, match="per_file\\[0\\].added"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(),
             per_file=malformed_per_file,  # type: ignore[arg-type]
-            excluded_paths=EXCLUDED_PATHS,
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 
@@ -834,11 +737,9 @@ def test_validate_pr_scope_output_rejects_malformed_excluded_paths_cleanly(
     excluded_path: object,
 ) -> None:
     with pytest.raises(PrScopeOutputValidationError, match="excluded_paths\\[0\\]"):
-        validate_pr_scope_output(
+        _validate(
             payload=make_payload(),
-            per_file=PER_FILE,
             excluded_paths=[excluded_path],  # type: ignore[list-item]
-            new_loc_total=NEW_LOC_TOTAL,
         )
 
 

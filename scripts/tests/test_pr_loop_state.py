@@ -16,8 +16,8 @@ import finding_contract
 import pr_loop_state as loop_state
 import pytest
 from jsonschema import Draft202012Validator
-from personas_manifest import load_manifest  # type: ignore[import-not-found]
-from pr_loop_state import (  # type: ignore[import-not-found]
+from personas_manifest import load_manifest
+from pr_loop_state import (
     APPROVER_LIST,
     StateValidationError,
     _load_state_schema,

@@ -17,7 +17,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GENERATOR = REPO_ROOT / "scripts" / "regen_adversary_caps.py"
 
 
-def _seed(tmp_path: Path, cap: int = 2) -> dict[str, Path]:
+def _seed(tmp_path: Path) -> dict[str, Path]:
+    cap = 2
     manifest = tmp_path / "manifests" / "adversary-caps.yaml"
     manifest.parent.mkdir(parents=True)
     manifest.write_text(f"cap: {cap}\n")
@@ -91,7 +92,7 @@ def _run(paths: dict[str, Path], *args: str) -> subprocess.CompletedProcess[str]
 
 
 def test_check_clean_tree_exits_zero(tmp_path: Path) -> None:
-    paths = _seed(tmp_path, cap=2)
+    paths = _seed(tmp_path)
     result = _run(paths, "--check")
     assert result.returncode == 0, result.stderr
 
@@ -109,7 +110,7 @@ def test_check_reports_integer_decode_limit(tmp_path: Path, monkeypatch) -> None
 
 
 def test_check_drifted_schema_exits_five(tmp_path: Path) -> None:
-    paths = _seed(tmp_path, cap=2)
+    paths = _seed(tmp_path)
     text = paths["schema"].read_text().replace('"maximum": 2', '"maximum": 3', 1)
     paths["schema"].write_text(text)
     result = _run(paths, "--check")
@@ -118,7 +119,7 @@ def test_check_drifted_schema_exits_five(tmp_path: Path) -> None:
 
 
 def test_check_drifted_helper_exits_five(tmp_path: Path) -> None:
-    paths = _seed(tmp_path, cap=2)
+    paths = _seed(tmp_path)
     paths["helper"].write_text(
         paths["helper"].read_text().replace("ADVERSARY_CAP=2", "ADVERSARY_CAP=3")
     )
@@ -127,14 +128,14 @@ def test_check_drifted_helper_exits_five(tmp_path: Path) -> None:
 
 
 def test_check_drifted_doc_exits_five(tmp_path: Path) -> None:
-    paths = _seed(tmp_path, cap=2)
+    paths = _seed(tmp_path)
     paths["doc"].write_text(paths["doc"].read_text().replace("The cap is 2", "The cap is 3"))
     result = _run(paths, "--check")
     assert result.returncode == 5
 
 
 def test_write_repairs_drift(tmp_path: Path) -> None:
-    paths = _seed(tmp_path, cap=2)
+    paths = _seed(tmp_path)
     paths["helper"].chmod(0o755)
     expected = {
         key: paths[key].read_text().replace("\n", "\r\n").encode() for key in ("helper", "doc")
@@ -151,14 +152,14 @@ def test_write_repairs_drift(tmp_path: Path) -> None:
 
 
 def test_missing_manifest_exits_three(tmp_path: Path) -> None:
-    paths = _seed(tmp_path, cap=2)
+    paths = _seed(tmp_path)
     paths["manifest"].unlink()
     result = _run(paths, "--check")
     assert result.returncode == 3
 
 
 def test_missing_target_exits_three_without_traceback(tmp_path: Path) -> None:
-    paths = _seed(tmp_path, cap=2)
+    paths = _seed(tmp_path)
     paths["doc"].unlink()
     result = _run(paths, "--check")
     assert result.returncode == 3
@@ -167,7 +168,7 @@ def test_missing_target_exits_three_without_traceback(tmp_path: Path) -> None:
 
 
 def test_missing_doc_region_exits_three(tmp_path: Path) -> None:
-    paths = _seed(tmp_path, cap=2)
+    paths = _seed(tmp_path)
     paths["doc"].write_text("# Adversary\n\nThe cap is 2.\n")
     result = _run(paths, "--write")
     assert result.returncode == 3
@@ -175,7 +176,7 @@ def test_missing_doc_region_exits_three(tmp_path: Path) -> None:
 
 
 def test_write_propagates_cap_to_preset_guard(tmp_path: Path) -> None:
-    paths = _seed(tmp_path, cap=2)
+    paths = _seed(tmp_path)
     paths["manifest"].write_text("cap: 5\n")
     write = _run(paths, "--write")
     assert write.returncode == 0, write.stderr

@@ -1,4 +1,4 @@
-"""Make scripts/personas_manifest.py importable as a top-level module from tests."""
+"""Make the scripts in scripts/ importable from tests."""
 
 import sys
 from pathlib import Path

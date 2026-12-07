@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from pr_loop_state import (  # type: ignore[import-not-found]
+from pr_loop_state import (
     StateValidationError,
     _main,
     panel_history,

@@ -1,6 +1,6 @@
 """Unit tests for scripts/regen_move_a1_enum.py.
 
-Each test seeds an isolated tree under tmp_path. Five surfaces exercised:
+Each test seeds an isolated tree under tmp_path. Six surfaces exercised:
   - manifests/move-a1-enum.yaml      (source)
   - templates/state.schema.json      (inline-array enum)
   - reviewers/output.schema.json     (multi-line enum)
@@ -14,21 +14,16 @@ ones so the generator's region/sentence regex anchors are real-world tested.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import regen_move_a1_enum as regen
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GENERATOR = REPO_ROOT / "scripts" / "regen_move_a1_enum.py"
-GENERATOR_SPEC = importlib.util.spec_from_file_location("regen_move_a1_enum", GENERATOR)
-assert GENERATOR_SPEC is not None
-assert GENERATOR_SPEC.loader is not None
-regen = importlib.util.module_from_spec(GENERATOR_SPEC)
-GENERATOR_SPEC.loader.exec_module(regen)
 
 VALUES = [
     "cross_fixture",
@@ -39,18 +34,13 @@ VALUES = [
 ]
 
 
-def _backticked(values: list[str]) -> str:
-    return ", ".join(f"`{v}`" for v in values)
-
-
-def _seed(tmp_path: Path, values: list[str] | None = None) -> dict[str, Path]:
-    vals = values if values is not None else VALUES
-    backticked = _backticked(vals)
+def _seed(tmp_path: Path) -> dict[str, Path]:
+    backticked = ", ".join(f"`{v}`" for v in VALUES)
 
     manifest = tmp_path / "manifests" / "move-a1-enum.yaml"
     manifest.parent.mkdir(parents=True)
     manifest.write_text(
-        "move_a1_pattern:\n" + "".join(f"  - {v}\n" for v in vals),
+        "move_a1_pattern:\n" + "".join(f"  - {v}\n" for v in VALUES),
     )
 
     state_schema = tmp_path / "templates" / "state.schema.json"
@@ -65,7 +55,7 @@ def _seed(tmp_path: Path, values: list[str] | None = None) -> dict[str, Path]:
         '            "items": {\n'
         '              "properties": {\n'
         '                "move_a1_pattern": { "type": "string", "enum": ['
-        + ", ".join(f'"{v}"' for v in vals)
+        + ", ".join(f'"{v}"' for v in VALUES)
         + "] }\n"
         "              }\n"
         "            }\n"
@@ -79,7 +69,7 @@ def _seed(tmp_path: Path, values: list[str] | None = None) -> dict[str, Path]:
 
     out_schema = tmp_path / "reviewers" / "output.schema.json"
     out_schema.parent.mkdir(parents=True)
-    enum_lines = ",\n".join(f'              "{v}"' for v in vals)
+    enum_lines = ",\n".join(f'              "{v}"' for v in VALUES)
     out_schema.write_text(
         "{\n"
         '  "properties": {\n'
@@ -111,7 +101,7 @@ def _seed(tmp_path: Path, values: list[str] | None = None) -> dict[str, Path]:
     )
 
     tests_md = tmp_path / "reviewers" / "tests.md"
-    bullet_block = "".join(f"{i + 1}. **{v}**, definition for {v}.\n" for i, v in enumerate(vals))
+    bullet_block = "".join(f"{i + 1}. **{v}**, definition for {v}.\n" for i, v in enumerate(VALUES))
     tests_md.write_text(
         "# tests reviewer\n\n"
         "## Procedure move A.1\n\n"

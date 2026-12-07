@@ -6,7 +6,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from scenario_manifest import (  # type: ignore[import-not-found]
+from scenario_manifest import (
     Manifest,
     ManifestError,
     Scenario,
