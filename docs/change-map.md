@@ -41,12 +41,10 @@ dependent surfaces and caveats. Edits not listed here are routed by the
 ## Add/remove/rename a persona
 
 - **Source of truth:** `reviewers/personas.yaml`
-- **Dependent surfaces:** SKILL.md "Reviewer personas" list, the `reviewer`
-  enum in `reviewers/output.schema.json`, the SKILL.md §4b Move A / A.1 /
-  B / C bullets (from the `move_a`/`move_a1`/`move_b`/`move_c` flags), and
-  panel-count phrases inside `<!-- regen:panel-count-* -->` regions
-  across `SKILL.md`, `tests/scenarios/*.md`, and `reviewers/*.md`
-  (all generator-managed via `scripts/regen.sh`); the `reviewers/<name>.md`
+- **Dependent surfaces:** the generated ones, which `scripts/regen.sh`
+  rewrites and
+  [`docs/editing-personas.md`](editing-personas.md#what-the-generator-manages-vs-not)
+  lists; the `reviewers/<name>.md`
   file remains manual and is caught by a sync test, as is the agreement
   between each `move_*` flag and the `## Procedure move` headings on disk
   (`tests/bats/test_skill_moves_persona_sync.bats`)
@@ -259,19 +257,12 @@ dependent surfaces and caveats. Edits not listed here are routed by the
   `scripts/regen.sh`)
 - **Validate:** `bash tests/run.sh` (the Move C and Move A.1 drift guards)
 - **Evaluation:** [Evaluating reviewer changes](editing-personas.md#evaluating-reviewer-changes).
-- *Caveat:* on a persona that has both an applicability gate and procedure
-  moves, the gate must name the **independently triggered** moves it does not
-  override, or the prompt instructs both `approve` and a blocker on the same
-  diff. `requirements` does this for Move C, and `blind_spots` for Move A and
-  Move C; both are pinned by `tests/bats/test_applicability_gate_text.bats`.
-  Move B needs no conjunct: it fires only after a finding exists, so it cannot
-  reach the early-exit path.
-- *Caveat:* on a persona whose applicability gate early-exits above the
-  severity sections (`yagni`, `blind_spots`), a severity rule must cite the
-  gate surface id(s) that admit it, e.g. `- (c) ...`, or `- (b)(c)(d) ...` for a
-  rule that spans surfaces. A rule naming a surface the gate does not list is
-  unreachable: the persona exits above it. Pinned by
-  `tests/bats/test_gate_rule_reachability.bats`.
+- *Caveat:* on a gated persona, a severity rule must cite the gate surface
+  that admits it, and the gate must name the independently triggered moves it
+  does not override. See
+  [`docs/editing-personas.md`](editing-personas.md#severity-rule-reachability-on-gated-personas);
+  `tests/bats/test_gate_rule_reachability.bats` and
+  `tests/bats/test_applicability_gate_text.bats` pin both.
 - **See:** [`docs/procedure-moves.md`](procedure-moves.md),
   [`docs/editing-personas.md`](editing-personas.md)
 

@@ -1,20 +1,7 @@
 # Source of truth for reviewer panel composition.
 #
-# Every other surface (SKILL.md persona list, SKILL.md §4b move bullets,
-# output.schema.json reviewer enum, scenario panel-count phrases, persona-file
-# panel-count phrases, the Move C drift-guarded files) is asserted to
-# match this file.
-#
-# Workflow when adding, removing, or reordering a persona:
-#   1. Edit this file (panel: list and/or adversary:). Each entry needs
-#      name and a one-line description. The prompt file is `<name>.md`.
-#   2. run scripts/regen.sh to regenerate the SKILL.md
-#      "Reviewer personas" bullet list and the reviewers/output.schema.json
-#      `reviewer` enum.
-#   3. Run bash tests/run.sh. Any remaining failures will name surfaces the
-#      generator does not manage (the reviewers/<name>.md file itself,
-#      per-persona move bodies, prose tuned per domain). those still
-#      need a manual fix.
+# docs/editing-personas.md lists the surfaces derived from it and the
+# procedure for adding, removing or reordering a persona.
 #
 # Ordering of `panel` is the canonical order used by tests and by the
 # SKILL.md "Reviewer personas" bullet list. Reorder thoughtfully.

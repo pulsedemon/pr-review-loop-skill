@@ -15,17 +15,8 @@ their wording is tuned to each persona's domain. See
    in SKILL.md's "Reviewer personas" section). Use a YAML folded scalar
    (`>-`) for multi-sentence descriptions. When upgrading an existing manifest,
    remove `file` from every panel and adversary entry.
-2. Run `scripts/regen.sh`. This regenerates the surfaces the
-   manifest fully drives:
-   - the SKILL.md "Reviewer personas" bullet list (via `cog`),
-   - the SKILL.md §4b Move A / A.1 / B / C persona list bullets (via
-     `cog`, `scripts/_move_c_bullet_for_cog.py`, from the `move_a`,
-     `move_a1`, `move_b` and `move_c` flags),
-   - the `reviewer` enum in `reviewers/output.schema.json` (via
-     `scripts/regen_schema_enum.py`), and
-   - panel-count phrases inside `<!-- regen:panel-count-* -->` regions
-     across `SKILL.md`, `tests/scenarios/*.md`, and `reviewers/*.md`
-     (via `scripts/regen_panel_counts.py`).
+2. Run `scripts/regen.sh`. It rewrites every generated surface in the
+   [table below](#what-the-generator-manages-vs-not).
 3. If you added a persona: create `reviewers/<name>.md`. If you removed
    one: delete its file. (The on-disk file set is intentionally a manual
    step; the sync test in `tests/bats/test_reviewer_enum_filesystem_sync.bats`
