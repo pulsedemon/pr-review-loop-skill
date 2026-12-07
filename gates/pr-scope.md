@@ -53,7 +53,7 @@ The output shape depends on the verdict. Emit only the keys shown for the verdic
 }
 ```
 
-- `splits` and `remaining_in_original` appear **only** in the `request_split` shape. Do not emit them (or emit empty arrays) when the verdict is `atomic`.
+- `splits` and `remaining_in_original` appear **only** in the `request_split` shape. Omit both when the verdict is `atomic`; the validator rejects them there, even as empty arrays.
 - Within a split, `name`, `rationale`, `files`, and `estimated_new_loc` are required. `depends_on` is optional; use it when one split must merge before another (e.g. an extracted helper module before its first consumer). Each name must be another split, and the dependencies must not form a cycle.
 - Each entry in `files` is either a string (the entire changed file moves) or an object with `path` + `hunks` (only specific hunks move; the file appears in both this split's `files` and `remaining_in_original`).
 
