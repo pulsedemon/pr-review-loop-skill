@@ -182,6 +182,12 @@ if errors:
 PY
 }
 
+# pipe a reviewer JSON payload into a skill tree's validate_reviewer_output.py.
+#   validate_reviewer_json "$payload" [skill_root] [--reviewer <name>]
+validate_reviewer_json() {
+  printf '%s' "$1" | python3 "${2:-$REPO_ROOT}/scripts/validate_reviewer_output.py" "${@:3}"
+}
+
 # create <dir> holding symlinks to only the named commands found on PATH, for
 # tests that run a script under PATH="<dir>" to simulate missing tools.
 restricted_path() {
