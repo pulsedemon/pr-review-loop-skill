@@ -156,7 +156,7 @@ LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/check_exit_condition
     REVIEW_BASE=$(jq -ce .base <<<"$REVIEW_REFS")
     BASE_BRANCH=$(jq -r .branch <<<"$REVIEW_BASE")
     BASE_SHA=$(jq -r .sha <<<"$REVIEW_BASE")
-    git fetch origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" --quiet
+    git fetch origin "+refs/heads/${BASE_BRANCH}:refs/remotes/origin/${BASE_BRANCH}" --quiet
     git cat-file -e "$BASE_SHA^{commit}" || { echo "base $BASE_SHA is not available locally" >&2; exit 1; }
   } 2> "$REVIEW_BASE_DIAGNOSTIC"
   ```
