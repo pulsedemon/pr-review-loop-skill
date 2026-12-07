@@ -69,6 +69,7 @@ if [[ "$method" == GET && "$endpoint" == "repos/owner/repo/pulls/1/comments" ]];
   if [[ -n "${SWITCH_USER_AFTER_SCAN:-}" ]]; then
     printf '%s\n' "$SWITCH_USER_AFTER_SCAN" > "$CURRENT_USER_FILE"
   fi
+  [[ -z "${AUTH_FAIL_AFTER_SCAN:-}" ]] || touch "$AUTH_FAIL"
   exit 0
 fi
 
@@ -127,8 +128,8 @@ if [[ "$method" == PATCH && "$endpoint" == repos/owner/repo/pulls/comments/* ]];
     map(map(if .id == $id then .body = $body else . end))
   ' "$REMOTE_COMMENTS" > "$REMOTE_COMMENTS.next"
   mv "$REMOTE_COMMENTS.next" "$REMOTE_COMMENTS"
-  jq -c --argjson id "$comment_id" --argjson receipt_id "${PATCH_RECEIPT_ID:-$comment_id}" '
-    [.[][] | select(.id == $id)][0] | .id = $receipt_id' "$REMOTE_COMMENTS"
+  if [[ -n "${RECEIPT_OVERRIDE+x}" ]]; then printf '%s' "$RECEIPT_OVERRIDE"; exit 0; fi
+  jq -c --argjson id "$comment_id" '[.[][] | select(.id == $id)][0]' "$REMOTE_COMMENTS"
   exit 0
 fi
 
@@ -497,35 +498,49 @@ JSON
     "$REMOTE_COMMENTS"
 }
 
-@test "a POST receipt from an account switched after the scan exits 1 and is not adopted" {
-  SWITCH_USER_AFTER_SCAN=other-account run bash "$SCRIPT" owner repo 1 10 "$BODY"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"by loop-author"*"receipt author: other-account"* ]]
-  jq -e '.[][] | select(.id == 999) | .user.login == "other-account"' "$REMOTE_COMMENTS"
+@test "an account switched after the scan exits 1 before posting or patching" {
+  local fixture
+  cp "$REMOTE_COMMENTS" "$TMP/fresh.json"
+  cat > "$TMP/owned.json" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nprior body","in_reply_to_id":10}]]
+JSON
+  for fixture in fresh owned; do
+    cp "$TMP/$fixture.json" "$REMOTE_COMMENTS"
+    printf 'loop-author\n' > "$CURRENT_USER_FILE"
+    SWITCH_USER_AFTER_SCAN=other-account run bash "$SCRIPT" owner repo 1 10 "$BODY"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"changed from loop-author to other-account after the scan"* ]]
+    [ ! -s "$MUTATION_LOG" ]
+  done
+}
 
-  printf 'loop-author\n' > "$CURRENT_USER_FILE"
-  run bash "$SCRIPT" --print-existing owner repo 1 10
-  [ "$status" -eq 0 ]
-  [ "$output" = null ]
+@test "a failed account lookup before the write exits 1 without writing" {
+  AUTH_FAIL_AFTER_SCAN=1 run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cannot confirm the account before the POST"* ]]
+  [ ! -s "$MUTATION_LOG" ]
+}
+
+@test "a write receipt naming another account exits 1 for a POST or a PATCH" {
+  RECEIPT_OVERRIDE='{"id":999,"user":{"login":"other-account"}}' run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"POST receipt does not confirm a reply by loop-author (receipt author: other-account"* ]]
+
+  cat > "$REMOTE_COMMENTS" <<'JSON'
+[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nprior body","in_reply_to_id":10}]]
+JSON
+  RECEIPT_OVERRIDE='{"id":55,"user":{"login":"other-account"}}' run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"PATCH receipt does not confirm a reply by loop-author as comment 55 (receipt author: other-account"* ]]
 }
 
 @test "a PATCH receipt for another comment exits 1" {
   cat > "$REMOTE_COMMENTS" <<'JSON'
 [[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nprior body","in_reply_to_id":10}]]
 JSON
-  PATCH_RECEIPT_ID=56 run bash "$SCRIPT" owner repo 1 10 "$BODY"
+  RECEIPT_OVERRIDE='{"id":56,"user":{"login":"loop-author"}}' run bash "$SCRIPT" owner repo 1 10 "$BODY"
   [ "$status" -eq 1 ]
   [[ "$output" == *"as comment 55"* ]]
-}
-
-@test "a PATCH from an account switched after the scan exits 1" {
-  cat > "$REMOTE_COMMENTS" <<'JSON'
-[[{"id":10,"body":"root"},{"id":55,"user":{"login":"loop-author"},"body":"<!-- pr-review-loop-reply -->\nprior body","in_reply_to_id":10}]]
-JSON
-  SWITCH_USER_AFTER_SCAN=other-account run bash "$SCRIPT" owner repo 1 10 "$BODY"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"changed from loop-author to other-account while writing comment 55"* ]]
-  jq -e -s 'length == 1 and .[0].method == "PATCH"' "$MUTATION_LOG"
 }
 
 @test "a malformed or incomplete write receipt exits 1" {
