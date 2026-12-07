@@ -6,7 +6,7 @@ import io
 import json
 
 import pytest
-from validate_pr_scope_output import (  # type: ignore[import-not-found]
+from validate_pr_scope_output import (
     PrScopeOutputValidationError,
     _main,
     validate_pr_scope_output,

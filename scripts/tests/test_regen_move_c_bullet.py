@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import _move_c_bullet_for_cog  # type: ignore[import-not-found]
+import _move_c_bullet_for_cog
 import pytest
-from _move_c_bullet_for_cog import render  # type: ignore[import-not-found]
-from personas_fixture import write_personas_yaml  # type: ignore[import-not-found]
-from personas_manifest import ManifestError  # type: ignore[import-not-found]
+from _move_c_bullet_for_cog import render
+from personas_fixture import write_personas_yaml
+from personas_manifest import ManifestError
 
 
 def test_renders_only_move_c_personas(tmp_path: Path) -> None:

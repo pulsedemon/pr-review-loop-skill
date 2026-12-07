@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from personas_manifest import (  # type: ignore[import-not-found]  # sibling module made importable by conftest.py
+from personas_manifest import (
     Manifest,
     ManifestError,
     Persona,

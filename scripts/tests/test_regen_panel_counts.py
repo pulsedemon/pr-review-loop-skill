@@ -6,8 +6,8 @@ from pathlib import Path
 
 import generator_io
 import pytest
-import regen_panel_counts  # type: ignore[import-not-found]  # sibling module made importable by conftest.py
-from personas_fixture import write_personas_yaml  # type: ignore[import-not-found]
+import regen_panel_counts
+from personas_fixture import write_personas_yaml
 
 
 def _make_corpus(tmp_path: Path) -> Path:

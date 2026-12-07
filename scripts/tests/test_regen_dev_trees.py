@@ -9,13 +9,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+from regen_dev_trees import _rsync_pattern
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-GENERATOR = REPO_ROOT / "scripts" / "regen_dev_trees.py"
-
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
-
-from regen_dev_trees import _rsync_pattern  # noqa: E402
+GENERATOR = Path(__file__).resolve().parents[1] / "regen_dev_trees.py"
 
 
 @pytest.mark.parametrize(

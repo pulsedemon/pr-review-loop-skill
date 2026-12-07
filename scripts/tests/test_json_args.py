@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from _json_args import load_json_or_file  # type: ignore[import-not-found]
+from _json_args import load_json_or_file
 
 
 class _Boom(ValueError):

@@ -8,15 +8,8 @@ including that a default-argument is_match call is still exactly the §4c rule.
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import pytest
-
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
-
-from finding_matcher import (  # noqa: E402
+from finding_matcher import (
     CONTAINMENT_THRESHOLD,
     OVERLAP_THRESHOLD,
     is_match,

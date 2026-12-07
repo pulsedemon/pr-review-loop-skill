@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 from pr_loop_state import LoopConflict
-from pr_scope_step import (  # type: ignore[import-not-found]
+from pr_scope_step import (
     PrScopeStepError,
     _main,
     finalize_pr_scope_decision,

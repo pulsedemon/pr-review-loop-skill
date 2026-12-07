@@ -1,6 +1,6 @@
 """Unit tests for scripts/regen_move_a1_enum.py.
 
-Each test seeds an isolated tree under tmp_path. Five surfaces exercised:
+Each test seeds an isolated tree under tmp_path. Six surfaces exercised:
   - manifests/move-a1-enum.yaml      (source)
   - templates/state.schema.json      (inline-array enum)
   - reviewers/output.schema.json     (multi-line enum)
@@ -14,21 +14,16 @@ ones so the generator's region/sentence regex anchors are real-world tested.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import regen_move_a1_enum as regen
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GENERATOR = REPO_ROOT / "scripts" / "regen_move_a1_enum.py"
-GENERATOR_SPEC = importlib.util.spec_from_file_location("regen_move_a1_enum", GENERATOR)
-assert GENERATOR_SPEC is not None
-assert GENERATOR_SPEC.loader is not None
-regen = importlib.util.module_from_spec(GENERATOR_SPEC)
-GENERATOR_SPEC.loader.exec_module(regen)
 
 VALUES = [
     "cross_fixture",

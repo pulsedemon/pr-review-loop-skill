@@ -9,8 +9,8 @@ from pathlib import Path
 
 import generator_io
 import pytest
-import regen_schema_enum  # type: ignore[import-not-found]  # sibling module made importable by conftest.py
-from personas_fixture import write_personas_yaml  # type: ignore[import-not-found]
+import regen_schema_enum
+from personas_fixture import write_personas_yaml
 
 
 def _write_schema(tmp_path: Path, enum_items: list[str]) -> Path:
