@@ -191,7 +191,7 @@ dependent surfaces and caveats. Edits not listed here are routed by the
 
 - **Source of truth:** `install.sh` (detection predicates, target paths) and
   the `### <host>` section of `docs/model-overrides.md` (tier mapping)
-- **Dependent surfaces:** the "Works with" line, install table, and per-host
+- **Dependent surfaces:** the "Installs into" line, install table, and per-host
   setup sections in `README.md`; the shipped-artifact paragraph in `CLAUDE.md`;
   opencode's tier agent files under `hosts/opencode/agent/`; the install-smoke
   job in `.github/workflows/ci.yml`; the auto-update sections in
