@@ -232,8 +232,7 @@ diagnostic and exit code to Step 5.
 set -eu
 {
   CURRENT_HEAD=$(git rev-parse HEAD)
-  REMOTE_REFS=$(env -u GH_FORCE_TTY -u CLICOLOR_FORCE gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER" \
-    --jq '{head:.head.sha,base:{branch:.base.ref,sha:.base.sha}}')
+  REMOTE_REFS=$(python3 "$SKILL_ROOT/scripts/pr_refs.py" "$OWNER" "$REPO" "$PR_NUMBER")
   LOOP_GIT_DIR=$(git rev-parse --git-dir)
   COMMENT_CHECK_INPUT=$(jq -e --argjson n "$LOOP_ITERATION" --arg local "$CURRENT_HEAD" \
     --argjson remote "$REMOTE_REFS" \
@@ -257,7 +256,7 @@ the completion result means:
 - changed feedback starts another full-panel iteration when budget remains
 - changed feedback at the cap returns `MAX_ITERATIONS`
 - unchanged feedback with complete receipts permits `SUCCESS`
-- a changed head or PR base returns `EXTERNAL_PUSH`. carry the
+- a changed head, base branch or base branch tip returns `EXTERNAL_PUSH`. carry the
   [base-change flag](exit-conditions.md#required-reviews-at-completion) to Step 5
 
 Keep the [iteration reservation](resume.md#iteration-writes) through this gate.
