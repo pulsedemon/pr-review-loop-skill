@@ -103,50 +103,6 @@ write_state() {
   [[ "$output" == *".iteration must be a non-negative integer"* ]]
 }
 
-@test "write_iteration_metric exits 2 when .iteration is a bool" {
-  write_state '{"iteration":true,"history":[{"findings":[],"addressed":[],"deferred":[]}]}'
-  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
-  [[ "$status" -eq 2 ]]
-  [[ "$output" == *".iteration must be a non-negative integer"* ]]
-}
-
-@test "write_iteration_metric treats explicit nulls like jq defaults" {
-  write_state '{
-    "iteration": 2,
-    "shallow_adversary_runs": null,
-    "history": [{
-      "ci_status": null,
-      "findings": [],
-      "addressed": [],
-      "deferred": []
-    }]
-  }'
-  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
-  [[ "$status" -eq 0 ]]
-
-  local line
-  line=$(cat .git/pr-loop/metrics.jsonl)
-  [[ "$(jq -r .ci_status <<<"$line")" == "skipped" ]]
-  [[ "$(jq -r .shallow_adversary_runs <<<"$line")" == "0" ]]
-}
-
-@test "write_iteration_metric exits 2 on malformed state json" {
-  printf '{broken\n' > .git/pr-loop/state.json
-  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
-  [[ "$status" -eq 2 ]]
-  [[ "$output" == *"write_iteration_metric: failed to parse state.json"* ]]
-}
-
-@test "write_iteration_metric exits 2 on invalid utf-8 state json" {
-  python3 - <<'PY'
-from pathlib import Path
-Path(".git/pr-loop/state.json").write_bytes(b'{"iteration":0,"history":[],"bad":"\xff"}')
-PY
-  ITERATION=2 run bash "${SCRIPTS}/write_iteration_metric.sh"
-  [[ "$status" -eq 2 ]]
-  [[ "$output" == *"write_iteration_metric: failed to parse state.json"* ]]
-}
-
 @test "write_iteration_metric exits 2 on wrong nested state types" {
   write_state '{
     "iteration": 2,

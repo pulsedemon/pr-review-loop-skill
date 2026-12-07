@@ -1,61 +1,73 @@
 #!/usr/bin/env bats
-# tests/bats/test_metrics_cross_record_invariant.bats — assert the §4i
-# per-iteration counters and the Step 5 terminal totals stay in lockstep.
-#
-# This is the bats promotion of scenario 21's recipe so a future change
-# that adds a promotion_reason and updates only one of the two writers
-# trips CI instead of waiting for a manual end-to-end run.
+# scenario 21's cross-record invariant, run through both metric writers: the
+# Step 5 terminal totals equal the sum of the §4i iteration counters.
 
 load test_helper
 
+METRICS=.git/pr-loop/metrics.jsonl
+
+# appends one history entry and advances .iteration as append-history does, so
+# write_iteration_metric.sh reads that entry as history[-1].
+append_entry() {
+  jq --argjson e "$1" '.history += [$e] | .iteration = (.history | length)' \
+    .git/pr-loop/state.json >.git/pr-loop/state.next
+  mv .git/pr-loop/state.next .git/pr-loop/state.json
+}
+
 setup() {
-  TMP="$(mktemp -d)"
-  METRICS="$TMP/metrics.jsonl"
-  cat > "$METRICS" <<'JSONL'
-{"kind":"iteration","iteration":1,"promoted":{"multi_source":2,"adversary_endorsed":1,"evidence_gated_solo_adversary":0},"failed":{"evidence_verification":1}}
-{"kind":"iteration","iteration":2,"promoted":{"multi_source":1,"adversary_endorsed":0,"evidence_gated_solo_adversary":3},"failed":{"evidence_verification":2}}
-{"kind":"terminal","totals":{"promoted_multi_source":3,"promoted_adversary_endorsed":1,"promoted_evidence_gated_solo_adversary":3,"evidence_verification_failed":3}}
-JSONL
+  make_tmp_repo
+  mkdir -p .git/pr-loop
+  echo '{"owner":"o","repo":"r","pr_number":9,"max_iterations":15,"iteration":0,"status":"running","history":[]}' \
+    >.git/pr-loop/state.json
+  export LOOP_IDENTITY='["o","r",9,null]'
+
+  append_entry '{
+    "addressed": [{"promotion_reason":"multi_source"},{"promotion_reason":"multi_source"},{"promotion_reason":"adversary_endorsed"}],
+    "deferred": [{"promotion_reason":"evidence_verification_failed"}]
+  }'
+  ITERATION=1 bash "${SCRIPTS}/write_iteration_metric.sh"
+  append_entry '{
+    "addressed": [{"promotion_reason":"multi_source"},{"promotion_reason":"evidence_gated_solo_adversary"},{"promotion_reason":"evidence_gated_solo_adversary"}],
+    "deferred": [{"promotion_reason":"evidence_verification_failed"},{"promotion_reason":"evidence_verification_failed"},{"promotion_reason":"evidence_verification_failed"}]
+  }'
+  ITERATION=2 bash "${SCRIPTS}/write_iteration_metric.sh"
+  # SUCCESS needs a summary body; REVIEW_INCOMPLETE computes the same totals.
+  LOOP_ITERATION=2 TERMINAL_STATUS=REVIEW_INCOMPLETE bash "${SCRIPTS}/write_terminal_metric.sh"
 }
 
-teardown() {
-  rm -rf "$TMP"
-}
-
+# both sides must equal $3, so a field missing from both records cannot pass as
+# null == null.
 assert_pair() {
-  local terminal_key="$1" iter_path="$2"
+  local terminal_key="$1" iter_path="$2" expected="$3"
   local term iter_sum
-  term=$(grep '"kind":"terminal"' "$METRICS" | tail -1 | jq ".totals.${terminal_key}")
-  iter_sum=$(grep '"kind":"iteration"' "$METRICS" | jq -s "[.[].${iter_path}] | add")
-  [ "$term" = "$iter_sum" ] || {
-    echo "mismatch: totals.${terminal_key}=${term} vs sum(${iter_path})=${iter_sum}" >&2
+  term=$(jq -s "map(select(.kind == \"terminal\")) | last | .totals.${terminal_key}" "$METRICS")
+  iter_sum=$(jq -s "map(select(.kind == \"iteration\") | .${iter_path}) | add" "$METRICS")
+  [[ "$term" == "$expected" && "$iter_sum" == "$expected" ]] || {
+    echo "totals.${terminal_key}=${term}, sum(${iter_path})=${iter_sum}, expected ${expected}" >&2
     return 1
   }
 }
 
 @test "totals.promoted_multi_source == sum(promoted.multi_source)" {
-  assert_pair promoted_multi_source promoted.multi_source
+  assert_pair promoted_multi_source promoted.multi_source 3
 }
 
 @test "totals.promoted_adversary_endorsed == sum(promoted.adversary_endorsed)" {
-  assert_pair promoted_adversary_endorsed promoted.adversary_endorsed
+  assert_pair promoted_adversary_endorsed promoted.adversary_endorsed 1
 }
 
 @test "totals.promoted_evidence_gated_solo_adversary == sum(promoted.evidence_gated_solo_adversary)" {
-  assert_pair promoted_evidence_gated_solo_adversary promoted.evidence_gated_solo_adversary
+  assert_pair promoted_evidence_gated_solo_adversary promoted.evidence_gated_solo_adversary 2
 }
 
 @test "totals.evidence_verification_failed == sum(failed.evidence_verification)" {
-  assert_pair evidence_verification_failed failed.evidence_verification
+  assert_pair evidence_verification_failed failed.evidence_verification 4
 }
 
 @test "divergent terminal totals are caught" {
-  # corrupt the terminal record so totals do not match per-iteration sums.
-  cat > "$METRICS" <<'JSONL'
-{"kind":"iteration","iteration":1,"promoted":{"multi_source":2}}
-{"kind":"iteration","iteration":2,"promoted":{"multi_source":1}}
-{"kind":"terminal","totals":{"promoted_multi_source":99}}
-JSONL
-  run assert_pair promoted_multi_source promoted.multi_source
+  jq -c 'if .kind == "terminal" then .totals.promoted_multi_source = 99 else . end' \
+    "$METRICS" >"${METRICS}.next"
+  mv "${METRICS}.next" "$METRICS"
+  run assert_pair promoted_multi_source promoted.multi_source 3
   [ "$status" -ne 0 ]
 }

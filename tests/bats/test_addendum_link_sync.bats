@@ -212,7 +212,7 @@ _resolve_persona_link() {
   resolve_markdown_link "$@" "${BATS_FILE_TMPDIR}/prompt-links.json"
 }
 
-# extract an H2 section up to the next H1 or H2.
+# extract the first H2 section with this heading, up to the next H1 or H2.
 _extract_section() {
   local file="$1" heading="$2"
   extract_markdown_section "$heading" true <"${BATS_FILE_TMPDIR}/prose/${file##*/}"

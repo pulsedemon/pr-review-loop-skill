@@ -3,7 +3,7 @@
 # Every input declared in SKILL.md "## Inputs" must be referenced somewhere the
 # loop actually reads: elsewhere in SKILL.md, in docs/, or in scripts/.
 #
-# This exists because `dry_run` shipped declared-but-dead — named in the input
+# This exists because `dry_run` shipped declared-but-dead: named in the input
 # list, in an invocation example, and in the README, but branched on nowhere, so
 # the documented "review only, no commits" run committed and pushed. A
 # declaration reads as a working feature; nothing failed when it wasn't one.
@@ -13,6 +13,11 @@ load test_helper
 declared_inputs() {
   awk '/^## Inputs$/{f=1;next} /^## /{f=0} f' "${REPO_ROOT}/SKILL.md" |
     grep -oE '^- \*\*[a-z_]+\*\*' | sed 's/^- \*\*\(.*\)\*\*$/\1/'
+}
+
+# SKILL.md minus the Inputs section, where one bullet can name another input.
+skill_md_outside_inputs() {
+  awk '/^## Inputs$/{skip=1;next} /^## /{skip=0} !skip' "${REPO_ROOT}/SKILL.md"
 }
 
 @test "SKILL.md Inputs section is parseable and non-empty" {
@@ -27,8 +32,8 @@ declared_inputs() {
 
   while read -r input; do
     [[ -z "$input" ]] && continue
-    # Count references outside the declaration line itself. pr_url is the
-    # invocation argument and is referenced as <pr_url> / pr_number throughout.
+    # pr_url is the invocation argument and is referenced as <pr_url> /
+    # pr_number throughout.
     # Whole-word (-w): a substring count lets a longer sibling carry a shorter
     # input, e.g. delta_gate_min_candidates keeping `delta_gate` green.
     # docs/superpowers/ holds archived plans and specs; scripts/tests/ is test
@@ -36,14 +41,13 @@ declared_inputs() {
     # the archived plans is what let `dry_run` look wired while branching nowhere.
     hits=$(
       {
-        grep -cw "$input" "${REPO_ROOT}/SKILL.md" || true
+        skill_md_outside_inputs | grep -cw "$input" || true
         grep -rcw --exclude-dir=superpowers --exclude-dir=tests "$input" \
           "${REPO_ROOT}/docs" "${REPO_ROOT}/scripts" 2>/dev/null |
           awk -F: '{s+=$NF} END {print s+0}'
       } | awk '{s+=$1} END {print s+0}'
     )
-    # 1 hit = the declaration line only.
-    if [[ "$hits" -le 1 ]]; then
+    if [[ "$hits" -eq 0 ]]; then
       unwired+=("$input")
     fi
   done < <(declared_inputs)

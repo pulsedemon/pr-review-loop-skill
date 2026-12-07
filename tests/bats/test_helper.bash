@@ -26,11 +26,13 @@ read_markdown_section() {
   extract_markdown_section "$heading" <<<"$prose"
 }
 
+# prints only the first section with heading $1. the end check runs first and
+# exits, so a duplicate heading later in the file is never appended.
 extract_markdown_section() {
   awk -v h="$1" -v include_heading="${2:-false}" '
     BEGIN { level = index(h, " ") }
+    active && /^#+ / && index($0, " ") <= level { exit }
     $0 == h { active = 1; if (include_heading == "true") print; next }
-    active && /^#+ / && index($0, " ") <= level { active = 0 }
     active { print }
   '
 }

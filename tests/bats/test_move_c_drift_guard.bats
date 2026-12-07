@@ -49,12 +49,13 @@ CANONICAL="${REPO_ROOT}/${CANONICAL_PATH_FROM_REPO}"
 # comment explaining why. Don't silently bump it.
 PERSONA_MOVE_C_MAX_LINES=10
 
-# extract the Move C section up to the next H1 or H2.
+# extract the first Move C section up to the next H1 or H2. the end check runs
+# first and exits, so a duplicate Move C heading is never appended.
 _extract_persona_move_c() {
   local file="$1"
   awk '
+    capturing && /^#{1,2} / { exit }
     /^## Procedure move C/ { capturing = 1 }
-    capturing && /^#{1,2} / && !/^## Procedure move C/ { capturing = 0 }
     capturing { print }
   ' "${BATS_FILE_TMPDIR}/${file##*/}"
 }

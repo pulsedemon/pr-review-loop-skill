@@ -1,10 +1,7 @@
 #!/usr/bin/env bats
 
-# Regression test for SKILL.md §1 terminal-status contract:
-# every documented exit status must validate as a `status` value in
-# templates/state.schema.json. Pins the schema to the SETUP_ERROR
-# contract so a future rename in SKILL.md cannot silently drift away
-# from the schema enum.
+# every status in the templates/state.schema.json enum must validate in a
+# complete state document, so a schema rule keyed on one status cannot reject it.
 
 load test_helper
 
@@ -26,58 +23,19 @@ write_state_with_status() {
 JSON
 }
 
-@test "running status validates" {
-  write_state_with_status "running"
-  run validate_state "${BATS_TEST_TMPDIR}/state.json"
-  [[ "$status" -eq 0 ]]
-}
-
-@test "success status validates" {
-  write_state_with_status "success"
-  run validate_state "${BATS_TEST_TMPDIR}/state.json"
-  [[ "$status" -eq 0 ]]
-}
-
-@test "max_iterations status validates" {
-  write_state_with_status "max_iterations"
-  run validate_state "${BATS_TEST_TMPDIR}/state.json"
-  [[ "$status" -eq 0 ]]
-}
-
-@test "no_progress status validates" {
-  write_state_with_status "no_progress"
-  run validate_state "${BATS_TEST_TMPDIR}/state.json"
-  [[ "$status" -eq 0 ]]
-}
-
-@test "tests_regressed status validates" {
-  write_state_with_status "tests_regressed"
-  run validate_state "${BATS_TEST_TMPDIR}/state.json"
-  [[ "$status" -eq 0 ]]
-}
-
-@test "ci_stuck status validates" {
-  write_state_with_status "ci_stuck"
-  run validate_state "${BATS_TEST_TMPDIR}/state.json"
-  [[ "$status" -eq 0 ]]
-}
-
-@test "external_push status validates" {
-  write_state_with_status "external_push"
-  run validate_state "${BATS_TEST_TMPDIR}/state.json"
-  [[ "$status" -eq 0 ]]
-}
-
-@test "scope_split_recommended status validates" {
-  write_state_with_status "scope_split_recommended"
-  run validate_state "${BATS_TEST_TMPDIR}/state.json"
-  [[ "$status" -eq 0 ]]
-}
-
-@test "setup_error status validates (the SKILL.md SETUP_ERROR contract)" {
-  write_state_with_status "setup_error"
-  run validate_state "${BATS_TEST_TMPDIR}/state.json"
-  [[ "$status" -eq 0 ]]
+@test "every schema status validates in a complete state" {
+  local statuses=() s
+  while IFS= read -r s; do
+    statuses+=("$s")
+  done < <(jq -r '.properties.status.enum[]' "${REPO_ROOT}/templates/state.schema.json")
+  ((${#statuses[@]} > 0))
+  for s in "${statuses[@]}"; do
+    write_state_with_status "$s"
+    validate_state "${BATS_TEST_TMPDIR}/state.json" || {
+      echo "status '$s' failed schema validation" >&2
+      return 1
+    }
+  done
 }
 
 @test "the previously-buggy 'aborted' status is rejected" {
