@@ -188,5 +188,4 @@ git fetch origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" --q
 
 echo "Ready in: $(git rev-parse --show-toplevel)"
 echo "Head branch: $HEAD_BRANCH"
-echo "Base: origin/${BASE_BRANCH}"
 echo "Head SHA: $(git rev-parse HEAD)"

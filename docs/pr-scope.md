@@ -16,7 +16,7 @@ Skip entirely if `pr_scope=false`. Otherwise:
 
 ## Substeps
 
-1. **Count new LOC.** Run `bash "$SKILL_ROOT/scripts/count_new_loc.sh" <base_branch>`, capturing stdout (line 1 = `new_loc_total`; lines 2+ = TSV `<added>\t<deleted>\t<path>`) and stderr (`# excluded: <path>` or `# excluded (binary): <path>` per excluded file). Pass `excluded_paths` through to the gate agent in step 3.
+1. **Count new LOC.** Run `bash "$SKILL_ROOT/scripts/count_new_loc.sh" <base_branch>`, where `<base_branch>` is Step 1's `baseRefName`, capturing stdout (line 1 = `new_loc_total`; lines 2+ = TSV `<added>\t<deleted>\t<path>`) and stderr (`# excluded: <path>` or `# excluded (binary): <path>` per excluded file). Pass `excluded_paths` through to the gate agent in step 3.
 
 2. **Compare to threshold.** Run `python3 "$SKILL_ROOT/scripts/pr_scope_step.py" plan` (fresh: `--count-stdout-file`/`--count-stderr-file`; resume: `--existing-pr-scope-json` from state `pr_scope`, `--pr-scope-file-exists` when sidecar exists), then invoke `persist` with the retained `LOOP_IDENTITY` and `LOOP_ITERATION` in its environment so `state.json` and `<git-dir>/pr-loop/pr-scope.json` stay in sync (state first, then pr-scope):
    - `action: "continue"` with `verdict: "under_threshold"` and `user_decision: "not_prompted"` → Step 4 silently (**no prompt**), including resume after crash when `user_decision` is still missing.
