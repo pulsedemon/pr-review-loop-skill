@@ -11,8 +11,8 @@
 #        a "# skip: <stack>: no static checks to run" line says so)
 #   1  - harness/setup error: cwd not a repo, internal error, or a stack was
 #        detected (package.json, go.mod, Cargo.toml, Gemfile) but its toolchain
-#        is not on PATH. Treated as SETUP_ERROR by
-#        the caller: a false-green is worse than a clear failure.
+#        is not on PATH. Treated as SETUP_ERROR by the caller: a false-green is
+#        worse than a clear failure.
 #   2  - no recognized stack (treat as soft pass; skill should log and continue)
 #   3  - a validator failed; tail of its output is on stderr, all of it in the
 #        output file

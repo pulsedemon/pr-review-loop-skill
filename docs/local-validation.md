@@ -1,7 +1,7 @@
 # Local validation (§4f)
 
 §4f validates an iteration's edits in two parts. `scripts/run_local_validation.sh` runs the
-stack's static checks in full; its header lists them and its exit codes. The host then runs the
+stack's static checks in full; its header lists the checks and exit codes. The host then runs the
 tests that cover the edits. The whole test suite is left to CI.
 
 ## Covering tests

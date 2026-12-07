@@ -271,7 +271,7 @@ Implement each blocker in the plan. When higher-priority instructions require fi
 bash "$SKILL_ROOT/scripts/run_local_validation.sh" 2> <diagnostic_file>
 ```
 
-The script detects the repo stack (Node, Python, Go, Rust, Ruby) and runs its static checks (lint, typecheck, vet), never its tests. Stderr carries a per-check pass/fail marker plus the tail of any failing output and a `# full output: <path>` line naming the file that holds every failing check's complete output. On exits 0, 2 and 3, then run the [covering tests](docs/local-validation.md#covering-tests); a failing one follows exit 3.
+The script detects the repo stack (Node, Python, Go, Rust, Ruby) and runs its static checks (lint, typecheck, vet), never its tests. Stderr carries a per-check pass/fail marker plus the tail of any failing output and a `# full output: <path>` line naming the file that holds every failing check's complete output. After exits 0, 2 and 3, run the [covering tests](docs/local-validation.md#covering-tests); a failing one follows exit 3.
 
 - **0**: all detected validators passed (or nothing to run). Continue to 4g once the covering tests pass.
 - **1**: harness or setup error. Capture the stderr diagnostic for Step 5 and exit `SETUP_ERROR`.
