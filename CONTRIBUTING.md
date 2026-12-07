@@ -69,6 +69,9 @@ in the `actionlint` job in `.github/workflows/ci.yml`.
 If you bump shfmt in `.pre-commit-config.yaml`, also update `SHFMT_VERSION` in the
 `shfmt` job in `.github/workflows/ci.yml`.
 
+If you bump shellcheck-py in `.pre-commit-config.yaml`, also update the `version:` pin
+in the `shellcheck` job in `.github/workflows/ci.yml` to the ShellCheck release it installs.
+
 ## Policy
 
 CI (`.github/workflows/ci.yml`) is the authoritative gate. Pre-commit is the fast
