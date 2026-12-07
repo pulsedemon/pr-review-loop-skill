@@ -175,58 +175,19 @@ Only objective defects block; style preferences, "consistency with the pattern e
 
 ```
 pr-review-loop-skill/
-├── SKILL.md                  # entrypoint for Cursor + Claude Code + opencode
-├── AGENTS.md                 # Codex-compatible mirror
-├── README.md
-├── install.sh
-├── hosts/
-│   └── opencode/             # tier agent files linked into opencode's agent dir
-├── reviewers/
-│   ├── personas.yaml
-│   ├── correctness.md
-│   ├── tests.md
-│   ├── security.md
-│   ├── performance.md
-│   ├── readability.md
-│   ├── yagni.md
-│   ├── requirements.md
-│   ├── comments.md
-│   ├── error_handling.md
-│   ├── type_design.md
-│   ├── blind_spots.md
-│   ├── gate.schema.json
-│   └── adversary.md
-├── docs/
-│   ├── change-map.md
-│   ├── delta-gate.md           # canonical delta-gate mechanics for §4a.1
-│   └── synthesis.md            # matcher/promotion mechanics
-├── gates/
-│   └── pr-scope.md             # optional PR-size gate (Step 3.5)
-├── ci-integrations/
-│   ├── README.md               # contract for converting CI failures → blockers
-│   └── sonar.md                # SonarCloud / SonarQube integration
-├── scripts/
-│   ├── fetch_pr.sh
-│   ├── state_init.sh
-│   ├── safe_push.sh
-│   ├── ci_wait.sh
-│   ├── count_new_loc.sh        # added-LOC count, excluding lock/generated/snapshot files
-│   ├── run_local_validation.sh # stack-aware local test/lint/typecheck (Step 4f)
-│   ├── select_panel.py         # deterministic panel selection for delta-gated iterations
-│   ├── validate_gate_output.py # validates one delta-gate output before selection
-│   ├── validate_reviewer_output.py # validates reviewer subagent JSON (Step 4c)
-│   ├── match_findings.py       # Jaccard matcher for finding dedupe (§4c)
-│   ├── promote_findings.py     # partitions findings; owns all three promotion paths (§4c, §4d.0.5)
-│   ├── fetch_sonar.sh          # Sonar issues → blockers (used by ci-integrations/sonar.md)
-│   ├── fetch_sonar_gate.sh     # Sonar quality-gate failures → blockers
-│   └── fetch_ci_log.sh         # generic CI log tail
-├── templates/
-│   ├── state.schema.json
-│   └── commit_message.md
-└── tests/
-    ├── bats/                   # automated bats tests for scripts/
-    ├── scenarios/              # manual pressure-test fixtures
-    └── run.sh
+├── SKILL.md          # runtime contract every host follows
+├── AGENTS.md         # Codex routing to SKILL.md
+├── install.sh        # host installer; see Install
+├── reviewers/        # persona prompts and addendums, panel manifest, reviewer and gate schemas
+├── gates/            # PR-scope gate prompt (Step 3.5)
+├── docs/             # step mechanics SKILL.md links to, and maintainer docs
+├── templates/        # state schema, exit statuses, comment, commit and summary templates
+├── scripts/          # helpers SKILL.md invokes, generators, and their pytest suite
+├── manifests/        # sources for generated surfaces
+├── ci-integrations/  # CI-failure-to-blocker contract and integrations
+├── hosts/            # host-specific files (opencode tier agents)
+├── tools/            # recall harness for evaluating reviewer changes
+└── tests/            # bats suite, scenario and reviewer-quality fixtures, run.sh
 ```
 
 ## Extending
