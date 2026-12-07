@@ -253,8 +253,10 @@ dependent surfaces and caveats. Edits not listed here are routed by the
 - **Source of truth:** `docs/procedure-moves.md` for Move C (its wording is
   identical across personas); the persona's own `reviewers/*.md` file for
   Move A / A.1 / B (wording is tuned per domain)
-- **Dependent surfaces:** the SKILL.md §4b paraphrase of the Move C rule;
-  `move_c: true` personas that link to `docs/procedure-moves.md`
+- **Dependent surfaces:** the severity reminder in each `move_c: true`
+  persona's `## Procedure move C` section (manual); the SKILL.md §4b Move C
+  bullet, rendered by `_move_c` in `scripts/_move_c_bullet_for_cog.py` (run
+  `scripts/regen.sh`)
 - **Validate:** `bash tests/run.sh` (the Move C and Move A.1 drift guards)
 - **Evaluation:** [Evaluating reviewer changes](editing-personas.md#evaluating-reviewer-changes).
 - *Caveat:* on a persona that has both an applicability gate and procedure

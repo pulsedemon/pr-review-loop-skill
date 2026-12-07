@@ -56,35 +56,44 @@ generator must honor, how to add new surfaces), see
 | Panel-count phrases ("panel of N personas", "N personas total") inside `<!-- regen:panel-count-* -->` regions | `scripts/regen_panel_counts.py` (`--check`, `--write`, `--validate-markers`, `--validate-coverage`). The closure scan rejects new unwrapped numbered persona-count phrases unless they match an allowlist pattern in the generator. |
 | Move A.1 `move_a1_pattern` sub-mechanic enum | `scripts/regen_move_a1_enum.py` (from `manifests/move-a1-enum.yaml`). Distinct from Move A.1 *membership*, which is panel-derived above. |
 | Move C body in `docs/procedure-moves.md` | **Manual.** Orthogonal to the persona list. |
+| Move C reminder in each `move_c: true` persona's `## Procedure move C` section | **Manual.** `tests/bats/test_move_c_drift_guard.bats` pins its canaries. |
 
 ## Change the schema-constraint owner
 
 Flip `owns_schema_constraint_blocker` on exactly one panel persona in
-`reviewers/personas.yaml`. The Move C body lives canonically in
-[`procedure-moves.md`](procedure-moves.md), so severity-rule edits land there
-once. `tests/bats/test_move_c_drift_guard.bats` pins (a) the canonical doc's
-canary phrases and the `Always` `suggestion` co-location on the
-schema-constraint sub-bullet, and (b) every move_c persona's `## Procedure
-move C` section linking to `docs/procedure-moves.md`. No multi-file edit
-sync is required for the Move C body itself.
+`reviewers/personas.yaml`, then run `scripts/regen.sh`. That rewrites only the
+SKILL.md §4b Move C bullet. Edit the rest by hand:
+
+- the schema-constraint sub-bullet in `docs/procedure-moves.md`, which names
+  the owner;
+- the `## Procedure move C` reminder in every `move_c: true` persona, which
+  names it twice;
+- the blocker rule in the old owner's prompt, moved to the new owner's;
+- the `type_design` literals in `tests/bats/test_move_c_drift_guard.bats`.
+
+The drift guard matches the literal `type_design`, not the configured owner, so
+it catches a missed edit to the first two only after you change its literals.
 
 ## What the manifest does NOT govern
 
 Severity rules ("terminology drift = blocker, contract drift = suggestion") are
-prose semantics, not structural facts. They are **currently unguarded by
-automation**. Their canonical home depends on which procedure move owns them:
+prose semantics, not structural facts. Their canonical home depends on which
+procedure move owns them:
 
 - Move C severity rules live canonically in
-  [`procedure-moves.md`](procedure-moves.md); every `move_c: true` persona
-  (declared in `reviewers/personas.yaml`) links to that doc, and `SKILL.md`
-  §4b carries a one-line paraphrase pinned by
+  [`procedure-moves.md`](procedure-moves.md). Every `move_c: true` persona
+  repeats them in a one-line reminder next to its link to that doc, and
+  `tests/bats/test_move_c_drift_guard.bats` pins canary phrases in both. The
+  SKILL.md §4b paraphrase is rendered by `_move_c` in
+  `scripts/_move_c_bullet_for_cog.py` and pinned by
   `tests/bats/test_skill_move_c_persona_sync.bats`.
 - Move A and Move B severity wording is still inlined per-persona in
   `reviewers/*.md` (their wording is tuned per persona), with the SKILL.md §4b
   bullets summarizing them.
 
-If you change a Move C severity rule, edit `docs/procedure-moves.md` and check
-that SKILL.md §4b still paraphrases it correctly. If you change a Move A or B
+If you change a Move C severity rule, edit `docs/procedure-moves.md`, the
+reminder in every `move_c: true` persona and the `_move_c` template, update the
+canaries in both tests above, then run `scripts/regen.sh`. If you change a Move A or B
 severity rule, search SKILL.md plus the relevant persona file manually; no
 sync test will catch the drift.
 
