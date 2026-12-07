@@ -50,7 +50,7 @@ _CONTEXT_BUCKETS = {
 }
 CI_TIMEOUT = "timed out refreshing CI for approval"
 _PR_FIELDS = """
-    isDraft headRefName baseRefName baseRefOid headRefOid
+    isDraft headRefName baseRefName headRefOid baseRef { target { oid } }
 """
 _CI_FIELDS = """
     commits(last: 1) { nodes { commit {
@@ -321,7 +321,14 @@ def still_publishable(
 
 
 def _review_base(pr: dict[str, Any]) -> dict[str, str]:
-    return {"branch": pr["baseRefName"], "sha": pr["baseRefOid"]}
+    # the branch tip, not baseRefOid, which GitHub records at the last head sync.
+    return {"branch": pr["baseRefName"], "sha": pr["baseRef"]["target"]["oid"]}
+
+
+def observe_pr_refs(target: Target) -> dict[str, Any]:
+    """Return the PR head and its base branch tip, as §4a and the completion gate compare them."""
+    pr = _read_pr(target, include_ci=False)
+    return {"head": pr["headRefOid"], "base": _review_base(pr)}
 
 
 def approval_change(
