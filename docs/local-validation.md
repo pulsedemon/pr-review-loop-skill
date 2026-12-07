@@ -18,6 +18,8 @@ The covering tests are:
 
 The repository's own instructions on scoped test runs win over these defaults. Run the tests in
 as few commands as the runner allows, through the repository's package manager or toolchain.
+Never run the whole suite locally, including the repository's `test` script that runs it, not even
+to look for covering tests: find them from the diff and the test files.
 
 When nothing covers the edits, run no tests and add `"local tests skipped: no covering tests"` to
 the history entry's `addressed`. A runner that reports no matching tests is this case, not a
