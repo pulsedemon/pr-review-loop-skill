@@ -11,12 +11,15 @@
 #        but the required toolchain is not on PATH. Treated as SETUP_ERROR by
 #        the caller: a false-green is worse than a clear failure.
 #   2  - no recognized stack (treat as soft pass; skill should log and continue)
-#   3  - a validator failed; tail of its output is on stderr
+#   3  - a validator failed; tail of its output is on stderr, all of it in the
+#        output file
 #
 # stderr carries a "# stack: <name>" line per detected stack, then either
 # "# pass: <command>" per success or "# fail: <command> (exit <N>)" plus the
-# tail of stdout/stderr from the failing command. Stdout is silent on success
-# and emits the failing command name on failure.
+# last 50 lines of stdout/stderr from the failing command and a
+# "# full output: <path>" line. That file is <git-dir>/pr-loop/last_validation_output.log;
+# each run deletes it first, then appends every failing command's complete output.
+# Stdout is silent on success and emits the failing command name on failure.
 
 set -euo pipefail
 
@@ -31,11 +34,21 @@ ROOT=$(git rev-parse --show-toplevel) || {
 }
 cd "$ROOT" || exit 1
 
-# Capture combined stdout+stderr of a command, tail the last 50 lines to stderr
-# on failure (with a header), echo a one-line pass/fail marker to stderr. Returns
-# the command's exit code (or 0 if the code is listed in RUN_CHECK_OK_RCS, a
-# space-separated list of additional "OK" exit codes, e.g. pytest's 5 = "no
-# tests collected").
+GIT_DIR=$(git rev-parse --absolute-git-dir) || {
+  echo "ERROR: Git directory lookup failed (exit $?)." >&2
+  exit 1
+}
+OUTPUT_FILE="${GIT_DIR}/pr-loop/last_validation_output.log"
+if ! mkdir -p "${GIT_DIR}/pr-loop" || ! rm -f "$OUTPUT_FILE"; then
+  echo "# setup-error: cannot reset $OUTPUT_FILE" >&2
+  exit 1
+fi
+
+# Capture combined stdout+stderr of a command and echo a one-line pass/fail
+# marker to stderr. On failure, append the whole output to OUTPUT_FILE and tail
+# its last 50 lines to stderr. Returns the command's exit code (or 0 if the code
+# is listed in RUN_CHECK_OK_RCS, a space-separated list of additional "OK" exit
+# codes, e.g. pytest's 5 = "no tests collected").
 run_check() {
   local desc="$1"
   shift
@@ -52,8 +65,13 @@ run_check() {
       return 0
     fi
   done
+  if ! printf '# fail: %s (exit %s)\n%s\n# end fail: %s\n' "$desc" "$rc" "$out" "$desc" >>"$OUTPUT_FILE"; then
+    echo "# setup-error: cannot write $OUTPUT_FILE" >&2
+    exit 1
+  fi
   echo "# fail: $desc (exit $rc)" >&2
   echo "$out" | tail -n 50 >&2
+  echo "# full output: $OUTPUT_FILE" >&2
   echo "# end fail: $desc" >&2
   return "$rc"
 }
@@ -220,8 +238,7 @@ if [[ "$DETECTED" -eq 0 ]]; then
 fi
 
 if [[ -n "$FIRST_FAIL" ]]; then
-  # Any validator failure maps to exit 3. Failing commands and their tails are
-  # already on stderr via run_check; stdout carries the first failing name.
+  # Any validator failure maps to exit 3; stdout carries the first failing name.
   echo "$FIRST_FAIL"
   exit 3
 fi

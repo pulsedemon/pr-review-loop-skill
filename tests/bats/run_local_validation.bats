@@ -58,7 +58,7 @@ EOF
   # paths the script already uses (git is resolved via the repo, command builtin
   # works without PATH for itself, etc.).
   local p="${BATS_TEST_TMPDIR}/no-pm"
-  restricted_path "$p" bash git sed awk grep
+  restricted_path "$p" bash git sed awk grep mkdir rm
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"setup-error"* ]]
@@ -73,7 +73,7 @@ EOF
   git commit -q -m "add lockfile"
   local p="${BATS_TEST_TMPDIR}/no-pnpm"
   # provide npm and friends but NOT pnpm; the script must refuse to fall back to npm.
-  restricted_path "$p" bash git sed awk grep npm
+  restricted_path "$p" bash git sed awk grep mkdir rm npm
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"pnpm-lock.yaml"* ]]
@@ -88,7 +88,7 @@ EOF
   git commit -q -m "add yarn lockfile"
   local p="${BATS_TEST_TMPDIR}/no-yarn"
   # provide npm but NOT yarn; the script must refuse to fall back to npm.
-  restricted_path "$p" bash git sed awk grep npm
+  restricted_path "$p" bash git sed awk grep mkdir rm npm
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"yarn.lock"* ]]
@@ -109,6 +109,41 @@ EOF
   [[ "$output" == *"pytest"* ]]
 }
 
+@test "a failing validator's full output reaches the reported file past the stderr tail" {
+  bats_require_minimum_version 1.5.0
+  : > pyproject.toml
+  stub_cmd pytest '
+    for i in $(seq 1 80); do echo "FAILED tests/test_mod.py::test_case_$i"; done
+    echo "=== 80 failed ==="
+    exit 1
+  '
+  run --separate-stderr bash "${SCRIPTS}/run_local_validation.sh"
+  [[ "$status" -eq 3 ]]
+  [[ "$stderr" != *"test_case_1"$'\n'* ]]
+  local file
+  file=$(sed -n 's/^# full output: //p' <<<"$stderr")
+  [[ "$file" == "$(git rev-parse --absolute-git-dir)/pr-loop/last_validation_output.log" ]]
+  local i
+  for i in $(seq 1 80); do
+    grep -qxF "FAILED tests/test_mod.py::test_case_$i" "$file"
+  done
+}
+
+@test "each run replaces the previous run's full output" {
+  : > pyproject.toml
+  stub_cmd pytest 'echo FIRST_RUN; exit 1'
+  run bash "${SCRIPTS}/run_local_validation.sh"
+  [[ "$status" -eq 3 ]]
+  stub_cmd pytest 'echo SECOND_RUN; exit 1'
+  run bash "${SCRIPTS}/run_local_validation.sh"
+  [[ "$status" -eq 3 ]]
+  local file
+  file="$(git rev-parse --absolute-git-dir)/pr-loop/last_validation_output.log"
+  grep -qx SECOND_RUN "$file"
+  run grep -c FIRST_RUN "$file"
+  [[ "$output" == 0 ]]
+}
+
 @test "python stack with pytest exit 5 (no tests collected) exits 0" {
   : > pyproject.toml
   stub_cmd pytest 'echo "no tests ran"; exit 5'
@@ -123,7 +158,7 @@ EOF
   git add pyproject.toml
   git commit -q -m "add pyproject.toml"
   local p="${BATS_TEST_TMPDIR}/no-py"
-  restricted_path "$p" bash git sed awk grep
+  restricted_path "$p" bash git sed awk grep mkdir rm
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"no runnable Python validators"* ]]
@@ -163,7 +198,7 @@ EOF
   git add go.mod
   git commit -q -m "add go.mod"
   local p="${BATS_TEST_TMPDIR}/no-go"
-  restricted_path "$p" bash git sed awk grep
+  restricted_path "$p" bash git sed awk grep mkdir rm
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"go.mod present but go not on PATH"* ]]
@@ -189,7 +224,7 @@ EOF
   git add Cargo.toml
   git commit -q -m "add Cargo.toml"
   local p="${BATS_TEST_TMPDIR}/no-cargo"
-  restricted_path "$p" bash git sed awk grep
+  restricted_path "$p" bash git sed awk grep mkdir rm
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"Cargo.toml present but cargo not on PATH"* ]]
@@ -215,7 +250,7 @@ EOF
   git add Gemfile
   git commit -q -m "add Gemfile"
   local p="${BATS_TEST_TMPDIR}/no-bundle"
-  restricted_path "$p" bash git sed awk grep
+  restricted_path "$p" bash git sed awk grep mkdir rm
   PATH="$p" run bash "${SCRIPTS}/run_local_validation.sh"
   [[ "$status" -eq 1 ]]
   [[ "$output" == *"Gemfile present but bundle not on PATH"* ]]
@@ -332,7 +367,7 @@ EOF
   git add pyproject.toml
   git commit -q -m "add pyproject.toml without mypy config"
   local p="${BATS_TEST_TMPDIR}/mypy-no-cfg"
-  restricted_path "$p" bash git sed awk grep
+  restricted_path "$p" bash git sed awk grep mkdir rm
   cat > "$p/mypy" <<'EOFM'
 #!/usr/bin/env bash
 exit 0
@@ -355,7 +390,7 @@ EOF
   git commit -q -m "add yarn lockfile"
   local p="${BATS_TEST_TMPDIR}/yarn-no-jq"
   # restricted PATH: coreutils + a yarn stub, but no jq
-  restricted_path "$p" bash git sed awk grep
+  restricted_path "$p" bash git sed awk grep mkdir rm
   cat > "$p/yarn" <<'EOFY'
 #!/usr/bin/env bash
 exit 0
