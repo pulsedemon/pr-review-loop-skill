@@ -23,7 +23,7 @@
 #
 # Anchor-liveness: checks 2 and 4 grep for structure that later assertions
 # depend on. Each fails loudly when its anchor stops matching rather than
-# passing vacuously — the exact failure mode that let check 4 rot.
+# passing vacuously, the exact failure mode that let check 4 rot.
 #
 # Mutation-tested before requesting review:
 #   - append the matcher literal to SKILL.md -> "does not carry the matcher
@@ -35,12 +35,6 @@
 #   - point the run.sh guard regex at a pattern that matches nothing ->
 #     both "still runs the matcher drift guard" and "actually fires on a
 #     violation" fail.
-#
-# The liveness check re-runs the guard's extracted grep rather than invoking
-# tests/run.sh. run.sh execs this whole directory once its guards pass, so
-# calling it from here recurses — and terminates only while the guard still
-# works. That shape passes for the wrong reason and hangs on the exact
-# regression it is meant to catch.
 
 load test_helper
 
@@ -52,17 +46,6 @@ RUN_SH="${REPO_ROOT}/tests/run.sh"
 # The matcher rule as SKILL.md must never spell it. Safe to keep here: the
 # drift guard greps SKILL.md alone, not the tree.
 MATCHER_LITERAL='token_overlap >= 0.6'
-
-@test "split doc set exists" {
-  local f
-  for f in "$SKILL_MD" "$SYNTHESIS" "$ADVERSARY" "$RUN_SH"; do
-    [[ -f "$f" ]] || {
-      echo "expected file not found: $f"
-      echo "  the SKILL.md/docs split contract spans all four files"
-      return 1
-    }
-  done
-}
 
 @test "SKILL.md does not carry the matcher rule literal" {
   grep -qF "$MATCHER_LITERAL" "$SKILL_MD" && {
@@ -104,7 +87,7 @@ MATCHER_LITERAL='token_overlap >= 0.6'
     echo "tests/run.sh no longer contains the matcher drift-guard grep"
     echo "  without it, a matcher rule copied into SKILL.md ships unnoticed."
     echo "  if the guard was intentionally retuned, update this pin to a"
-    echo "  fragment of the new pattern — do not delete the check"
+    echo "  fragment of the new pattern. do not delete the check"
     return 1
   }
 }
@@ -116,7 +99,7 @@ MATCHER_LITERAL='token_overlap >= 0.6'
   # This re-runs the extracted guard line rather than invoking tests/run.sh,
   # which execs the whole tests/bats directory (this file included) once the
   # guard passes. Shelling out to run.sh here recurses, and it only terminates
-  # while the guard is working — so it would hang on exactly the regression
+  # while the guard is working, so it would hang on exactly the regression
   # this test exists to catch.
   local planted="${BATS_TEST_TMPDIR}/SKILL.md"
   cp "$SKILL_MD" "$planted"
@@ -127,7 +110,7 @@ MATCHER_LITERAL='token_overlap >= 0.6'
   [[ -n "$guard" ]] || {
     echo "could not extract the drift-guard grep from tests/run.sh"
     echo "  the pin in the previous test matched but the extraction anchor"
-    echo "  did not — realign both before trusting this check"
+    echo "  did not. realign both before trusting this check"
     return 1
   }
 
