@@ -29,9 +29,4 @@ Out of scope: parallel drift where the doc and spec both describe the system inc
 
 ### Applies to (`move_c: true` in `reviewers/personas.yaml`)
 
-- `readability`
-- `requirements`
-- `comments`
-- `blind_spots`
-
-`adversary` also applies Move C, by inheritance of all four moves on its single per-iteration run; its prompt at `reviewers/adversary.md` carries its own pointer to this section. The manifest does not list adversary because the manifest drives the per-persona Move C extraction guard, not the inheritance contract.
+The manifest lists the panel personas. `adversary` also applies Move C, by inheritance of all four moves on its single per-iteration run; its prompt at `reviewers/adversary.md` carries its own pointer to this section. The manifest does not list adversary because the manifest drives the per-persona Move C extraction guard, not the inheritance contract.
