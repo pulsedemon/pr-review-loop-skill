@@ -80,8 +80,10 @@ after the final CI wait and comment fetch, observe `current_head` and
 `remote_head` immediately before invoking completion. both must equal the
 reviewed head; a mismatch returns `EXTERNAL_PUSH`. missing observations or a
 failed observation command are `SETUP_ERROR`. do not reuse iteration-entry SHAs.
-Pass `remote_base` with the branch and SHA from the same PR observation as
-`remote_head`. The head comparison comes first. When both heads match, a
+Pass `remote_base` as the PR's base branch and that branch's current tip from
+the same fresh `pr_refs.py` read as `remote_head`. §4a's `review_base` comes
+from an earlier read of that source; never pass it as `remote_base`.
+The head comparison comes first. When both heads match, a
 missing `review_base` in history returns `REVIEW_INCOMPLETE`, and a base
 mismatch returns `EXTERNAL_PUSH` with `base_changed: true` for
 [Step 5 publication](step5-summary.md#terminal-metric-write-mandatory).

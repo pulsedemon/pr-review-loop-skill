@@ -389,6 +389,19 @@ prepare_resume() {
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 
+@test "resume fetches a force-pushed base branch" {
+  prepare_resume
+  local rewritten
+  export FETCH_TEST_LOCAL_REMOTE="${BATS_TEST_TMPDIR}/base.git"
+  git init -q --bare "$FETCH_TEST_LOCAL_REMOTE"
+  git update-ref refs/remotes/origin/main "$(git commit-tree 'HEAD^{tree}' -p HEAD -m "old base")"
+  rewritten=$(git commit-tree 'HEAD^{tree}' -p HEAD -m "rewritten base")
+  git push -q "$FETCH_TEST_LOCAL_REMOTE" "$rewritten:refs/heads/main"
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 0 ]]
+  [[ "$(git rev-parse refs/remotes/origin/main)" == "$rewritten" ]]
+}
+
 @test "a replacement loop at the same iteration ends setup locally" {
   prepare_resume
   export FETCH_TEST_NEW_STATE="${BATS_TEST_TMPDIR}/new-state.json"

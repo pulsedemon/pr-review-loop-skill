@@ -32,6 +32,7 @@ GH = r"""
 import fcntl
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -82,11 +83,17 @@ if args[0] == "graphql":
             "baseRefName": data.get("base", "main"),
             "headRefOid": data.get("ci_head_sha") if include_ci and "ci_head_sha" in data
             else data.get("head_sha", head),
-            "baseRefOid": data.get("base_sha", "1" * 40),
+            # GitHub's recorded PR base; the loop compares the branch tip instead.
+            "baseRefOid": "3" * 40,
             "commits": {"nodes": [{"commit": {
                 "oid": head, "statusCheckRollup": data.get("rollup"),
             }}]},
         }
+        if any(re.search(r"baseRef\s*\{\s*target\s*\{\s*oid", arg) for arg in args):
+            pr["baseRef"] = (
+                data["base_ref"] if "base_ref" in data
+                else {"target": {"oid": data.get("base_sha", "1" * 40)}}
+            )
     print(json.dumps({"data": {"repository": {"pullRequest": pr}}}))
 elif args[0] == "user":
     print("fixture" if "--jq" in args else '{"login": "fixture"}')
@@ -1819,6 +1826,35 @@ def test_checkout_guard_preserves_a_matching_branch_name(checkout, monkeypatch):
     pr_loop_state._require_checkout(branch, checkout.head)
 
 
+def test_recovery_approves_when_base_branch_is_ahead_of_recorded_base(checkout):
+    snapshot = approval_snapshot(checkout)
+    checkout.set_remote(mode="rejected", rollup=rollup())
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
+    checkout.set_remote(mode="ok")
+    completed = json.loads(expect(checkout.recover(iteration=1), 0))
+    assert completed == {"action": "complete", "terminal_status": "SUCCESS", "reason": ""}
+    assert checkout.published_body() == summary("All review checks pass. CI is green.")
+
+
+def test_pr_refs_cli_reports_refs_or_fails_cleanly(checkout):
+    result = checkout.run("python3", "pr_refs.py", "o", "r", "1")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("\n") == 1
+    assert json.loads(result.stdout) == {
+        "head": checkout.head,
+        "base": {"branch": "main", "sha": "1" * 40},
+    }
+    checkout.set_remote(base_ref=None)
+    result = checkout.run("python3", "pr_refs.py", "o", "r", "1")
+    assert (result.returncode, result.stdout) == (1, "")
+    assert result.stderr.startswith("pr_refs: ")
+
+
 def test_approval_accepts_a_valid_nonbreaking_space_base(checkout):
     snapshot = approval_snapshot(checkout, branch="\u00a0")
     expect(
@@ -1976,6 +2012,7 @@ def test_recovery_reports_an_undecodable_origin_diagnostic(checkout):
         ("head_sha", "not-a-sha"),
         ("ci_head_sha", "not-a-sha"),
         ("base_during_feedback", "not-a-sha"),
+        ("base_ref", None),
     ],
 )
 def test_recovery_rejects_malformed_ref_metadata(checkout, field, value):

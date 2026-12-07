@@ -97,7 +97,7 @@ LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
   and `.iteration`.
 
 Recovery checks checkout safety before replaying a terminal decision. For
-`SUCCESS`, the PR's base branch and commit must match `history[-1].review_base`.
+`SUCCESS`, the PR's base branch and that branch's current tip must match `history[-1].review_base`.
 Recovery also checks current CI on the reviewed commit and reruns the
 completion gate. While the reviewed refs and checkout still match, a failed
 feedback fetch leaves the summary pending. Recovery refreshes the ready

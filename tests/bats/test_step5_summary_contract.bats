@@ -46,24 +46,91 @@ _summary_routing_instruction() {
   [[ "$fallback" == *'](../docs/ci-conversion.md#fetch-helper-exit-convention) to every fetch, including the log fallback below.'* ]]
 }
 
-@test "the review base recipe uses the fetched branch even when a tag shadows it" {
+@test "iteration entry and completion compare the same base branch tip" {
+  local entry completion origin head tip other forced diagnostic="${BATS_TEST_TMPDIR}/completion.err"
+  local after=$'\nprintf "AFTER %s %s\\n" "$REVIEW_BASE" "$BASE_SHA"'
+  entry=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "#### 4a. Gather context for this iteration")
+  entry=${entry//<owner>/owner}
+  entry=${entry//<repo>/repo}
+  entry=${entry//<pr_number>/7}
+  completion=$(read_markdown_bash "${REPO_ROOT}/docs/comment-handling.md" "## SUCCESS gate (§4d.1)")
   make_tmp_repo
-  local base recipe
-  base=$(git rev-parse HEAD)
-  git update-ref refs/remotes/origin/main "$base"
-  git commit -q --allow-empty -m "unrelated tag"
-  git tag origin/main HEAD
-
-  recipe=$(read_markdown_bash "${REPO_ROOT}/SKILL.md" "#### 4a. Gather context for this iteration")
-  [[ -n "$recipe" ]]
-  BASE_BRANCH=main run bash -euc "$recipe"$'\nprintf "%s\\n" "$BASE_SHA"'
-  [[ "$status" -eq 0 && "$output" == "$base" ]]
-
-  # the recipe must stop on its own; plain bash adds no errexit.
+  origin="${BATS_TEST_TMPDIR}/origin.git"
+  git init -q --bare "$origin"
+  git remote add origin "$origin"
+  git commit -q --allow-empty -m "base tip"
+  tip=$(git rev-parse HEAD)
+  git push -q origin main
   git update-ref -d refs/remotes/origin/main
-  git tag refs/remotes/origin/main HEAD
-  BASE_BRANCH=main run bash -c "$recipe"$'\nprintf "%s\\n" "$BASE_SHA"'
-  [[ "$status" -ne 0 && "$output" == *"not a valid ref"* && "$output" != *"$(git rev-parse HEAD)"* ]]
+  git checkout -q -b topic
+  git commit -q --allow-empty -m "head"
+  head=$(git rev-parse HEAD)
+  other=$(git rev-parse HEAD~1^{tree})
+  other=$(git commit-tree "$other" -m "third")
+  # the gh stub answers only a query that selects baseRef.target.oid; baseRefOid is a decoy.
+  stub_cmd gh '
+    [[ "$1" == --version ]] && { echo "gh version 2.50.0"; exit 0; }
+    [[ "$1 $2" == "api graphql" ]] || exit 99
+    if [[ -n "${GH_FAIL:-}" ]]; then echo "github unavailable" >&2; exit 1; fi
+    query=$(printf "%s " "$@" | tr "\n" " ")
+    grep -Eq "baseRef[[:space:]]*\{[[:space:]]*target[[:space:]]*\{[[:space:]]*oid" <<<"$query" || exit 98
+    jq -nc --arg head "$HEAD_SHA" --arg name "$BASE_NAME" --arg tip "$BASE_TIP" \
+      "{data:{repository:{pullRequest:{isDraft:false,headRefName:\"topic\",headRefOid:\$head,
+        baseRefName:\$name,baseRefOid:\"3333333333333333333333333333333333333333\",
+        baseRef:{target:{oid:\$tip}}}}}}"
+  '
+  export GH_FORCE_TTY=1 CLICOLOR_FORCE=1
+
+  run env HEAD_SHA="$head" BASE_NAME=main BASE_TIP="$tip" SKILL_ROOT="$REPO_ROOT" bash -c "$entry$after"
+  [[ "$status" -eq 0 && "$output" == "AFTER {\"branch\":\"main\",\"sha\":\"$tip\"} $tip" ]]
+  [[ "$(git rev-parse refs/remotes/origin/main)" == "$tip" ]]
+
+  mkdir -p .git/pr-loop
+  PYTHONPATH="${SCRIPTS}/tests" python3 -B - "$head" "$tip" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from completion_fixtures import state_reviewed_by
+
+state = state_reviewed_by(("tests", "security"), iteration=2)
+state.update(owner="owner", repo="repo", pr_number=7, iteration_reservation="writer")
+state["history"][-1].update(
+    head_sha_before=sys.argv[1], head_sha_after=sys.argv[1],
+    review_base={"branch": "main", "sha": sys.argv[2]},
+)
+Path(".git/pr-loop/state.json").write_text(json.dumps(state), encoding="utf-8")
+PY
+  local final_comments
+  final_comments=$(PYTHONPATH="${SCRIPTS}/tests" python3 -B -c 'import json; from completion_fixtures import comments; print(json.dumps(comments()))')
+  _complete() {
+    run env HEAD_SHA="$head" BASE_NAME="$1" BASE_TIP="$2" SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
+      LOOP_IDENTITY='["owner","repo",7,null]' LOOP_RESERVATION=writer PR_NUMBER=7 LOOP_ITERATION=2 \
+      FINAL_COMMENTS="$final_comments" COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$completion"
+  }
+  _complete main "$tip"
+  [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
+  jq -e '.terminal_status == null and .continue_full_panel == false' <<<"$output"
+  _complete release/1 "$tip"
+  [[ "$status" -eq 0 ]]
+  jq -e '.terminal_status == "EXTERNAL_PUSH" and .base_changed == true' <<<"$output"
+  _complete main "$other"
+  [[ "$status" -eq 0 ]]
+  jq -e '.terminal_status == "EXTERNAL_PUSH" and .base_changed == true' <<<"$output"
+
+  forced=$(git commit-tree "$(git hash-object -t tree /dev/null)" -m "rewritten base")
+  git push -q -f origin "$forced:refs/heads/main"
+  run env HEAD_SHA="$head" BASE_NAME=main BASE_TIP="$forced" SKILL_ROOT="$REPO_ROOT" bash -c "$entry$after"
+  [[ "$status" -eq 0 && "$output" == *" $forced" ]]
+  [[ "$(git rev-parse refs/remotes/origin/main)" == "$forced" ]]
+
+  # a tip that exists nowhere must stop the block; plain bash adds no errexit.
+  run env HEAD_SHA="$head" BASE_NAME=main BASE_TIP=4444444444444444444444444444444444444444 \
+    SKILL_ROOT="$REPO_ROOT" bash -c "$entry$after"
+  [[ "$status" -ne 0 && "$output" != *AFTER* ]]
+
+  run env GH_FAIL=1 HEAD_SHA="$head" BASE_NAME=main BASE_TIP="$tip" SKILL_ROOT="$REPO_ROOT" bash -c "$entry$after"
+  [[ "$status" -ne 0 && "$output" == *"github unavailable"* && "$output" != *AFTER* ]]
 }
 
 @test "terminal routing rejects a formatted duplicate status in a grouped row" {
@@ -321,9 +388,11 @@ print(json.dumps(feedback))
 PY
   )
   stub_cmd gh '
-    [[ "$1 $2 $3" == "api repos/owner/repo/pulls/7 --jq" ]] || exit 99
-    printf "{\"head\":{\"ref\":\"topic\",\"sha\":\"%s\"},\"base\":{\"ref\":\"release/1\",\"sha\":\"%s\"}}\n" \
-      "$REVIEWED_HEAD" "$BASE_SHA" | jq -c "$4"
+    [[ "$1" == --version ]] && { echo "gh version 2.50.0"; exit 0; }
+    [[ "$1 $2" == "api graphql" ]] || exit 99
+    jq -nc --arg head "$REVIEWED_HEAD" --arg tip "$BASE_SHA" \
+      "{data:{repository:{pullRequest:{isDraft:false,headRefName:\"topic\",headRefOid:\$head,
+        baseRefName:\"release/1\",baseRef:{target:{oid:\$tip}}}}}}"
   '
 
   unset ITERATION
@@ -410,11 +479,16 @@ PY
     exec "$REAL_GIT" "$@"
   '
   stub_cmd gh '
+    [[ "$1" == --version ]] && { echo "gh version 2.50.0"; exit 0; }
     if [[ "$FAILURE" == "remote" ]]; then
       echo "remote head unavailable" >&2
       exit 18
     fi
-    printf "%s\n" "{}"
+    if [[ "$FAILURE" == "empty" ]]; then
+      printf "%s\n" "{}"
+      exit 0
+    fi
+    printf "%s\n" "{\"data\":{\"repository\":{\"pullRequest\":{\"isDraft\":false,\"headRefName\":\"topic\",\"headRefOid\":\"1111111111111111111111111111111111111111\",\"baseRefName\":\"main\",\"baseRef\":{\"target\":{\"oid\":\"2222222222222222222222222222222222222222\"}}}}}}"
   '
 
   while IFS='|' read -r failure code reason; do
@@ -424,9 +498,9 @@ PY
     [[ "$status" -eq "$code" && -z "$output" && "$(cat "$diagnostic")" == "$reason" ]]
   done <<'EOF'
 local|17|local head unavailable
-remote|18|remote head unavailable
+remote|1|pr_refs: remote head unavailable
 directory|19|loop Git directory unavailable
-empty|2|check_exit_conditions: completion requires remote_head
+empty|1|pr_refs: could not verify current PR metadata ('data')
 EOF
 }
 
@@ -500,7 +574,10 @@ EOF
   recipe_python=$(command -v python3)
   make_tmp_repo
   stub_cmd jq 'echo "jq request build failed" >&2; exit 23'
-  stub_cmd gh 'echo remote-head'
+  stub_cmd gh '
+    [[ "$1" == --version ]] && { echo "gh version 2.50.0"; exit 0; }
+    printf "%s\n" "{\"data\":{\"repository\":{\"pullRequest\":{\"isDraft\":false,\"headRefName\":\"topic\",\"headRefOid\":\"1111111111111111111111111111111111111111\",\"baseRefName\":\"main\",\"baseRef\":{\"target\":{\"oid\":\"2222222222222222222222222222222222222222\"}}}}}}"
+  '
   stub_cmd python3 '
     case "$1" in
       */check_exit_conditions.py|*/pr_loop_state.py)

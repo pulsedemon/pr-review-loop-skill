@@ -147,16 +147,20 @@ LOOP_IDENTITY="$LOOP_IDENTITY" python3 "$SKILL_ROOT/scripts/check_exit_condition
 #### 4a. Gather context for this iteration
 
 - Current head SHA: `git rev-parse HEAD`
-- Review base: set `BASE_BRANCH` to the branch on Step 2's `Base:` line, without its `origin/` prefix.
+- Review base: read the PR's base branch and its current tip from GitHub, then fetch that branch.
 
   ```bash
   set -euo pipefail
-  BASE_SHA=$(git show-ref --verify --hash "refs/remotes/origin/$BASE_BRANCH")
+  REVIEW_BASE=$(python3 "$SKILL_ROOT/scripts/pr_refs.py" <owner> <repo> <pr_number> | jq -ce .base)
+  BASE_BRANCH=$(jq -r .branch <<<"$REVIEW_BASE")
+  BASE_SHA=$(jq -r .sha <<<"$REVIEW_BASE")
+  git fetch origin "+refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH" --quiet
+  git cat-file -e "$BASE_SHA^{commit}" || { echo "base $BASE_SHA is not available locally" >&2; exit 1; }
   ```
 
   A failed lookup exits `SETUP_ERROR` with its diagnostic before any reviewer runs.
 
-  Retain the branch and SHA as `review_base: {branch, sha}`.
+  Retain `REVIEW_BASE` as `review_base: {branch, sha}`.
 - Diff and changed files: use `git diff <base-sha>...<head-sha>` with both retained SHAs, adding `--name-only` for the file list.
 - Full PR body + linked tickets (parse URLs/keys from body: JIRA like `ABC-123`, GitHub issues like `#45`)
 - PR comments for the panel: fetch the complete envelope and run its comments-phase entry decision before selection. Use the [fetch exit rules](docs/comment-handling.md#fetch-envelope) for failures. `continue_full_panel` overrides delta selection. Persist the original reviewed envelope only through §4i. Canonical fetch, comparison, disposition, reply, append, and completion mechanics: [`docs/comment-handling.md`](docs/comment-handling.md). The §4d.0 adversary does not receive `human_comments`.
