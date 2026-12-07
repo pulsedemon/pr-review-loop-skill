@@ -19,8 +19,9 @@ To update, check out the selected new tag or SHA, refresh the installation for y
 
 On every loop invocation, the orchestrator runs `scripts/sync_skill.sh` **at the
 start of Step 1**, before touching the user's PR checkout. The script fast-forwards
-the **skill install directory** (the git clone that `install.sh` symlinks into
-`~/.cursor/skills/pr-review-loop`, etc.), not the target repo.
+the **skill clone** that a symlinked install points to, not the target repo. A
+Cursor install is a copy, so sync skips it; see
+[Hardlink (Cursor) installs](#hardlink-cursor-installs).
 
 After a successful fast-forward, reload `SKILL.md` and its linked workflow
 before invoking a helper in the target repository. If the host caches its
@@ -64,7 +65,8 @@ an exited local command is insufficient to settle the request.
 
 ## Symlink installs
 
-`install.sh` symlinks the host skill path to this repo. The script resolves
+For Claude Code, Codex and opencode, `install.sh` symlinks the host skill path
+to this repo. The script resolves
 `SKILL_ROOT` from `BASH_SOURCE` (`scripts/..`), so it updates the real clone
 regardless of which symlink path invoked it.
 
