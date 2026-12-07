@@ -53,7 +53,7 @@ PY
   }
 }
 
-@test "scripts/regen-check.sh fails with exit 5 and surfaces phantom in the diff" {
+@test "scripts/regen-check.sh fails with exit 5, shows phantom, and names scripts/regen.sh" {
   # regen-check resolves its root from the current git checkout.
   run bash -c "cd '${SKILL}' && bash scripts/regen-check.sh"
   [[ "$status" -eq 5 ]] || {
@@ -90,16 +90,6 @@ carriers = ", ".join(f"`{name}`" for name in sorted([*names, "phantom"]))
 if added != [f"{prefix}{carriers}: {body}"]:
     raise SystemExit(f"expected only phantom added to the Move C carriers, got {added!r}")
 PY
-}
-
-@test "scripts/regen-check.sh failure message points at scripts/regen.sh" {
-  # The cog --check-fail-msg and regen_schema_enum.py both must point
-  # the operator at the one-command fix. This guards against a future
-  # refactor that drops the hint or replaces it with a generic 'check
-  # failed' diagnostic that hides where to recover.
-  # cwd must be inside $SKILL — see the note in the exit-5 test above.
-  run bash -c "cd '${SKILL}' && bash scripts/regen-check.sh"
-  [[ "$status" -ne 0 ]] || return 1
   echo "$output" | grep -q "scripts/regen.sh" || {
     echo "expected output to recommend 'scripts/regen.sh'; got:"
     echo "$output"
