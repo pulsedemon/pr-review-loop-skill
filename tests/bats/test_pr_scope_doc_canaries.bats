@@ -2,7 +2,7 @@
 
 # Canary for docs/pr-scope.md, the canonical home for SKILL.md §3.5
 # four-substep mechanics, verdict branches, non-interactive defaults,
-# and the resume contract.
+# and the resume contract, and for the gates/pr-scope.md prompt it feeds.
 #
 # Pins:
 #   1. The doc exists at the expected path.
@@ -19,12 +19,16 @@
 #      request_split prompt).
 #   5. The failed-agent row of the verdict table: the error is reported,
 #      no verdict is recorded, `agent_failed`, Step 4.
+#   6. The gate prompt's atomic shape passes validate_pr_scope_output.py,
+#      and the prompt forbids split fields on an atomic verdict.
 #
 # Mutation-tested before requesting review:
 #   - delete one verdict from the table → "missing verdict" failure.
 #   - delete one user_decision value → "missing user_decision" failure.
 #   - delete the SCOPE_SPLIT_RECOMMENDED non-interactive default →
 #     "missing non-interactive abort default" failure.
+#   - restore the empty-array allowance, or add `"splits": []` to the gate's
+#     atomic example → atomic-shape test failure.
 
 load test_helper
 
@@ -142,6 +146,21 @@ _check_scope_routes() {
   introduction=$(read_markdown_prose "${REPO_ROOT}/gates/pr-scope.md" |
     awk '/^## / { exit } /^# / || !NF { next } { print; exit }')
   [[ "$introduction" == 'The orchestrator measured this GitHub PR diff and the user opted in to a split review. Recommend how the PR could be split into smaller, mergeable sub-PRs, or declare it atomic if no reasonable split exists.' ]]
+}
+
+@test "the scope gate prompt's atomic shape passes the validator" {
+  local gate="${REPO_ROOT}/gates/pr-scope.md" example
+  example=$(awk '
+    /^\*\*Output shape when `verdict == "atomic"`/ { found = 1; next }
+    found && /^```json$/ { inside = 1; next }
+    inside && /^```$/ { exit }
+    inside { print }
+  ' "$gate")
+  run python3 "${SCRIPTS}/validate_pr_scope_output.py" \
+    --per-file-json '[]' --excluded-paths-json '[]' --new-loc-total 0 <<<"$example"
+  [[ "$status" -eq 0 ]] || { echo "$output"; return 1; }
+
+  grep -Fqx -- '- `splits` and `remaining_in_original` appear **only** in the `request_split` shape. Omit both when the verdict is `atomic`; the validator rejects them there, even as empty arrays.' "$gate"
 }
 
 @test "docs/pr-scope.md documents both non-interactive defaults" {
