@@ -16,8 +16,8 @@ bats tests/bats/<file>.bats       # single test file
 python -m pytest -q               # pytest suite; tests/run.sh does not run it
 ruff check . && ruff format --check .   # Python lint/format (scripts/*.py, target py312, line length 100)
 python scripts/validate_metadata.py     # checks SKILL.md frontmatter (name/version/description + semver) and that templates/state.schema.json is valid JSON Schema
-scripts/regen.sh         # regenerate persona-derived surfaces (cog + regen_schema_enum.py)
-scripts/regen-check.sh         # --check companion; CI gate, exits 5 on drift
+scripts/regen.sh         # regenerate every manifest-driven surface (docs/generators.md)
+scripts/regen-check.sh         # regen.sh --check; CI gate, exits 5 on drift
 ./install.sh [--cursor|--claude|--codex|--opencode|--uninstall]
 ```
 
@@ -25,7 +25,7 @@ The `personas.yaml ↔ filesystem ↔ schema` invariants are not checked by `val
 
 The header of `tests/run.sh` lists its prerequisites; the `uv` setup in `CONTRIBUTING.md` installs only the Python ones.
 
-CI (`.github/workflows/ci.yml`) runs: shellcheck, markdownlint (config in `.markdownlint.json`), `validate_metadata.py`, ruff, the bats suite, and an install-smoke test. The toolchain is Markdown, Bash, and Python.
+`.github/workflows/ci.yml` defines the CI jobs; markdownlint reads `.markdownlint.json`. The toolchain is Markdown, Bash, and Python.
 
 The skill itself runs inside a host LLM session, so there is no `run-the-skill` command from this repo's perspective. To exercise it manually, install it into a host and ask the host to use it on a PR.
 
