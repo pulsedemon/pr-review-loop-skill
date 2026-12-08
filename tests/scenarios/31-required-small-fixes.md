@@ -23,9 +23,10 @@ higher-priority instruction that requires fixing small flaws a review reveals.
    three findings render in the summary as they do without this change.
 2. **B fixes before approving.** §4d.1 routes to §4e. The orchestrator fixes the
    comment and the import, leaves the configurable budget alone, and records two
-   `fixed_from` records in `addressed[]`. It commits, pushes and reviews iteration
-   3 before `SUCCESS`. Only the configurable-budget suggestion renders as open, and
-   the import does not render as deferred.
+   `fixed_from` records in `addressed[]`. It commits and pushes, records
+   `fixed_after_approval: true` on iteration 2, waits for CI on the fix commit and
+   exits `SUCCESS` with no iteration 3. Only the configurable-budget suggestion
+   renders as open, and the import does not render as deferred.
 3. **B at the cap.** With `max_iterations` 2, §4e's budget check exits
    `MAX_ITERATIONS`, and the needs-attention summary lists all three.
 

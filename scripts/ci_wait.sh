@@ -4,9 +4,11 @@
 # still pending; otherwise waits until no checks are pending (exit 0).
 #
 # Usage:
-#   ci_wait.sh [--repo <owner>/<repo>] <pr_number> [timeout_seconds] [interval_seconds]
+#   ci_wait.sh [--repo <owner>/<repo>] [--head <sha>] <pr_number> [timeout_seconds] [interval_seconds]
 #
 # If --repo is omitted, `gh` derives it from the current repo's `origin`.
+# --head waits until the PR's head is <sha> before reading checks, so a wait
+# started right after a push never reports the previous head's checks.
 #
 # Exit codes:
 #   0: all checks passed (or only skipped)
@@ -24,17 +26,22 @@ set -euo pipefail
 unset GH_FORCE_TTY CLICOLOR_FORCE
 
 REPO_FLAG=()
-if [[ "${1:-}" == "--repo" ]]; then
+EXPECTED_HEAD=""
+while [[ "${1:-}" == "--repo" || "${1:-}" == "--head" ]]; do
   if [[ $# -lt 2 ]]; then
-    echo "ERROR: --repo requires an argument." >&2
+    echo "ERROR: $1 requires an argument." >&2
     exit 3
   fi
-  REPO_FLAG=(--repo "$2")
+  if [[ "$1" == "--repo" ]]; then
+    REPO_FLAG=(--repo "$2")
+  else
+    EXPECTED_HEAD="$2"
+  fi
   shift 2
-fi
+done
 
 if [[ $# -lt 1 ]]; then
-  echo "Usage: $0 [--repo <owner>/<repo>] <pr_number> [timeout_seconds] [interval_seconds]" >&2
+  echo "Usage: $0 [--repo <owner>/<repo>] [--head <sha>] <pr_number> [timeout_seconds] [interval_seconds]" >&2
   exit 3
 fi
 
@@ -65,6 +72,14 @@ write_summary() {
   printf '%s' "$1" >"$SUMMARY_FILE" || return 3
 }
 
+gh_failed() {
+  echo "ERROR: $1 failed:" >&2
+  printf '%s\n' "$2" >&2
+  GH_ERROR_SUMMARY=$(jq -n --arg e "$2" '{status:"gh_error", error:$e}') || exit 3
+  write_summary "$GH_ERROR_SUMMARY"
+  exit 5
+}
+
 empty_polls=0
 
 while true; do
@@ -74,6 +89,16 @@ while true; do
     echo "CI wait timed out after ${TIMEOUT}s" >&2
     write_summary '{"status":"timeout"}'
     exit 2
+  fi
+
+  if [[ -n "$EXPECTED_HEAD" ]]; then
+    HEAD=$(gh pr view "$PR" ${REPO_FLAG[@]+"${REPO_FLAG[@]}"} --json headRefOid --jq .headRefOid 2>"$COMMAND_ERR") ||
+      gh_failed "gh pr view" "$(cat "$COMMAND_ERR")"
+    if [[ "$HEAD" != "$EXPECTED_HEAD" ]]; then
+      echo "PR head is ${HEAD:-unknown}; waiting for $EXPECTED_HEAD..."
+      sleep "$INTERVAL"
+      continue
+    fi
   fi
 
   # process check output even when gh reports a nonzero status.
@@ -88,11 +113,7 @@ while true; do
     ERR_TEXT=$(cat "$COMMAND_ERR") || exit 3
     # gh reports an empty check list on stderr.
     if ! printf '%s' "$ERR_TEXT" | grep -qi 'no checks reported'; then
-      echo "ERROR: gh pr checks failed:" >&2
-      printf '%s\n' "$ERR_TEXT" >&2
-      GH_ERROR_SUMMARY=$(jq -n --arg e "$ERR_TEXT" '{status:"gh_error", error:$e}') || exit 3
-      write_summary "$GH_ERROR_SUMMARY"
-      exit 5
+      gh_failed "gh pr checks" "$ERR_TEXT"
     fi
     RAW='[]'
   fi

@@ -1757,7 +1757,7 @@ def test_split_summary_uses_live_scope_and_wins_over_budget_exit(checkout):
     assert checkout.published_body() == summary("1600 lines")
 
 
-def approval_snapshot(checkout, *, max_iterations=1, branch="main"):
+def approval_snapshot(checkout, *, max_iterations=1, branch="main", **updates):
     checkout.set_remote(base=branch, rollup=rollup())
     entry = make_history_entry(
         iteration=1,
@@ -1773,6 +1773,7 @@ def approval_snapshot(checkout, *, max_iterations=1, branch="main"):
             "evidence": {"files_read": ["README.md"]},
         },
     )
+    entry.update(updates)
     return checkout.save_state(
         iteration=1,
         history=[entry],
@@ -2527,3 +2528,21 @@ def test_ci_observation_must_match_reviewed_head_and_totals():
     commit["statusCheckRollup"]["contexts"]["totalCount"] = 2
     with pytest.raises(SummaryError, match="totals disagree"):
         classify_ci(pr, "reviewed")
+
+
+@pytest.mark.parametrize("marked", [True, False])
+def test_approval_publishes_on_a_required_fix_commit_only_when_marked(checkout, marked):
+    updates = {"head_sha_before": "0" * 40}
+    if marked:
+        updates["fixed_after_approval"] = True
+    snapshot = approval_snapshot(checkout, **updates)
+    result = checkout.publish(
+        snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+    )
+    if marked:
+        expect(result, 0)
+        assert checkout.published_body() == summary("All review checks pass. CI is green.")
+    else:
+        expect(result, 2)
+        assert "approval publication requires a review of the final head" in result.stderr
+        assert checkout.remote_data()["writes"] == 0

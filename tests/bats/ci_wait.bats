@@ -236,3 +236,48 @@ JSON'
   run bash "${SCRIPTS}/ci_wait.sh"
   [[ "$status" -eq 3 ]]
 }
+
+# gh stub for --head: `pr view` advances a poll counter and reports the old head
+# until poll $CI_NEW_AT; `pr checks` answers for whichever head the last view saw.
+stub_head_polls() {
+  export CI_POLLS="${BATS_TEST_TMPDIR}/polls" CI_NEW_AT="$1" CI_OLD_CHECKS="$2" CI_NEW_CHECKS="$3"
+  stub_cmd gh '
+    n=$(cat "$CI_POLLS" 2>/dev/null || echo 0)
+    if [[ "$1 $2" == "pr view" ]]; then
+      n=$((n + 1)); echo "$n" >"$CI_POLLS"
+      if ((n < CI_NEW_AT)); then echo old; else echo new; fi
+      exit 0
+    fi
+    if ((n < CI_NEW_AT)); then checks=$CI_OLD_CHECKS; else checks=$CI_NEW_CHECKS; fi
+    if [[ "$checks" == "[]" ]]; then echo "no checks reported" >&2; exit 1; fi
+    echo "$checks"
+  '
+}
+
+@test "--head ignores the previous head's passing checks" {
+  stub_head_polls 3 '[{"name":"build","bucket":"pass"}]' '[{"name":"build","bucket":"fail","link":"x"}]'
+  run bash "${SCRIPTS}/ci_wait.sh" --head new 42 30 0
+  [[ "$status" -eq 1 && "$output" == *"waiting for new"* ]]
+}
+
+@test "--head times out when the PR never reaches the expected head" {
+  stub_head_polls 1000000 '[{"name":"build","bucket":"pass"}]' '[]'
+  export CI_CLOCK="${BATS_TEST_TMPDIR}/clock"
+  # each clock read advances ten seconds, so the timeout needs no real wait.
+  stub_cmd date 't=$(cat "$CI_CLOCK" 2>/dev/null || echo 0); echo $((t + 10)) >"$CI_CLOCK"; echo "$t"'
+  run bash "${SCRIPTS}/ci_wait.sh" --head new 42 25 0
+  [[ "$status" -eq 2 && "$(cat "$CI_POLLS")" -ge 2 ]]
+}
+
+@test "--head polls on a stale head do not count toward the no-checks exit" {
+  stub_head_polls 7 '[]' '[{"name":"build","bucket":"pass"}]'
+  run bash "${SCRIPTS}/ci_wait.sh" --head new 42 30 0
+  [[ "$status" -eq 0 && "$(cat "$CI_POLLS")" == 7 ]]
+}
+
+@test "--head reports a failed head lookup as a gh failure" {
+  stub_cmd gh 'echo "lookup refused" >&2; exit 1'
+  run bash "${SCRIPTS}/ci_wait.sh" --head new 42 30 0
+  [[ "$status" -eq 5 && "$output" == *"gh pr view failed"*"lookup refused"* ]]
+  jq -e '.status == "gh_error"' .git/pr-loop/last_ci_status.json
+}
