@@ -15,11 +15,13 @@ before checkout, scope or iteration-budget dispatch.
 `fetch_pr.sh` passes its retained selection to the resume helper. The helper
 checks it against the state published under the write lock after the remote
 lookup. It decides from that published state so a rolled-back scope decision
-cannot end the loop. Step 3.6 consumes the printed `next iteration`. Exit 15
+cannot end the loop. Step 3.6 consumes the printed `next iteration`, or
+`Finish fix commit: true` for a required-fix commit at the cap. Exit 15
 ends setup locally when the selected iteration has advanced.
 
-Output is `{terminal_status, reason, next_iteration}`; only a null terminal
-status permits resume. malformed state exits 2 and maps to `SETUP_ERROR`.
+Output is `{terminal_status, reason, next_iteration}`, plus `finish_fix_commit: true`
+for a required-fix commit at the cap; only a null terminal status permits
+resume. malformed state exits 2 and maps to `SETUP_ERROR`.
 `force_full_panel: true` also appears when summary recovery resumes review.
 The next history append clears it.
 
@@ -31,7 +33,13 @@ The next history append clears it.
 - a dirty checkout never reaches the decision: `fetch_pr.sh` exits 12 before
   asking for it.
 - a recorded scope abort returns `SCOPE_SPLIT_RECOMMENDED`; otherwise exhausted
-  iteration budget returns `MAX_ITERATIONS` before another review.
+  iteration budget returns `MAX_ITERATIONS` before another review, except as
+  the next bullet describes.
+- at `max_iterations` with a `fixed_after_approval` last entry, the helper
+  reports `finish_fix_commit` with no next iteration. [Reserve the
+  iteration](#iteration-writes), then resume the [required-fix
+  commit](ci-conversion.md#required-fix-commit) at its CI wait (step 2). Its
+  exit routing reads the §4d.1 result from `history[-1].ci_status`.
 
 Checkout safety runs before scope and budget decisions. For completed state
 and a different PR's unfinished state, follow the [Step 3 rules](../SKILL.md#step-3-initialize-loop-state). an unfinished scope decision still follows

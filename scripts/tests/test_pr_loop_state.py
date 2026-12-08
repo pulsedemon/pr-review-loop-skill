@@ -130,6 +130,74 @@ def test_resume_decision_honors_scope_abort_before_exhausted_budget(abort: bool)
     assert decision["next_iteration"] is None
 
 
+def _fix_commit_state(*, iteration: int, maximum: int, marker=_MISSING, scope=None) -> dict:
+    entry = {"iteration": iteration, "head_sha_after": "latest"}
+    if marker is not _MISSING:
+        entry["fixed_after_approval"] = marker
+    state = {"iteration": iteration, "max_iterations": maximum, "history": [entry]}
+    if scope:
+        state["pr_scope"] = {"user_decision": scope}
+    return state
+
+
+def test_resume_decision_finishes_a_required_fix_commit_at_the_cap() -> None:
+    decision = resume_decision(
+        state=_fix_commit_state(iteration=1, maximum=1, marker=True),
+        current_head="latest",
+        remote_head="latest",
+    )
+
+    assert decision["terminal_status"] is None
+    assert decision["next_iteration"] is None
+    assert decision["finish_fix_commit"] is True
+
+
+@pytest.mark.parametrize("marker", [_MISSING, False, "true", 1])
+def test_resume_decision_at_the_cap_admits_only_a_json_true_marker(marker) -> None:
+    decision = resume_decision(
+        state=_fix_commit_state(iteration=1, maximum=1, marker=marker),
+        current_head="latest",
+        remote_head="latest",
+    )
+
+    assert decision["terminal_status"] == "MAX_ITERATIONS"
+    assert "finish_fix_commit" not in decision
+
+
+def test_resume_decision_below_the_cap_keeps_the_next_iteration_for_a_fix_commit() -> None:
+    decision = resume_decision(
+        state=_fix_commit_state(iteration=1, maximum=2, marker=True),
+        current_head="latest",
+        remote_head="latest",
+    )
+
+    assert decision["terminal_status"] is None
+    assert decision["next_iteration"] == 2
+    assert "finish_fix_commit" not in decision
+
+
+def test_resume_decision_scope_abort_outranks_a_fix_commit_at_the_cap() -> None:
+    decision = resume_decision(
+        state=_fix_commit_state(iteration=1, maximum=1, marker=True, scope="abort"),
+        current_head="latest",
+        remote_head="latest",
+    )
+
+    assert decision["terminal_status"] == "SCOPE_SPLIT_RECOMMENDED"
+    assert "finish_fix_commit" not in decision
+
+
+def test_resume_decision_moved_head_outranks_a_fix_commit_at_the_cap() -> None:
+    decision = resume_decision(
+        state=_fix_commit_state(iteration=1, maximum=1, marker=True),
+        current_head="latest",
+        remote_head="moved",
+    )
+
+    assert decision["terminal_status"] == "EXTERNAL_PUSH"
+    assert "finish_fix_commit" not in decision
+
+
 @pytest.mark.parametrize(
     "updates",
     [

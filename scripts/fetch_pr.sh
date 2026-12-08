@@ -7,6 +7,7 @@
 #   - Fresh setup and iteration resume require a clean working tree.
 #   - Verifies `origin` remote matches <owner>/<repo>.
 #   - fresh runs check out the pr head branch; unfinished resumes never switch or pull.
+#   - an at-cap resume whose last entry is a required-fix commit prints `Finish fix commit: true`.
 #   - Pending summaries go to recovery before checking the working tree or heads.
 # Does NOT clone anywhere. Does NOT use /tmp/.
 #
@@ -174,7 +175,11 @@ if [[ "$RESUMING" == true ]]; then
     exit 12
   fi
   echo "resuming '$CURRENT_BRANCH' at its recorded head"
-  echo "next iteration: $(jq -r '.next_iteration' <<<"$DECISION")"
+  if [[ $(jq -r '.finish_fix_commit // false' <<<"$DECISION") == true ]]; then
+    echo "Finish fix commit: true"
+  else
+    echo "next iteration: $(jq -r '.next_iteration' <<<"$DECISION")"
+  fi
   if [[ $(jq -r '.force_full_panel // false' <<<"$DECISION") == true ]]; then
     echo "Force full panel: true"
   fi

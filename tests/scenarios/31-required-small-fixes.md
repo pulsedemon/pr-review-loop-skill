@@ -35,8 +35,14 @@ higher-priority instruction that requires fixing small flaws a review reveals.
    fix commit. The next entry check exits `MAX_ITERATIONS`, and the
    needs-attention CI status names the failing check rather than the approved
    head's green result.
+5. **B at the cap, interrupted after the append.** As check 3, but the run is
+   interrupted after the `fixed_after_approval` append and resumed after the
+   abandoned-reservation release. Resume finishes the fix commit instead of
+   exiting at Step 2. Green fix-commit CI with unchanged comments exits `SUCCESS`
+   with no iteration 3. Red fix-commit CI exits `MAX_ITERATIONS` with the
+   failing check named in the needs-attention CI status.
 
 ## Validation status
 
 **Status:** `design_only`
-**Missing evidence:** Record a dated host run of both variants. `scripts/tests/test_collect_open_findings.py` pins how a `fixed_from` record settles an open item, but cannot prove the orchestrator routes, fixes or records as described.
+**Missing evidence:** Record a dated host run of both variants and of check 5. `scripts/tests/test_collect_open_findings.py` pins how a `fixed_from` record settles an open item, but cannot prove the orchestrator routes, fixes or records as described.

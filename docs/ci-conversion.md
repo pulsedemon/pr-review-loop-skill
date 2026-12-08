@@ -52,8 +52,9 @@ required fix applied and nothing was committed, take the no-commit approval path
 
 A green fix commit ends the loop with no further review. The fix-commit result never enters
 `ci_failed_checks`, so a failure there cannot return `CI_STUCK` before an iteration has tried to fix
-it. Exits 1 and 4 there, or an interruption after the append, start an ordinary next iteration,
-whose delta gate reviews the fix commit.
+it. Exits 1 and 4 there start an ordinary next iteration, whose delta gate reviews the fix commit.
+An interruption after the append does the same below `max_iterations`; at the cap a resume finishes
+the fix commit per [`resume.md`](resume.md#dispatch).
 
 ## Conversion procedure
 

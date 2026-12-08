@@ -131,7 +131,7 @@ If `<git-dir>/pr-loop/state.json` already exists when the orchestrator starts (a
 
 **Working-tree guard (runs first).** Before inspecting history at all, run `git status --porcelain`. If it is non-empty, abort with `EXTERNAL_PUSH` → Step 5: the working tree has changes the loop didn't make. The loop cannot safely reason about which edits belong to the prior iteration and which are external, so it stops rather than guess.
 
-**Dispatch.** Consume the resume decision from Step 2: `fetch_pr.sh` already calls `scripts/pr_loop_state.py resume-decision` and reports the next iteration. Mechanics: [`docs/resume.md`](docs/resume.md). Take `dry_run` from persisted state, not the invocation; an absent field retains the existing normal-run default.
+**Dispatch.** Consume the resume decision from Step 2: `fetch_pr.sh` already calls `scripts/pr_loop_state.py resume-decision` and reports either the next iteration or `Finish fix commit: true`, which finishes the required-fix commit instead of starting an iteration. Mechanics: [`docs/resume.md`](docs/resume.md). Take `dry_run` from persisted state, not the invocation; an absent field retains the existing normal-run default.
 
 ### Step 4: Iteration loop
 
