@@ -264,6 +264,16 @@ prepare_resume() {
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 
+@test "reports both heads when the local and remote heads moved" {
+  prepare_resume
+  git commit -q --allow-empty -m "local change"
+  FETCH_TEST_REMOTE=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "local_head remote_head" ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
 @test "rejects a failed remote fetch before checkout" {
   prepare_resume
   export FETCH_TEST_FETCH_FAIL=true
