@@ -30,7 +30,7 @@ cd pr-review-loop-skill
 ./install.sh --codex
 ```
 
-Choose the flag for your host below, then restart that host.
+Choose the flag for your host below, then restart that host. The skill needs git 2.38 or newer (`git merge-tree --write-tree`).
 
 Keep the cloned skill directory: installed links depend on it. The default checkout follows `main` through [startup sync](docs/skill-update.md#startup-sync). To keep a fixed revision instead, use [version pinning](docs/skill-update.md#pinning-a-version).
 

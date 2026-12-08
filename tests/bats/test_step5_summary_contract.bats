@@ -118,6 +118,11 @@ PY
   _complete main "$other"
   [[ "$status" -eq 0 ]]
   jq -e '.terminal_status == "EXTERNAL_PUSH" and .base_changed == true' <<<"$output"
+  fast_forward=$(git commit-tree "$(git rev-parse "${tip}^{tree}")" -p "$tip" -m "fast-forward")
+  git push -q origin "$fast_forward:refs/heads/main"
+  _complete main "$fast_forward"
+  [[ "$status" -eq 0 && ! -s "$diagnostic" ]]
+  jq -e '.terminal_status == null and .continue_full_panel == false' <<<"$output"
 
   forced=$(git commit-tree "$(git hash-object -t tree /dev/null)" -m "rewritten base")
   git push -q -f origin "$forced:refs/heads/main"
@@ -392,9 +397,9 @@ PY
   stub_cmd gh '
     [[ "$1" == --version ]] && { echo "gh version 2.50.0"; exit 0; }
     [[ "$1 $2" == "api graphql" ]] || exit 99
-    jq -nc --arg head "$REVIEWED_HEAD" --arg tip "$BASE_SHA" \
+    jq -nc --arg head "$REVIEWED_HEAD" --arg tip "$BASE_SHA" --arg name "${BASE_NAME:-release/1}" \
       "{data:{repository:{pullRequest:{isDraft:false,headRefName:\"topic\",headRefOid:\$head,
-        baseRefName:\"release/1\",baseRef:{target:{oid:\$tip}}}}}}"
+        baseRefName:\$name,baseRef:{target:{oid:\$tip}}}}}}"
   '
 
   unset ITERATION
@@ -417,7 +422,7 @@ PY
     COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"
   [[ "$status" -eq 15 && -z "$output" && -s "$diagnostic" ]]
 
-  run env REVIEWED_HEAD="$head" BASE_SHA=2222222222222222222222222222222222222222 SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
+  run env REVIEWED_HEAD="$head" BASE_NAME=main BASE_SHA=1111111111111111111111111111111111111111 SKILL_ROOT="$REPO_ROOT" OWNER=owner REPO=repo \
     LOOP_IDENTITY='["owner","repo",7,null]' LOOP_RESERVATION=writer \
     PR_NUMBER=7 LOOP_ITERATION=2 FINAL_COMMENTS="$final_comments" \
     COMPLETION_DIAGNOSTIC="$diagnostic" bash -c "$recipe"

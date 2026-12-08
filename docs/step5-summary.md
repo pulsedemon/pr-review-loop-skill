@@ -48,7 +48,8 @@ The helper holds the state lock through selection validation, marker lookup,
 publication, completion and the metric append. After the marker lookup it
 checks an approval's reviewed refs, CI and feedback again. Every other summary
 needs a PR that is still eligible for review-loop writes, and an `EXTERNAL_PUSH`
-summary also needs its recorded checkout, head or base mismatch to still hold.
+summary also needs its recorded checkout, head or base mismatch to still hold
+(base mismatch per the [base rule](exit-conditions.md#required-reviews-at-completion)).
 A changed result exits 17 with `action: "recover"`. With no outstanding attempt, an owned
 comment with the same rendered body confirms publication without a write.
 Exit 15 ends locally for a
@@ -97,7 +98,8 @@ LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
   and `.iteration`.
 
 Recovery checks checkout safety before replaying a terminal decision. For
-`SUCCESS`, the PR's base branch and that branch's current tip must match `history[-1].review_base`.
+`SUCCESS`, the PR's base must still hold against `history[-1].review_base` under the
+[base rule](exit-conditions.md#required-reviews-at-completion).
 Recovery also checks current CI on the reviewed head, the fix commit for a
 `fixed_after_approval` entry, and reruns the
 completion gate. While the reviewed refs and checkout still match, a failed

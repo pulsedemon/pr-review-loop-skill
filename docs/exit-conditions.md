@@ -93,9 +93,17 @@ Pass `remote_base` as the PR's base branch and that branch's current tip from
 the same fresh `pr_refs.py` read as `remote_head`. §4a's `review_base` comes
 from an earlier read of that source; never pass it as `remote_base`.
 The head comparison comes first. When both heads match, a
-missing `review_base` in history returns `REVIEW_INCOMPLETE`, and a base
-mismatch returns `EXTERNAL_PUSH` with `base_changed: true` for
-[Step 5 publication](step5-summary.md#terminal-metric-write-mandatory).
+missing `review_base` in history returns `REVIEW_INCOMPLETE`.
+
+A base that only fast-forwarded does not invalidate the review. The base holds
+when the branch name is unchanged, the reviewed base SHA is an ancestor of the
+current tip, and the reviewed head merges cleanly into that tip
+(`git merge-tree --write-tree`). Any other difference returns `EXTERNAL_PUSH`
+with `base_changed: true` for
+[Step 5 publication](step5-summary.md#terminal-metric-write-mandatory). The
+check fetches the base branch from `origin`; a failed fetch or other git error
+exits nonzero and routes to `SETUP_ERROR`.
+
 the [completion invocation](comment-handling.md#success-gate-4d1) supplies these
 inputs and then applies the existing comment gate.
 

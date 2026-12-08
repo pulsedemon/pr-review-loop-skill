@@ -100,7 +100,7 @@ Extract `owner`, `repo`, `pr_number` from the URL. Before authentication, observ
 
 ```bash
 env -u GH_FORCE_TTY -u CLICOLOR_FORCE gh auth status 2> <diagnostic_file> &&
-  env -u GH_FORCE_TTY -u CLICOLOR_FORCE gh pr view <pr_number> --repo <owner>/<repo> --json number,title,body,headRefName,baseRefName,headRefOid,isDraft,mergeable,url 2> <diagnostic_file>
+  env -u GH_FORCE_TTY -u CLICOLOR_FORCE gh pr view <pr_number> --repo <owner>/<repo> --json number,title,body,headRefName,baseRefName,headRefOid,isDraft,url 2> <diagnostic_file>
 ```
 
 Route a failed authentication or metadata command to `SETUP_ERROR` with its exit code and captured diagnostic. Record the PR metadata. If the observation reports a pending summary, follow the [summary reconciliation step](docs/step5-summary.md#recover-a-pending-summary) after authentication and before enforcing the eligibility checks. Abort if:

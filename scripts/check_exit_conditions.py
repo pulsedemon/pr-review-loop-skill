@@ -44,6 +44,8 @@ from pr_loop_state import (
     validate_review_base,
 )
 from state_errors import LoopConflict, StateSchemaError, StateValidationError
+from summary_comment import SummaryError
+from summary_recovery import base_holds
 from validate_reviewer_output import has_read_evidence, load_validator, response_errors
 
 LOOKBACK = 2
@@ -216,7 +218,7 @@ def _completion(data: dict, state: dict) -> dict:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "missing reviewed PR base"}
     remote_base = data.get("remote_base")
     validate_review_base(remote_base, "remote_base")
-    if remote_base != entry["review_base"]:
+    if not base_holds(entry["review_base"], remote_base, head):
         return {
             "terminal_status": "EXTERNAL_PUSH",
             "reason": "PR base changed after review",
@@ -387,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         decision = decide(data, state)
-    except StateValidationError as e:
+    except (StateValidationError, SummaryError) as e:
         return _fail(str(e))
     json.dump(decision, sys.stdout)
     sys.stdout.write("\n")
