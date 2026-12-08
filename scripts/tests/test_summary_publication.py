@@ -1575,6 +1575,14 @@ def test_dry_run_and_local_completion_do_not_publish(checkout):
     assert checkout.metrics() == ["DRY_RUN_COMPLETE"]
 
 
+def test_user_stopped_run_publishes_its_summary_and_completes(checkout):
+    snapshot = checkout.save_state()
+    expect(checkout.publish(snapshot, "stopped on request", status="USER_STOPPED"), 0)
+    assert checkout.published_body() == summary("stopped on request")
+    assert checkout.saved()["status"] == "user_stopped"
+    assert checkout.metrics() == ["USER_STOPPED"]
+
+
 def test_stale_dry_run_split_cannot_complete_a_scope_continue(checkout):
     checkout.save_state(dry_run=True, pr_scope={"user_decision": "continue"})
     result = json.loads(

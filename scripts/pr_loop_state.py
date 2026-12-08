@@ -93,6 +93,7 @@ SUMMARY_STATUSES = frozenset(
         "CI_STUCK",
         "EXTERNAL_PUSH",
         "SCOPE_SPLIT_RECOMMENDED",
+        "USER_STOPPED",
     }
 )
 _TERMINAL_SCHEMA_RECOVERY_STATUSES = frozenset(
@@ -105,6 +106,7 @@ _TERMINAL_SCHEMA_RECOVERY_STATUSES = frozenset(
         "ci_stuck",
         "no_progress",
         "tests_regressed",
+        "user_stopped",
     }
 )
 REQUIRED_META_KEYS = (

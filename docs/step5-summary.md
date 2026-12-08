@@ -9,7 +9,7 @@ A stale selection during setup or iteration entry (exit 15) ends locally before 
 | Status | PR comment template |
 | --- | --- |
 | `SUCCESS` | Ready-to-merge template |
-| `MAX_ITERATIONS`, `NO_PROGRESS`, `TESTS_REGRESSED`, `CI_STUCK`, `EXTERNAL_PUSH` | Needs-attention template |
+| `MAX_ITERATIONS`, `NO_PROGRESS`, `TESTS_REGRESSED`, `CI_STUCK`, `EXTERNAL_PUSH`, `USER_STOPPED` | Needs-attention template |
 | `SCOPE_SPLIT_RECOMMENDED` | Needs-attention template with the recommended split section populated from the `pr_scope` block in state |
 | `REVIEW_INCOMPLETE` | A required review or comment operation did not complete. Report the failed operation locally; do not post a final PR comment. |
 | `SETUP_ERROR` | No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return. |
@@ -169,7 +169,7 @@ For a history-only resume, pass `{"iteration": <n>}`. A live round can withdraw 
 
 Run it on every terminal status that posts a comment; an empty set omits its section like any other. `iteration: 0` is legal and is what an empty `history[]` calls for (`SCOPE_SPLIT_RECOMMENDED` from Step 3.5, and `EXTERNAL_PUSH` from §3.6 on a first run), and it returns empty sets because there is nothing to accumulate. A §3.6 abort on a *resume* is not that case: `history[]` is populated, so pass the real number and the accumulated sets come back. `DRY_RUN_COMPLETE` posts no comment and reports its own partitions from §4c.
 
-Why it exists: a delta-gated iteration runs a subset of the panel (`docs/delta-gate.md`), so a suggestion or nit raised earlier is persisted in `history[].findings` and counted in `n_suggestions` / `n_nits`, then never revisited. Rendering only the last iteration's partitions drops it. The pre-approval forced full sweep closes that gap on the approval path alone; `MAX_ITERATIONS`, `NO_PROGRESS`, `TESTS_REGRESSED` and `EXTERNAL_PUSH` all exit without one.
+Why it exists: a delta-gated iteration runs a subset of the panel (`docs/delta-gate.md`), so a suggestion or nit raised earlier is persisted in `history[].findings` and counted in `n_suggestions` / `n_nits`, then never revisited. Rendering only the last iteration's partitions drops it. The pre-approval forced full sweep closes that gap on the approval path alone; `MAX_ITERATIONS`, `NO_PROGRESS`, `TESTS_REGRESSED`, `EXTERNAL_PUSH` and `USER_STOPPED` all exit without one.
 
 ### Resolution rule
 
@@ -234,6 +234,8 @@ Body lives in `templates/summary_needs_attention.md`. Render verbatim, substitut
 For `EXTERNAL_PUSH`, the lead sentence states the verified outcome from the producer's diagnostic and claims no mismatch outside the recorded causes. A `safe_push.sh` exit recorded as `local_head` gates only the unpushed commit, so its lead reports the remote state as observed at the time. A replacement claims only the mismatch its `reason` names: a cleared-cause or checkout replacement says the checkout or PR head no longer matches the reviewed state, and a base replacement says the PR base moved off the reviewed base.
 
 For `TESTS_REGRESSED`, use the lead sentence to identify the discarded edit. Under outstanding blockers, keep the original unresolved finding and list each local check that still failed or did not run, with a sanitized explanation. Keep raw validator output local. Keep remote CI in the CI status field. Exclude reverted fixes from addressed items.
+
+For `USER_STOPPED`, the lead sentence is "the review was stopped on request after reviewing round <N>, with the blockers below still open." The stop lands before that round's edits and §4i record, so `iterations completed` stays the persisted count, one less than the round named in the lead.
 
 When the last `history[]` entry is `fixed_after_approval`, its `ci_status` describes the approved head, not the fix commit. Take the CI status from this run's [fix-commit wait](ci-conversion.md#required-fix-commit) instead: `green` on exit 0, the failing check names on exit 1, `not run` on exit 4, and `indeterminate` when this run did not observe that wait.
 
