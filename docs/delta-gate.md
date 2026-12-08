@@ -13,8 +13,11 @@ persona runs this iteration if any of these hold:
 - it raised an in-scope **blocker** last iteration, including a promoted suggestion recorded in provenance (open-blocker carryover), or
 - the **delta-gate pre-pass** judged it relevant to the prior commit's delta, or
 - it failed open (its gate result was missing/untrustworthy), or
-- this is iteration 1, or the forced pre-approval full sweep, or
-  `delta_gate=false`, all of which run the full panel unconditionally.
+- this is iteration 1 or `delta_gate=false`, both of which run the full panel
+  unconditionally.
+
+The forced pre-approval sweep then runs the personas that were skipped, so the
+effective panel has reviewed the head before the loop can approve.
 
 Selection is computed by `scripts/select_panel.py` (deterministic, unit-tested);
 the only LLM work added is the gate pre-pass subagents.
@@ -55,7 +58,7 @@ Skip the pre-pass and run the full panel for the iteration Step 2 reports with
    iteration's `history[]` entry. Run §4b for the personas in `ran` only.
    An empty `ran` is valid: when every candidate's gate says `false` (or the
    delta is empty), §4b spawns no reviewers, synthesis yields `blockers == 0`,
-   and the §4d forced pre-approval full sweep re-runs the whole panel before
+   and the §4d forced pre-approval sweep runs the skipped personas before
    the loop can approve, so nothing is missed.
 
 ## Gate prompt body
@@ -89,16 +92,37 @@ validly saying "nothing for me here."
 ## Forced pre-approval full sweep
 
 The first iteration whose delta-gated panel reaches `blockers == 0` does **not**
-proceed straight to §4d.0 if any persona was skipped. It first re-runs the
-**full** panel (`select_panel.py` is bypassed; every persona runs). Only after
-a full panel produces `blockers == 0` does the loop continue to the adversary /
-CI / `SUCCESS` path. The sweep sets `forced_full_sweep: true` on the history
-entry. It is part of the same iteration N: no counter increment, no extra
-`history[]` entry. If it surfaces new blockers, the post-sweep set becomes
-iteration N's recorded blocker set and §4d is re-entered from the top against
-it: the `NO_PROGRESS` and `TESTS_REGRESSED` exit rows still apply, so a sweep
-that merely re-finds the previous iteration's blockers exits `NO_PROGRESS`
-rather than churning into another fix attempt.
+proceed straight to §4d.0 if any persona was skipped. It first sweeps the
+personas that lack a clean review of the current head: `select_panel.py --sweep`
+takes the effective panel, the partial pass's `reviewers_completed` and
+`reviewer_errors`, and prints every persona without a receipt or named in an
+error, in panel order. That is `panel_selection.skipped`, plus a persona that
+holds a receipt beside an error entry (Witch, see
+[`model-overrides.md`](model-overrides.md)).
+
+The sweep outputs synthesize together with the partial pass's kept outputs for
+the other personas. The orchestrator retains those validated outputs until the
+sweep is synthesized; a persona whose output it no longer holds loses its
+receipt first, so it joins the sweep set. A relaunched persona's sweep output,
+receipt and errors replace its partial-pass ones, so synthesis, shallow-review
+detection and the adversary see one output per persona on the same head, the
+set a full panel would produce. Those combined outputs are the iteration's
+panel output and are retained through §4d.0.5 like any panel output. The head
+does not change between the partial pass and the sweep (§4d runs the sweep
+before §4d.0 and §4e), so the kept outputs still describe the head.
+
+Only after the combined panel produces `blockers == 0` does the loop continue to
+the adversary / CI / `SUCCESS` path. The sweep sets `forced_full_sweep: true` on
+the history entry; it means the effective panel completed this head, and
+readers of the field are unchanged. A kept persona's valid approve flagged
+shallow is not reviewed a second time; a one-shot full panel gives it no second
+look either, and the flag still reaches the adversary. The sweep is part of the
+same iteration N: no counter increment, no extra `history[]` entry. If it
+surfaces new blockers, the post-sweep set becomes iteration N's recorded blocker
+set and §4d is re-entered from the top against it: the `NO_PROGRESS` and
+`TESTS_REGRESSED` exit rows still apply, so a sweep that merely re-finds the
+previous iteration's blockers exits `NO_PROGRESS` rather than churning into
+another fix attempt.
 
 ## Knobs
 
@@ -119,8 +143,10 @@ per-persona moves, empirically a much larger footprint. If a gate call costs
 `g` and a full review costs `R` with `R ≫ g`, gating `k` candidates and
 skipping fraction `s` nets `k·g` spent to save `s·k·R`; positive whenever
 `s > g/R`. With `R` an order of magnitude over `g`, even a 1-in-10 skip rate
-wins once `k` is non-trivial. `delta_gate_min_candidates` guards the small-`k`
-corner where the absolute saving is not worth the extra orchestration step.
+wins once `k` is non-trivial. On an approving iteration the gate's `k` calls
+are the only extra cost, since the sweep runs only what the gate skipped.
+`delta_gate_min_candidates` guards the small-`k` corner where the absolute
+saving is not worth the extra orchestration step.
 Tune it after observing real-PR `panel_selection` data, like
 `suggestion_promotion_threshold`.
 
@@ -131,12 +157,13 @@ Tune it after observing real-PR `panel_selection` data, like
   fewer findings into `partition()`. See `docs/synthesis.md`.
 - **Shallow-review detection.** Skipped personas produce no output and are
   absent from the synthesis input array; `flag_shallow_reviews.py` only sees
-  personas that ran.
+  personas that ran. On a swept iteration it sees the combined outputs, one
+  per persona.
 - **`NO_PROGRESS`.** A persona with an open in-scope blocker is always re-run,
   so a blocker can never vanish via skipping. A deferred `out_of_scope` blocker
   forces nothing; its owner goes through the gate like any other candidate.
-- **Adversary.** Unchanged; the forced pre-approval sweep runs before §4d.0, so
-  the adversary always sees a fully-reviewed state.
+- **Adversary.** Unchanged; the forced pre-approval sweep completes the panel
+  before §4d.0, so the adversary always sees a fully-reviewed state.
 - **Move-bearing personas.** A persona's procedure moves are mandatory only on
   iterations where it runs, so a skipped persona defers every move it carries
   rather than discharging it. That is every move, not just the diff-triggered
@@ -148,7 +175,7 @@ Tune it after observing real-PR `panel_selection` data, like
   ties one to the diff shape that triggers it. A Move C trigger on
   `readability` ("naming, cohesion, obvious dead code") reads as out-of-domain
   to it.
-  What recovers the finding is the forced full sweep. The guarantee is exactly
+  What recovers the finding is the forced sweep. The guarantee is exactly
   its trigger: an iteration that reaches `blockers == 0` with a persona skipped
   sweeps before it can approve, so nothing is stranded on that path. Any exit
   taken before that point strands whatever was deferred, whether it leaves from

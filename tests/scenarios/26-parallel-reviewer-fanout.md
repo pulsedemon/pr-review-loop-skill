@@ -33,7 +33,8 @@ visible subagent/task timeline. Repeat at least one run with
 
 4. **No semantic drift.** Batched launches do not change who runs: the
    personas visible in the host timeline still match `panel_selection.ran` for
-   §4b and the gate-candidate set for §4a.1.
+   §4b and the gate-candidate set for §4a.1. A forced sweep's launch batch
+   matches the `sweep` list from `select_panel.py --sweep`.
 
 5. **Model routing does not break batching.** With
    `subagent_model_profile=cost_saver`, both the §4a.1 delta-gate fan-out and
@@ -683,4 +684,4 @@ The integrated live run above additionally observes the repaired timer ordering 
 The reviewer output shape run above observes eleven valid first responses on `2be61f8` with the output addendum delivered through each persona.
 The Witch budget record establishes the `TaskStop` stop for a Claude parent and the `\u0003` stop for a Codex parent on `5c1b03e`, with stalled familiars.
 
-**Missing evidence:** Dated host runs covering conditional fallback (check 3) and `cost_saver` model routing (check 5).
+**Missing evidence:** Dated host runs covering conditional fallback (check 3), `cost_saver` model routing (check 5), and the forced sweep's launch set (check 4).

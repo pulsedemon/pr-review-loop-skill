@@ -233,3 +233,23 @@ assert_sonar_exits_1_usage_error() {
   run bash "${SCRIPTS}/${script}"
   [[ "$status" -eq 1 ]]
 }
+
+# Extract one SKILL.md section by its `#### <id>.` heading, stopping at the
+# next `####`. §4a.1 and §4b carry near-identical batching sentences, so a
+# whole-file grep cannot tell which one it matched: an alternation like
+# `(that phase|a reviewer phase)` is satisfied by either section alone.
+#
+# The heading is matched as `#### <id>. ` including the trailing space, which
+# makes the id exact in both directions:
+#   - `4a` must not open at `#### 4a.` and then swallow §4a.1, which would let
+#     wording sitting in §4a satisfy §4a.1's pins;
+#   - `4a.1` must not open at `#### 4a.1.1.`, which would keep a caller's
+#     non-empty check green after §4a.1 was renamed out from under it.
+# A nested id has a digit where the separator space belongs, so it fails.
+_skill_section() {
+  awk -v want="#### $1. " '
+    substr($0, 1, length(want)) == want { capturing = 1; print; next }
+    capturing && /^#### / { capturing = 0 }
+    capturing { print }
+  ' "${REPO_ROOT}/SKILL.md"
+}

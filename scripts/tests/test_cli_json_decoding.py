@@ -48,6 +48,13 @@ def _encode(payload):
             "stdin is not valid JSON",
         ),
         (
+            "select_panel",
+            ("--sweep",),
+            {"panel": ["tests"], "reviewers_completed": [NUMBER], "reviewer_errors": []},
+            2,
+            "stdin is not valid JSON",
+        ),
+        (
             "check_exit_conditions",
             ("--state", "STATE_FILE"),
             {"phase": "edit", "iteration": NUMBER},

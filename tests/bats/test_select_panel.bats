@@ -378,3 +378,38 @@ only_correctness_relevant() {
   [ "$(jq -r '.ran | index("ghost")' <<<"$out")" = "null" ]
   [ "$(jq -rc '.ran | sort' <<<"$out")" = '["correctness"]' ]
 }
+
+sweep() {
+  echo "$1" | python3 "${SCRIPTS}/select_panel.py" --sweep
+}
+
+@test "sweep launches only the personas without a clean receipt" {
+  local input out
+  input=$(jq -nc --argjson p "$PANEL" \
+    '{panel:$p, reviewers_completed:["correctness","security","readability","requirements","error_handling"], reviewer_errors:[]}')
+  out=$(sweep "$input")
+  [ "$(jq -c '.sweep' <<<"$out")" = '["tests","performance","yagni","comments","type_design","blind_spots"]' ]
+}
+
+@test "sweep includes a persona named in reviewer_errors even with a receipt" {
+  local input out
+  input=$(jq -nc --argjson p "$PANEL" \
+    '{panel:$p, reviewers_completed:["correctness","security"], reviewer_errors:[{reviewer:"security",error:"familiar error"}]}')
+  out=$(sweep "$input")
+  [ "$(jq -r '.sweep | index("security") != null' <<<"$out")" = "true" ]
+  [ "$(jq -r '.sweep | index("correctness") == null' <<<"$out")" = "true" ]
+}
+
+@test "sweep is empty when every persona has a clean receipt" {
+  local input out
+  input=$(jq -nc --argjson p "$PANEL" '{panel:$p, reviewers_completed:$p, reviewer_errors:[]}')
+  out=$(sweep "$input")
+  [ "$(jq -c '.sweep' <<<"$out")" = "[]" ]
+}
+
+@test "sweep with malformed input exits 2" {
+  run bash -c "echo '{\"panel\":[\"a\"],\"reviewers_completed\":\"a\",\"reviewer_errors\":[]}' | python3 '${SCRIPTS}/select_panel.py' --sweep"
+  [ "$status" -eq 2 ]
+  run bash -c "echo '{\"panel\":[\"a\"],\"reviewers_completed\":[],\"reviewer_errors\":[\"a\"]}' | python3 '${SCRIPTS}/select_panel.py' --sweep"
+  [ "$status" -eq 2 ]
+}

@@ -157,7 +157,7 @@ For a history-only resume, pass `{"iteration": <n>}`. A live round can withdraw 
 | `panel_ran` | `panel_selection.ran` for this iteration. |
 | `reviewer_errors`, `shallow_review` | This iteration's, from §4c. Selection is not review: without these, a persona whose output failed validation or came back shallow reads as having looked again. |
 | `adversary`, `adversary_shallow_giveup` | Optional, and shaped like their `history[]` counterparts. Pass them when §4d.0 ran this iteration; the adversary is not in `panel_ran`, so without them it reads as not having reviewed. |
-| `forced_full_sweep` | `true` when the pre-approval sweep ran the full panel. |
+| `forced_full_sweep` | `true` when the pre-approval sweep completed the full panel. |
 
 Run it on every terminal status that posts a comment; an empty set omits its section like any other. `iteration: 0` is legal and is what an empty `history[]` calls for (`SCOPE_SPLIT_RECOMMENDED` from Step 3.5, and `EXTERNAL_PUSH` from §3.6 on a first run), and it returns empty sets because there is nothing to accumulate. A §3.6 abort on a *resume* is not that case: `history[]` is populated, so pass the real number and the accumulated sets come back. `DRY_RUN_COMPLETE` posts no comment and reports its own partitions from §4c.
 

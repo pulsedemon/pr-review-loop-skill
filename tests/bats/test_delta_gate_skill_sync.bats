@@ -5,7 +5,8 @@
 #      (the adversary is NOT gate-eligible and must be absent).
 #   2. SKILL.md §4a.1 exists and links docs/delta-gate.md.
 #   3. Both knobs (delta_gate, delta_gate_min_candidates) appear in SKILL.md.
-#   4. docs/delta-gate.md exists and names the forced pre-approval sweep.
+#   4. The forced pre-approval sweep runs the sweep set from select_panel.py --sweep,
+#      in SKILL.md §4b/§4d and docs/delta-gate.md, never the whole panel.
 
 load test_helper
 
@@ -61,7 +62,29 @@ gate_enum_matches_panel() {
   grep -q 'delta_gate_min_candidates' "${REPO_ROOT}/SKILL.md"
 }
 
-@test "docs/delta-gate.md exists and names the forced pre-approval sweep" {
-  [ -f "${REPO_ROOT}/docs/delta-gate.md" ]
-  grep -qi 'forced.*sweep\|pre-approval' "${REPO_ROOT}/docs/delta-gate.md"
+@test "SKILL.md §4d sweep bullet invokes the sweep mode and does not rerun the full panel" {
+  local section
+  section=$(_skill_section 4d | tr '\n' ' ')
+  [[ -n "$section" ]]
+  [[ "$section" == *'select_panel.py" --sweep'* ]]
+  [[ "$section" != *'re-run the **full** panel'* ]]
+  [[ "$section" != *'re-run the full panel'* ]]
+}
+
+@test "SKILL.md §4b launches the sweep set on a forced sweep, not the full panel" {
+  local section
+  section=$(_skill_section 4b | tr '\n' ' ')
+  [[ -n "$section" ]]
+  [[ "$section" == *'a forced pre-approval sweep launches its sweep set'* ]]
+  [[ "$section" != *'during a forced pre-approval full sweep'* ]]
+}
+
+@test "docs/delta-gate.md sweep section runs the sweep set, not the whole panel" {
+  local section whole
+  section=$(extract_markdown_section '## Forced pre-approval full sweep' <"${REPO_ROOT}/docs/delta-gate.md" | tr '\n' ' ')
+  [[ -n "$section" ]]
+  [[ "$section" == *'select_panel.py --sweep'* ]]
+  [[ "$section" != *'re-runs the **full** panel'* ]]
+  whole=$(tr '\n' ' ' <"${REPO_ROOT}/docs/delta-gate.md")
+  [[ "$whole" != *'re-runs the whole panel'* ]]
 }
