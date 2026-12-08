@@ -262,9 +262,10 @@ def _checkout_matches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: 
     return next(_mismatches(state, pr, reviewed_head), None) is None
 
 
-def _recorded_change_holds(pending: dict[str, Any], mismatches: set[str]) -> bool:
+def _recorded_change_holds(state: dict[str, Any], pr: dict[str, Any], reviewed_head: str) -> bool:
     """a summary without recorded causes predates them and holds on any mismatch."""
-    causes = pending.get("causes")
+    mismatches = set(_mismatches(state, pr, reviewed_head))
+    causes = state["pending_summary"].get("causes")
     return bool(mismatches) if causes is None else set(causes) <= mismatches
 
 
@@ -339,10 +340,7 @@ def still_publishable(
     pr = _read_pr(target, include_ci=False, check_refs=False)
     if not _eligible(pr, allow_draft):
         return False
-    if reviewed_head is None:
-        return True
-    mismatches = set(_mismatches(state, pr, reviewed_head))
-    return _recorded_change_holds(state["pending_summary"], mismatches)
+    return reviewed_head is None or _recorded_change_holds(state, pr, reviewed_head)
 
 
 def _review_base(pr: dict[str, Any]) -> dict[str, str]:
@@ -452,7 +450,7 @@ def observe_recovery(
         if status == "EXTERNAL_PUSH" and recorded_base_mismatch:
             return Recovery("resume", status)
         if status == "EXTERNAL_PUSH" and not pending.get("base_changed"):
-            if _recorded_change_holds(pending, set(_mismatches(state, pr, reviewed_head))):
+            if _recorded_change_holds(state, pr, reviewed_head):
                 return Recovery("resume", status)
             return Recovery(
                 "replace",
