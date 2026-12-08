@@ -252,6 +252,12 @@ def _mismatches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: str) -
         yield "dirty_tree"
 
 
+def head_causes(expected: str, *, current_head: str, remote_head: str) -> list[str]:
+    """name which of the local and remote heads moved off `expected`."""
+    moved = {"local_head": current_head, "remote_head": remote_head}
+    return [cause for cause, head in moved.items() if head != expected]
+
+
 def _checkout_matches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: str) -> bool:
     return next(_mismatches(state, pr, reviewed_head), None) is None
 

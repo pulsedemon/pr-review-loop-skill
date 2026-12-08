@@ -293,11 +293,21 @@ def test_public_completion_gate_rejects_incomplete_reviews(failure):
     assert decide(completion_request(), state)["terminal_status"] == "REVIEW_INCOMPLETE"
 
 
-@pytest.mark.parametrize("changed", ["current_head", "remote_head"])
-def test_public_completion_rejects_a_head_changed_during_review(changed):
+@pytest.mark.parametrize(
+    ("changed", "causes"),
+    [
+        (["current_head"], ["local_head"]),
+        (["remote_head"], ["remote_head"]),
+        (["current_head", "remote_head"], ["local_head", "remote_head"]),
+    ],
+)
+def test_public_completion_rejects_a_head_changed_during_review(changed, causes):
     request = completion_request()
-    request[changed] = "external-head"
-    assert decide(request, reviewed_state())["terminal_status"] == "EXTERNAL_PUSH"
+    for name in changed:
+        request[name] = "external-head"
+    result = decide(request, reviewed_state())
+    assert result["terminal_status"] == "EXTERNAL_PUSH"
+    assert result["causes"] == causes
 
 
 def test_public_completion_succeeds_at_the_last_iteration():

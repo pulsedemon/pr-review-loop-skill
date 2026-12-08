@@ -53,6 +53,7 @@ from summary_recovery import (
     Recovery,
     approval_change,
     has_ci_sentence,
+    head_causes,
     observe_recovery,
     still_publishable,
     with_ci_sentence,
@@ -976,10 +977,12 @@ def resume_decision(
     maximum = state.get("max_iterations")
     if not isinstance(maximum, int) or isinstance(maximum, bool) or maximum < 1:
         raise StateValidationError("max_iterations must be an integer >= 1")
-    if current_head != expected_head or remote_head != expected_head:
+    causes = head_causes(expected_head, current_head=current_head, remote_head=remote_head)
+    if causes:
         return {
             "terminal_status": "EXTERNAL_PUSH",
             "reason": "local or remote head differs from the recorded resume head",
+            "causes": causes,
             "next_iteration": None,
         }
 

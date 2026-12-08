@@ -2,6 +2,10 @@
 
 load test_helper
 
+external_push_causes() {
+  sed -n 's/^External push cause: //p' <<<"$output" | paste -sd ' ' -
+}
+
 setup() {
   make_tmp_repo
 }
@@ -73,6 +77,7 @@ setup_remote() {
   git commit -q --allow-empty -m "iteration commit"
   run bash "${SCRIPTS}/safe_push.sh" feat/x "$expected"
   [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "remote_head" ]]
   [[ "$output" == *"moved externally"* ]]
 }
 
@@ -100,6 +105,7 @@ setup_remote() {
 
   run bash "${SCRIPTS}/safe_push.sh" feat/x "$expected"
   [[ "$status" -eq 12 && "$output" == *"moved externally since this iteration started"* ]]
+  [[ "$(external_push_causes)" == "remote_head" ]]
   [[ "$(git --git-dir="${BATS_TEST_TMPDIR}/remote.git" rev-parse refs/heads/feat/x)" == "$external" ]]
 }
 
@@ -119,6 +125,7 @@ setup_remote() {
   run bash "${SCRIPTS}/safe_push.sh" feat/x "$expected"
 
   [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "remote_head" ]]
   [[ "$(git --git-dir="$PUSH_TEST_REMOTE" rev-parse refs/heads/feat/x)" == "$base" ]]
 }
 
@@ -137,6 +144,7 @@ setup_remote() {
   run bash "${SCRIPTS}/safe_push.sh" feat/x "$expected"
 
   [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "local_head" ]]
   ! git --git-dir="$PUSH_TEST_REMOTE" show-ref --verify --quiet refs/heads/feat/x
 }
 
@@ -149,6 +157,7 @@ setup_remote() {
   run bash "${SCRIPTS}/safe_push.sh" feat/x "$expected"
 
   [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "local_head" ]]
   [[ "$output" == *"diverged"* ]]
   [[ "$(git --git-dir="${BATS_TEST_TMPDIR}/remote.git" rev-parse refs/heads/feat/x)" == "$expected" ]]
 }
@@ -166,6 +175,7 @@ setup_remote() {
   run bash "${SCRIPTS}/safe_push.sh" feat/x "$expected"
 
   [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "local_head" ]]
   [[ "$(git --git-dir="${BATS_TEST_TMPDIR}/remote.git" rev-parse refs/heads/feat/x)" == "$expected" ]]
 }
 
@@ -220,6 +230,7 @@ HOOK
 
   run bash "${SCRIPTS}/safe_push.sh" feat/x "$after"
   [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "remote_head" ]]
   [[ "$output" == *"moved externally"* ]]
 }
 
@@ -229,6 +240,7 @@ HOOK
   git remote set-url origin "${BATS_TEST_TMPDIR}/does-not-exist.git"
   run bash "${SCRIPTS}/safe_push.sh" feat/x "$expected"
   [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "local_head" ]]
   [[ "$output" == *"could not fetch"* ]]
 }
 
@@ -239,5 +251,6 @@ HOOK
   git update-ref -d refs/remotes/origin/feat/x
   run bash "${SCRIPTS}/safe_push.sh" feat/x "$expected"
   [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "local_head" ]]
   [[ "$output" == *"REFUSE"* ]]
 }

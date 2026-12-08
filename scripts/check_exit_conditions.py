@@ -45,7 +45,7 @@ from pr_loop_state import (
 )
 from state_errors import LoopConflict, StateSchemaError, StateValidationError
 from summary_comment import SummaryError
-from summary_recovery import base_holds
+from summary_recovery import base_holds, head_causes
 from validate_reviewer_output import has_read_evidence, load_validator, response_errors
 
 LOOKBACK = 2
@@ -212,8 +212,13 @@ def _completion(data: dict, state: dict) -> dict:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": reason}
     entry = state["history"][-1]
     head = reviewed_head(entry)
-    if data["current_head"] != head or data["remote_head"] != head:
-        return {"terminal_status": "EXTERNAL_PUSH", "reason": "head changed after review"}
+    causes = head_causes(head, current_head=data["current_head"], remote_head=data["remote_head"])
+    if causes:
+        return {
+            "terminal_status": "EXTERNAL_PUSH",
+            "reason": "head changed after review",
+            "causes": causes,
+        }
     if "review_base" not in entry:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "missing reviewed PR base"}
     remote_base = data.get("remote_base")

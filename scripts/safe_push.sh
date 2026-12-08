@@ -13,7 +13,8 @@
 #   2: usage error
 #   10: head branch is protected
 #   11: current branch is not <head_branch>
-#   12: remote moved, diverged, was deleted, or could not be fetched
+#   12: remote moved, diverged, was deleted, or could not be fetched, with an
+#       `External push cause:` line naming the mismatch a summary can recheck
 #   other: git's own status, including a failed push whose remote could not be
 #          queried afterwards
 
@@ -46,6 +47,7 @@ LOCAL_HEAD=$(git rev-parse --verify 'HEAD^{commit}')
 # refuse when the remote state cannot be verified.
 if ! git fetch origin "+refs/heads/$HEAD_BRANCH:refs/remotes/origin/$HEAD_BRANCH" --quiet; then
   echo "REFUSE: could not fetch origin/'$HEAD_BRANCH'; remote state unknown." >&2
+  echo "External push cause: local_head" >&2
   exit 12
 fi
 
@@ -53,6 +55,7 @@ REMOTE_HEAD=$(git rev-parse --verify "refs/remotes/origin/$HEAD_BRANCH" 2>/dev/n
 
 if [[ -z "$REMOTE_HEAD" ]]; then
   echo "REFUSE: remote '$HEAD_BRANCH' has no head; branch deleted or never pushed." >&2
+  echo "External push cause: local_head" >&2
   exit 12
 fi
 
@@ -60,12 +63,14 @@ if [[ "$REMOTE_HEAD" != "$EXPECTED_REMOTE_SHA" ]]; then
   echo "REFUSE: remote '$HEAD_BRANCH' moved externally since this iteration started." >&2
   echo "  expected remote: $EXPECTED_REMOTE_SHA" >&2
   echo "  actual remote:   $REMOTE_HEAD" >&2
+  echo "External push cause: remote_head" >&2
   exit 12
 fi
 
 # a lease permits non-fast-forward updates; prove ancestry for the exact commit pushed.
 if ! git merge-base --is-ancestor "$EXPECTED_REMOTE_SHA" "$LOCAL_HEAD"; then
   echo "REFUSE: remote '$HEAD_BRANCH' has diverged or ancestry could not be verified." >&2
+  echo "External push cause: local_head" >&2
   exit 12
 fi
 
@@ -82,6 +87,8 @@ source "${HERE}/_git_remote_ref.sh"
 REMOTE_HEAD=$(remote_ref_sha origin "refs/heads/$HEAD_BRANCH") || exit "$PUSH_STATUS"
 if [[ "$REMOTE_HEAD" != "$EXPECTED_REMOTE_SHA" ]]; then
   echo "REFUSE: remote '$HEAD_BRANCH' moved externally during push." >&2
+  # a deleted branch leaves the PR head at the resume head, so only the unpushed commit holds.
+  echo "External push cause: $([[ -n "$REMOTE_HEAD" ]] && echo remote_head || echo local_head)" >&2
   exit 12
 fi
 exit "$PUSH_STATUS"

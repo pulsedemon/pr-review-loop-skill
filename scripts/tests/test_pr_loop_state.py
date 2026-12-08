@@ -81,22 +81,24 @@ def test_resume_decision_starts_after_completed_iterations(completed: int) -> No
 
 
 @pytest.mark.parametrize(
-    ("history", "current", "remote"),
+    ("history", "current", "remote", "causes"),
     [
-        ([], "unrecorded", "initial"),
-        ([], "initial", "moved"),
-        ([], "initial", ""),
+        ([], "unrecorded", "initial", ["local_head"]),
+        ([], "initial", "moved", ["remote_head"]),
+        ([], "initial", "", ["remote_head"]),
+        ([], "unrecorded", "moved", ["local_head", "remote_head"]),
         (
             [{"iteration": 1, "head_sha_before": "initial", "head_sha_after": "latest"}],
             "initial",
             "latest",
+            ["local_head"],
         ),
-        ([{"iteration": 1, "head_sha_after": "latest"}], "unrecorded", "latest"),
-        ([{"iteration": 1, "head_sha_after": "latest"}], "latest", "moved"),
+        ([{"iteration": 1, "head_sha_after": "latest"}], "unrecorded", "latest", ["local_head"]),
+        ([{"iteration": 1, "head_sha_after": "latest"}], "latest", "moved", ["remote_head"]),
     ],
 )
 def test_resume_decision_refuses_unowned_checkout(
-    history: list[dict], current: str, remote: str
+    history: list[dict], current: str, remote: str, causes: list[str]
 ) -> None:
     decision = resume_decision(
         state={
@@ -110,6 +112,7 @@ def test_resume_decision_refuses_unowned_checkout(
     )
 
     assert decision["terminal_status"] == "EXTERNAL_PUSH"
+    assert decision["causes"] == causes
     assert decision["next_iteration"] is None
 
 
