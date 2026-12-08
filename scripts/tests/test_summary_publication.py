@@ -1201,6 +1201,12 @@ def test_pending_summary_statuses_match_publication_routes():
     assert set(declared) == pr_loop_state.SUMMARY_STATUSES
 
 
+def test_saved_causes_match_the_causes_the_cli_accepts():
+    schema = json.loads(pr_loop_state.STATE_SCHEMA_PATH.read_text())
+    declared = schema["properties"]["pending_summary"]["properties"]["causes"]["items"]["enum"]
+    assert sorted(declared) == sorted(pr_loop_state.EXTERNAL_PUSH_CAUSES)
+
+
 @pytest.mark.parametrize("mode", ["unconfirmed", "bad_gateway"])
 def test_unconfirmed_patch_waits_for_the_original_write(checkout, mode):
     snapshot = checkout.save_state()
@@ -1748,6 +1754,54 @@ def test_a_cleared_cause_renders_again_while_another_mismatch_remains(
     expect(checkout.publish_replacement(rendered, "checkout differs"), 0)
     assert checkout.published_body() == summary("checkout differs")
     assert checkout.metrics() == ["EXTERNAL_PUSH"]
+
+
+@pytest.mark.parametrize("recovering", [False, True])
+def test_a_cause_cleared_during_marker_lookup_holds_while_another_mismatch_remains(
+    checkout, recovering
+):
+    snapshot = checkout.save_state()
+    untracked = checkout.repo / "untracked"
+    untracked.write_text("user work")
+    (checkout.repo / "f").write_text("user commit")
+    checkout.commit("user commit", "-a")
+    result = publish_with_lookup_change(
+        checkout,
+        snapshot,
+        "working tree is dirty",
+        recovering,
+        {"remove_during_lookup": str(untracked)},
+        status="EXTERNAL_PUSH",
+        causes=["dirty_tree"],
+    )
+    assert json.loads(expect(result, 17))["action"] == "recover"
+    assert "completed_at" not in checkout.saved()
+    assert checkout.remote_data()["writes"] == int(recovering)
+    rendered = json.loads(expect(checkout.recover(), 0))
+    assert rendered["action"] == "render"
+    assert rendered["state"]["pending_summary"]["replacement"]["status"] == "EXTERNAL_PUSH"
+
+
+def test_every_recorded_cause_must_still_hold(checkout):
+    snapshot = checkout.save_state()
+    (checkout.repo / "f").write_text("loop fix")
+    checkout.commit("loop fix", "-a")
+    checkout.set_remote(mode="rejected", head_sha="f" * 40)
+    expect(
+        checkout.publish(
+            snapshot,
+            "local and remote heads moved",
+            status="EXTERNAL_PUSH",
+            causes=["remote_head", "local_head", "remote_head"],
+        ),
+        16,
+    )
+    assert checkout.saved()["pending_summary"]["causes"] == ["local_head", "remote_head"]
+    checkout.set_remote(mode="ok", head_sha=checkout.head)
+    rendered = json.loads(expect(checkout.recover(), 0))
+    assert rendered["action"] == "render"
+    assert rendered["state"]["pending_summary"]["replacement"]["status"] == "EXTERNAL_PUSH"
+    assert checkout.remote_data()["writes"] == 1
 
 
 def test_a_recorded_cause_that_still_holds_publishes_beside_a_new_mismatch(checkout):
