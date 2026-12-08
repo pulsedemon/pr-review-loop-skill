@@ -140,7 +140,7 @@ Under Witch, every phase delegates through Witch's familiar wrappers after `--ro
 
 A tiered phase routes with `--tier <tier>`, which replaces the inherit fallback above; Witch maps the tier to each runtime's model, and a pinned `/delegation` rule keeps its own model. An `inherit` phase routes with `--named <parent runtime>:<parent model>`, which returns one route; it is never routed twice for coverage and moves off the parent's model only by the usage reroute below. A refused route goes to the user with Witch's reason, is not retried without the tier, and takes the phase's failure record, with no prompt.
 
-The tier's level is passed as `-c model_reasoning_effort="<level>"` on Codex and `--effort <level>` on Claude:
+A familiar's level is passed as `-c model_reasoning_effort="<level>"` on Codex and `--effort <level>` on Claude. The level is the `effort` its route returns, relaunches included; a route that names none uses its tier's level:
 
 | Tier | Codex | Claude |
 | --- | --- | --- |
@@ -148,9 +148,9 @@ The tier's level is passed as `-c model_reasoning_effort="<level>"` on Codex and
 | `standard` | `medium` | `medium` |
 | `strong` | `high` | `high` |
 
-`inherit` passes no effort flag and runs at its runtime's configured default effort, which can be `max` on Codex.
+An `inherit` phase whose route names no effort passes no effort flag and runs at its runtime's configured default effort, which can be `max` on Codex. `model_routing` does not record effort.
 
-Launch every reviewer, gate and adversary familiar lean: Codex with Witch's `--without-mcp`, Claude with `--strict-mcp-config` and `--disable-slash-commands` (pulsedemon/witch#919 tracks Witch documenting this).
+Launch every reviewer, gate and adversary familiar with Witch's `--lean`.
 
 With `N >= 1` selected personas and `R` the number of entries in the result's `routes`, in returned order, launch `max(N, R)` familiars: familiar `k` runs persona `k mod N` on route `k mod R`. `folded` placements already run on an existing route and get no familiar. Every route gets a familiar and every persona runs at least once. The panel's [reviewer budget](reviewer-orchestration.md#reviewer-budget) applies per familiar.
 
@@ -158,13 +158,15 @@ Read each familiar's response with [`scripts/familiar_response.py`](../scripts/f
 
 Each response is judged on its own, then several results for one persona combine per phase:
 
-- Panel: every valid panel output goes to synthesis under its persona name, and the persona gets one receipt if any output validates. Every familiar that ends without a valid output, after any resend, records its own `reviewer_errors` entry, even beside another route's valid output. Same-name outputs count once toward multi-source promotion.
+- Panel: every valid panel output goes to synthesis under its persona name, and the persona gets one receipt if any output validates. Every familiar that ends without a valid output, after any resend or relaunch, records its own `reviewer_errors` entry, even beside another route's valid output. Same-name outputs count once toward multi-source promotion.
 - Delta gate: a persona with any failed or invalid gate familiar gets no gate result, so it fails open; otherwise it gets one result, `relevant: true` if any familiar says so.
 - Adversary: a missing or invalid response records `adversary_error` naming each failure. Otherwise a response that fails [the adversary's checks](adversary.md#failure-handling) is recorded as `history[].adversary`, first in route order, and takes that exit; otherwise the first valid response in route order is recorded. Every valid response goes to `scripts/flag_shallow_reviews.py` and its findings through the adversary merge in `scripts/promote_findings.py` into `history[].findings`; with a failure recorded, they reach §4e on the forced path and are only recorded on the approval path.
 - Scope gate: present every valid recommendation in full; persist the first valid `request_split` in route order, else the first valid `atomic`. Scope errors are recorded beside a valid recommendation with `finalize --agent-error`, and a scope gate with no valid output takes the failed-agent row of [`pr-scope.md`](pr-scope.md#substeps).
 
-A familiar cannot be messaged, so a resend for malformed panel output relaunches that persona with the validator's error appended, inside the same budget, on the same runtime and model: route with the phase's work kind and `--named <that runtime>:<that model>`, which returns that one route; a valid relaunch recovers the assignment and records no error. Gates fail open and the adversary records its error, as on other hosts.
+A familiar cannot be messaged, so a resend for malformed panel output relaunches that persona inside the same budget, on the same runtime and model: route with the phase's work kind and `--named <that runtime>:<that model>`, which returns that one route; a valid relaunch recovers the assignment and records no error. The resend's prompt replaces the persona prompt. It names the persona, links the [output addendum](../reviewers/_output_addendum.md) and the [working-tree addendum](../reviewers/_working_tree_addendum.md), and carries the rejected reply with the validator's error. The rejected reply is the object `familiar_response.py` printed, or the report file's content when it printed none. The prompt asks for that reply with only its shape fixed, adding no findings and not reviewing again; the familiar reads only the files a rejected finding cites, to fill a required field that finding lacks. A wrong-persona response is not resent and stays an error. Gates fail open and the adversary records its error, as on other hosts.
 
-A familiar refused for its usage limit is relaunched once per phase per iteration: route again with the phase's work kind and tier (`inherit` drops `--named`), keep only returned routes on another runtime, and apply `max(N, R)` over them with `N` the refused personas. A relaunch that validates recovers the assignment, adds its model to the recorded list and is named in the terminal output; for `inherit` the echo says the tier was not honoured. A second refusal, or no route on another runtime, takes the phase's failure record. Any other failed launch is that familiar's failure under the rules above.
+A familiar refused for its usage limit is relaunched once per phase per iteration: route again with the phase's work kind and tier (`inherit` drops `--named`), keep only returned routes on another runtime, and apply `max(N, R)` over them with `N` the refused personas. A relaunch that validates recovers the assignment, adds its model to the recorded list and is named in the terminal output; for `inherit` the echo says the tier was not honoured. A second refusal, or no route on another runtime, takes the phase's failure record.
+
+A familiar on its first launch whose command exits non-zero with no object `familiar_response.py` can read gets one more launch as soon as its exit is seen, unless it was refused for its usage limit or the parent stopped it at the reviewer budget. A host kill exits 130 like any other stop, so a stop the parent did not make counts as such a failure. Route it like a resend; in the panel it stays inside the budget. It gets no further relaunch or resend, and a usage relaunch or resend that fails before answering gets no such launch. If it validates, it recovers the assignment with no error recorded; otherwise the familiar fails under the rules above.
 
 Echo a phase as `<phase> → <tier> (<model>, <model>)`, and record `model_routing.<phase>.model` as the route models joined by `, ` in route order.

@@ -41,12 +41,24 @@ visible subagent/task timeline. Repeat at least one run with
    the §4b reviewer fan-out still launch as one parallel batch each, even though
    every reviewer subagent is spawned on a cheaper tier than the adversary.
 
+6. **Witch only: a familiar that fails before answering is relaunched once.**
+   A panel familiar whose command exits non-zero with no readable response,
+   and that the parent did not stop at the budget, gets one relaunch on its
+   runtime and model inside the budget. A relaunch that validates records no
+   `reviewer_errors` entry.
+
+7. **Witch only: a resend fixes shape and keeps findings.** A panel reply
+   rejected by the validator is resent with the rejected reply and the
+   validator's error, and the resent reply carries the same findings to
+   synthesis.
+
 ## Pass criterion
 
 All applicable fan-outs are launched as a single parallel batch whenever the
 host supports that capability; sequential dispatch appears only on hosts that
 lack parallel subagent spawning. Per-phase model routing changes which model
 each subagent uses but never splits a fan-out into serial launches.
+Under Witch, checks 6 and 7 also hold; other hosts are not held to them.
 
 ## Notes
 
@@ -676,6 +688,43 @@ commands, not a Codex host running the skill. The prompts, markers, process
 logs and reports are retained locally under ignored
 `docs/superpowers/reviews/2026-11-22-witch-budget-stop/`.
 
+## Witch relaunch and shape-only resend, 2026-12-07
+
+Probes for checks 6 and 7 against the Witch section of
+[`model-overrides.md`](../../docs/model-overrides.md#witch) at `7d67472`, on a
+Witch build of `2dd4c76b` and Claude Code 2.1.322. `--route review --tier
+standard` returned one route, `claude-sonnet-5-5` at `high` effort, with the
+Codex placement folded onto it because Codex had used its weekly limit, so
+every familiar ran on that route, lean.
+
+Two `correctness` stub replies carried the same three findings on real lines
+of this repository. Reply A failed validation only for `null` on two optional
+finding keys; reply B only for one `in_scope` finding missing `line`, whose
+`detail` quoted the source line. For each, a resend familiar got the prompt the
+section describes, and a control familiar got the old resend: the persona
+prompt and the validator's error, with no rejected reply. Both ran against an
+empty change.
+
+| Familiar | Validated | Findings kept |
+| --- | --- | --- |
+| Resend, reply A | yes | all three, `file`, `line`, `severity` and `summary` equal |
+| Resend, reply B | yes | all three, with the missing `line` filled as 136, the quoted line |
+| Control, reply A | yes | none |
+| Control, reply B | yes | none |
+
+For check 6, a lean familiar told to run `sleep 287` before answering had its
+wrapper sent SIGTERM mid-sleep, standing in for a host kill. The wrapper
+exited 130, its report held no response object (`familiar_response.py` exited
+1), and the sleep ended with it. A relaunch routed with `--route review
+--named claude:claude-sonnet-5-5`, which returned the same route at `high`,
+exited 0 with a reply that validated.
+
+The limits are stub replies outside a loop, one route on one runtime, and a
+control run against an empty change: it loses findings by construction and
+does not measure the real-diff loss rate #196 saw. No orchestrator applied the
+rules. The prompts, reports and stubs are retained locally under ignored
+`docs/superpowers/reviews/2026-12-07-witch-relaunch-resend/`.
+
 ## Validation status
 
 **Status:** `design_only`
@@ -683,5 +732,6 @@ logs and reports are retained locally under ignored
 The integrated live run above additionally observes the repaired timer ordering with real reviewers and accurate adversary-suggestion reporting on `dac0089`, with its recorded permission and snapshot-recovery limits.
 The reviewer output shape run above observes eleven valid first responses on `2be61f8` with the output addendum delivered through each persona.
 The Witch budget record establishes the `TaskStop` stop for a Claude parent and the `\u0003` stop for a Codex parent on `5c1b03e`, with stalled familiars.
+The Witch relaunch and resend record establishes, on `7d67472` with stub replies outside a loop, that a shape-only resend keeps a rejected reply's findings where the old resend drops them, and that a familiar killed before answering exits with no response and recovers through one `--named` relaunch.
 
-**Missing evidence:** Dated host runs covering conditional fallback (check 3), `cost_saver` model routing (check 5), and the forced sweep's launch set (check 4).
+**Missing evidence:** Dated host runs covering conditional fallback (check 3), `cost_saver` model routing (check 5), the forced sweep's launch set (check 4), and checks 6 and 7 applied by an orchestrator in a Witch loop, on Codex as well as Claude.

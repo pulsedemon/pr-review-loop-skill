@@ -7,7 +7,8 @@
 #   3. AGENTS.md includes the Codex spawn_agent.model note;
 #   4. README.md shows the cost_saver and inherit invocations;
 #   5. the Witch section of docs/model-overrides.md owns routing, effort,
-#      lean launches and several-route dispatch under Witch.
+#      lean launches, several-route dispatch, relaunches and resends under
+#      Witch.
 
 load test_helper
 
@@ -173,16 +174,16 @@ _pin() {
     '| `cheap` | `low` | `low` |' \
     '| `standard` | `medium` | `medium` |' \
     '| `strong` | `high` | `high` |' \
-    '`inherit` passes no effort flag'
+    'The level is the `effort` its route returns, relaunches included' \
+    'An `inherit` phase whose route names no effort passes no effort flag' \
+    '`model_routing` does not record effort'
 }
 
 @test "Witch section launches familiars lean" {
   local body
   body=$(_witch_section) || return 1
   _pin "$body" \
-    "Codex with Witch's \`--without-mcp\`" \
-    'Claude with `--strict-mcp-config` and `--disable-slash-commands`' \
-    'pulsedemon/witch#919'
+    "Launch every reviewer, gate and adversary familiar with Witch's \`--lean\`"
 }
 
 @test "Witch section dispatches and records every route" {
@@ -218,6 +219,29 @@ _pin() {
     'takes the failed-agent row of [`pr-scope.md`](pr-scope.md#substeps)' \
     'route with the phase'"'"'s work kind and `--named <that runtime>:<that model>`' \
     'a valid relaunch recovers the assignment and records no error'
+}
+
+@test "Witch section relaunches a familiar that fails before answering" {
+  local body
+  body=$(_witch_section) || return 1
+  _pin "$body" \
+    'A familiar on its first launch whose command exits non-zero with no object `familiar_response.py` can read gets one more launch' \
+    'unless it was refused for its usage limit or the parent stopped it at the reviewer budget' \
+    'A host kill exits 130 like any other stop' \
+    'It gets no further relaunch or resend' \
+    'after any resend or relaunch'
+}
+
+@test "Witch section resends only to fix the rejected reply's shape" {
+  local body
+  body=$(_witch_section) || return 1
+  _pin "$body" \
+    "The resend's prompt replaces the persona prompt" \
+    '[working-tree addendum](../reviewers/_working_tree_addendum.md)' \
+    "carries the rejected reply with the validator's error" \
+    "or the report file's content when it printed none" \
+    'adding no findings and not reviewing again' \
+    'A wrong-persona response is not resent and stays an error'
 }
 
 @test "state schema documents multi-route model recording" {
