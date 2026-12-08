@@ -47,6 +47,7 @@ Exit codes:
   2 - schema / usage error (stderr describes)
 """
 
+import argparse
 import json
 import os
 import re
@@ -418,6 +419,9 @@ def partition(findings, threshold, endorsement_promotion, solo_promotion, demote
 
 
 def main() -> int:
+    argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    ).parse_args()
     try:
         raw = sys.stdin.read()
         data = json.loads(raw)

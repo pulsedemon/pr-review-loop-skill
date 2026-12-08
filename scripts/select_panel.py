@@ -1,32 +1,34 @@
 #!/usr/bin/env python3
-# select_panel.py: decide which reviewer personas run this iteration.
-#
-# Implements the delta-gated panel selection described in
-# docs/delta-gate.md. The orchestrator calls this once per iteration after
-# the §4a.1 gate pre-pass (if any) and before the §4b fan-out.
-#
-# stdin: {
-#   panel: [str],                  effective panel after approvers_required
-#   iteration: int,                1-based
-#   delta_gate: bool,              master switch
-#   delta_gate_min_candidates: int cap below which the gate is skipped
-#   prev_history: object|null      history[] entry of iteration N-1 (null at N=1)
-#   gate_results: [object]         validated gate outputs for candidates
-# }
-# stdout: panel_selection object (see docs/delta-gate.md).
-#
-# --sweep: derive the forced pre-approval sweep set instead.
-# stdin: {
-#   panel: [str],                  effective panel
-#   reviewers_completed: [str],    receipts from the partial pass
-#   reviewer_errors: [{reviewer, error}]  partial pass errors
-# }
-# stdout: {"sweep": [str]}, panel order: personas without a receipt or named in an error.
-#
-# exit codes:
-#   0: emitted a panel_selection, or the sweep set with --sweep
-#   2: usage / malformed input
+"""select_panel.py: decide which reviewer personas run this iteration.
 
+Implements the delta-gated panel selection described in
+docs/delta-gate.md. The orchestrator calls this once per iteration after
+the §4a.1 gate pre-pass (if any) and before the §4b fan-out.
+
+stdin: {
+  panel: [str],                  effective panel after approvers_required
+  iteration: int,                1-based
+  delta_gate: bool,              master switch
+  delta_gate_min_candidates: int cap below which the gate is skipped
+  prev_history: object|null      history[] entry of iteration N-1 (null at N=1)
+  gate_results: [object]         validated gate outputs for candidates
+}
+stdout: panel_selection object (see docs/delta-gate.md).
+
+--sweep: derive the forced pre-approval sweep set instead.
+stdin: {
+  panel: [str],                  effective panel
+  reviewers_completed: [str],    receipts from the partial pass
+  reviewer_errors: [{reviewer, error}]  partial pass errors
+}
+stdout: {"sweep": [str]}, panel order: personas without a receipt or named in an error.
+
+exit codes:
+  0: emitted a panel_selection, or the sweep set with --sweep
+  2: usage / malformed input
+"""
+
+import argparse
 import json
 import sys
 
@@ -181,6 +183,11 @@ def _sweep_input_error(data: dict) -> str | None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--sweep", action="store_true")
+    args = parser.parse_args()
     raw = sys.stdin.read()
     try:
         data = json.loads(raw)
@@ -190,7 +197,7 @@ def main() -> int:
     if not isinstance(data, dict):
         print("select_panel: stdin must be a JSON object", file=sys.stderr)
         return 2
-    if "--sweep" in sys.argv[1:]:
+    if args.sweep:
         error = _sweep_input_error(data)
         if error:
             print(f"select_panel: {error}", file=sys.stderr)

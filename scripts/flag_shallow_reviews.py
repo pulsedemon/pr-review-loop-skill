@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-# flag_shallow_reviews.py — identify panel reviewers that returned an
-# approve verdict without recording what they read. The rule lives in
-# SKILL.md §4b/§4c: a reviewer with `verdict: "approve"` and missing or
-# empty `evidence.files_read` is flagged shallow for the iteration.
-#
-# Only `verdict: "approve"` is ever flag-eligible. Any other verdict
-# (request_changes, comment) is never flagged, regardless of evidence shape.
-#
-# stdin:  JSON array of reviewer outputs (one per panelist).
-# stdout: {"shallow_review": ["<name>", ...]}  (alphabetical for stable diffs)
-#
-# exit codes:
-#   0 — emitted shallow_review list (may be empty)
-#   2 — usage / schema error (stdin is not a JSON array of objects)
+"""flag_shallow_reviews.py: identify panel reviewers that returned an
+approve verdict without recording what they read. The rule lives in
+SKILL.md §4b/§4c: a reviewer with `verdict: "approve"` and missing or
+empty `evidence.files_read` is flagged shallow for the iteration.
 
+Only `verdict: "approve"` is ever flag-eligible. Any other verdict
+(request_changes, comment) is never flagged, regardless of evidence shape.
+
+stdin:  JSON array of reviewer outputs (one per panelist).
+stdout: {"shallow_review": ["<name>", ...]}  (alphabetical for stable diffs)
+
+exit codes:
+  0: emitted shallow_review list (may be empty)
+  2: usage / schema error (stdin is not a JSON array of objects)
+"""
+
+import argparse
 import json
 import sys
 
@@ -31,6 +33,9 @@ def is_shallow(reviewer: dict) -> bool:
 
 
 def main() -> int:
+    argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    ).parse_args()
     raw = sys.stdin.read()
     try:
         reviewers = json.loads(raw)

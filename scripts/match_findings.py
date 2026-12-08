@@ -23,6 +23,7 @@ Exit codes:
 Errors go to stderr; stdout stays clean so callers can pipe.
 """
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -46,17 +47,20 @@ def _require(obj: dict, key: str, label: str) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        print("usage: match_findings.py <a.json|-> <b.json|->", file=sys.stderr)
-        return 2
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("a", metavar="<a.json|->")
+    parser.add_argument("b", metavar="<b.json|->")
+    args = parser.parse_args()
 
-    if sys.argv[1] == "-" and sys.argv[2] == "-":
+    if args.a == "-" and args.b == "-":
         print("ERROR: at most one of the two args may be '-'", file=sys.stderr)
         return 2
 
     try:
-        a = _load(sys.argv[1])
-        b = _load(sys.argv[2])
+        a = _load(args.a)
+        b = _load(args.b)
     except (OSError, ValueError) as e:
         print(f"ERROR: cannot read input: {e}", file=sys.stderr)
         return 2
