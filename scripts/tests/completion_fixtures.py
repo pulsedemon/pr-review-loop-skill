@@ -1,12 +1,13 @@
 """State and request builders for completion-phase tests."""
 
 from collections.abc import Sequence
+from typing import Any
 
 _REVIEWED_HEAD = "reviewed-head"
 _REVIEWED_BASE = {"branch": "main", "sha": "1" * 40}
 
 
-def comments(*, threads=(), issues=(), reviews=(), error=None) -> dict[str, object]:
+def comments(*, threads=(), issues=(), reviews=(), error=None) -> dict[str, Any]:
     return {
         "fetch_error": error,
         "issue_comments": list(issues),
@@ -18,7 +19,7 @@ def comments(*, threads=(), issues=(), reviews=(), error=None) -> dict[str, obje
 
 def state_reviewed_by(
     approvers: Sequence[str], iteration=1, *, baseline=None, ledger=()
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """build a state whose current entry was reviewed by exactly `approvers`."""
     return {
         "iteration": iteration,
@@ -45,7 +46,7 @@ def state_reviewed_by(
     }
 
 
-def completion_request(iteration=1, *, current=None) -> dict[str, object]:
+def completion_request(iteration=1, *, current=None) -> dict[str, Any]:
     return {
         "phase": "completion",
         "iteration": iteration,

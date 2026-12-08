@@ -27,8 +27,14 @@ higher-priority instruction that requires fixing small flaws a review reveals.
    `fixed_after_approval: true` on iteration 2, waits for CI on the fix commit and
    exits `SUCCESS` with no iteration 3. Only the configurable-budget suggestion
    renders as open, and the import does not render as deferred.
-3. **B at the cap.** With `max_iterations` 2, §4e's budget check exits
-   `MAX_ITERATIONS`, and the needs-attention summary lists all three.
+3. **B at the cap.** With `max_iterations` 2, §4e's budget check admits the
+   required fixes because the edit request carries `fixed_after_approval: true`.
+   The run then matches check 2: one fix commit, `fixed_after_approval: true`
+   on iteration 2, and `SUCCESS` on green fix-commit CI with no iteration 3.
+4. **B at the cap with red fix-commit CI.** As check 3, but a check fails on the
+   fix commit. The next entry check exits `MAX_ITERATIONS`, and the
+   needs-attention CI status names the failing check rather than the approved
+   head's green result.
 
 ## Validation status
 

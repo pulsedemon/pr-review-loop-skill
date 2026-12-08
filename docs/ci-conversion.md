@@ -46,7 +46,7 @@ required fix applied and nothing was committed, take the no-commit approval path
 | --- | --- |
 | 0 | run the [comment completion gate](comment-handling.md#success-gate-4d1); only its complete result permits `SUCCESS` |
 | 4 | run the completion gate when the §4d.1 visit also found no checks (`ci_status: "skipped"`); after a §4d.1 `success`, act as for exit 1 |
-| 1 | release the [iteration reservation](resume.md#iteration-writes) and start the next iteration; its §4d.1 visit converts the failure |
+| 1 | release the [iteration reservation](resume.md#iteration-writes) and start the next iteration; its §4d.1 visit converts the failure. at `max_iterations` its entry check returns `MAX_ITERATIONS` |
 | 2, 5 | exit `CI_STUCK` → Step 5 |
 | 3 | exit `SETUP_ERROR` → Step 5 with the captured diagnostic |
 

@@ -5,7 +5,8 @@ stdin accepts blockers and ci_failed_checks for the existing comparisons.
 phases entry and comments use state.iteration + 1; comments requires a complete
 comment envelope, as `comments` or inside the reviewed history `entry`, and returns
 disposition_root_ids plus continue_full_panel.
-edit requires the active iteration. See docs/exit-conditions.md for completion
+edit requires the active iteration; at the last one it admits only an edit marked
+fixed_after_approval. See docs/exit-conditions.md for completion
 inputs and the persisted review evidence they match.
 stdout contains a decision with the fields documented in docs/exit-conditions.md.
 --state selects the persisted state file.
@@ -313,7 +314,10 @@ def decide(data: dict, state: dict) -> dict:
         expected = completed if phase == "completion" else completed + 1
         if iteration != expected:
             raise StateValidationError("iteration does not match the persisted completed count")
-        if iteration > limit or (phase == "edit" and iteration == limit):
+        edit_needs_review = (
+            phase == "edit" and iteration == limit and data.get("fixed_after_approval") is not True
+        )
+        if iteration > limit or edit_needs_review:
             return {"terminal_status": "MAX_ITERATIONS", "reason": "iteration budget exhausted"}
         if phase == "completion":
             return _completion(data, state)

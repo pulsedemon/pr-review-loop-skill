@@ -74,6 +74,26 @@ def test_iteration_boundary(phase, completed, iteration, expected):
     assert result["terminal_status"] == expected
 
 
+@pytest.mark.parametrize(
+    ("marker", "expected"),
+    [(True, None), ("true", "MAX_ITERATIONS"), (1, "MAX_ITERATIONS")],
+)
+def test_last_iteration_admits_only_marked_required_fixes(marker, expected):
+    result = decide(
+        {"phase": "edit", "iteration": 15, "fixed_after_approval": marker},
+        {"iteration": 14, "max_iterations": 15},
+    )
+    assert result["terminal_status"] == expected
+
+
+def test_required_fix_marker_cannot_extend_the_budget():
+    result = decide(
+        {"phase": "edit", "iteration": 16, "fixed_after_approval": True},
+        {"iteration": 15, "max_iterations": 15},
+    )
+    assert result["terminal_status"] == "MAX_ITERATIONS"
+
+
 @pytest.mark.parametrize("phase", ["edit", "completion"])
 def test_stale_iteration_cannot_bypass_persisted_budget(phase):
     with pytest.raises(StateValidationError, match="persisted completed count"):
