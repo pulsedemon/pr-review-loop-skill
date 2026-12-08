@@ -371,3 +371,11 @@ def test_an_unmarked_commit_still_requires_review():
     state = _fixed_after_approval(marked=False)
     assert _review_completion_reason(state) == "current head requires review"
     assert decide(completion_request(), state)["terminal_status"] == "REVIEW_INCOMPLETE"
+
+
+def test_a_required_fix_commit_at_the_cap_can_finish():
+    state = _fixed_after_approval()
+    state["max_iterations"] = state["iteration"]
+    result = decide(completion_request(), state)
+    assert result["terminal_status"] is None
+    assert result["continue_full_panel"] is False

@@ -484,6 +484,20 @@ prepare_resume() {
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 
+@test "resume at the cap finishes a required-fix commit without checkout or pull" {
+  prepare_resume
+  jq '.iteration = 2 | .history = [
+    {iteration: 1, head_sha_after: .initial_head_sha},
+    {iteration: 2, head_sha_after: .initial_head_sha, fixed_after_approval: true}
+  ]' .git/pr-loop/state.json >"${BATS_TEST_TMPDIR}/updated.json"
+  cp "${BATS_TEST_TMPDIR}/updated.json" .git/pr-loop/state.json
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 0 ]]
+  [[ "$output" == *"Finish fix commit: true"* ]]
+  [[ "$output" != *"next iteration:"* ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
 @test "re-emits scope abort before checkout" {
   prepare_resume
   jq '.pr_scope = {user_decision: "abort"}' \

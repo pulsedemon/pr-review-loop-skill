@@ -965,7 +965,10 @@ def _resume_head(state: dict[str, Any], completed: int) -> str:
 def resume_decision(
     *, state: dict[str, Any], current_head: str, remote_head: str
 ) -> dict[str, Any]:
-    """return the next iteration or a terminal decision without changing state."""
+    """return the next iteration or a terminal decision without changing state.
+
+    an at-cap required-fix commit returns `finish_fix_commit`: it resumes at its CI wait.
+    """
 
     completed = _validated_iteration(state, require_present=True)
     expected_head = _resume_head(state, completed)
@@ -984,6 +987,13 @@ def resume_decision(
             "terminal_status": "SCOPE_SPLIT_RECOMMENDED",
             "reason": "recorded scope decision is abort",
             "next_iteration": None,
+        }
+    if completed == maximum and state["history"][-1].get("fixed_after_approval") is True:
+        return {
+            "terminal_status": None,
+            "reason": "required-fix commit awaits its CI wait and completion gate",
+            "next_iteration": None,
+            "finish_fix_commit": True,
         }
     if completed >= maximum:
         return {
