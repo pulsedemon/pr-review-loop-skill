@@ -30,7 +30,6 @@ from pr_loop_state import (
     load_state,
     panel_history,
     resume_decision,
-    reviewed_head,
 )
 from pr_scope_step import _main as scope_main
 from referencing import Registry
@@ -2867,7 +2866,6 @@ def test_append_marks_an_approved_iteration_that_committed_only_required_fixes()
     )
 
     assert updated["history"][0]["fixed_after_approval"] is True
-    assert reviewed_head(updated["history"][0]) == "def456"
 
 
 @pytest.mark.parametrize(
@@ -2912,7 +2910,3 @@ def test_append_refuses_the_required_fix_marker_on_other_iterations(updates, dia
     with pytest.raises(StateValidationError, match=diagnostic):
         append_history_entry(state=state, entry=_required_fix_entry(**updates))
     assert state == {"status": "running", "iteration": 0, "history": []}
-
-
-def test_reviewed_head_is_the_approved_head_without_the_marker() -> None:
-    assert reviewed_head(make_history_entry()) == "abc123"

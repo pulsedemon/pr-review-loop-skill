@@ -221,7 +221,8 @@ cannot certify reply completion.
 
 ## SUCCESS gate (§4d.1)
 
-after the final CI wait and successful §4i append, fetch a new complete comment
+a [required-fix commit](ci-conversion.md#required-fix-commit) reaches this gate after its own CI
+wait. after the final CI wait and successful §4i append, fetch a new complete comment
 envelope without writing it into `history[-1].human_comments`. then obtain the
 local head and the PR's head and base immediately before the completion call. use the [fetch envelope](#fetch-envelope)
 capture rules for the final fetch, but pass an incomplete envelope to the checker, which reports a moved head or base

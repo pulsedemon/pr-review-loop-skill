@@ -139,7 +139,7 @@ for status, description in E.statuses():
 | Status | Meaning |
 | --- | --- |
 | `running` | Loop is mid-iteration; not a terminal exit. |
-| `success` | required reviews complete on the unchanged head, zero blockers, no required fixes pending (SKILL.md §4e), CI green or no checks registered, and required comment handling complete. |
+| `success` | required reviews complete with zero blockers on the unchanged head or before a required-fix commit (SKILL.md §4e), CI green or no checks registered on the final head, and required comment handling complete. |
 | `max_iterations` | reached the configured iteration cap. |
 | `no_progress` | Same blockers came back within the last two iterations. |
 | `tests_regressed` | Local tests regressed after an edit. |

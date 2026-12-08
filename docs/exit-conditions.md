@@ -61,7 +61,9 @@ to `SETUP_ERROR`. callers without `phase` retain the existing comparisons below.
 ## required reviews at completion
 
 completion requires the last history entry to match `state.iteration`, with
-equal nonempty `head_sha_before` and `head_sha_after`. `reviewers_completed`
+its reviewed head equal to its nonempty `head_sha_after`: equal head SHAs, or a
+[required-fix commit](ci-conversion.md#required-fix-commit) marked
+`fixed_after_approval`. `reviewed_head()` in `scripts/pr_loop_state.py` owns that rule. `reviewers_completed`
 must contain exactly the effective `approvers_required_list`, or the full panel
 when that setting is absent. absent legacy receipts cannot establish completion.
 receipt production is owned by [reviewer orchestration](reviewer-orchestration.md#completed-reviewer-responses).
