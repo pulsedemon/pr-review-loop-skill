@@ -84,7 +84,7 @@ EOF
     esac
   '
   local count=0
-  for terminal in EXTERNAL_PUSH MAX_ITERATIONS SCOPE_SPLIT_RECOMMENDED SETUP_ERROR REVIEW_INCOMPLETE CI_STUCK NO_PROGRESS TESTS_REGRESSED; do
+  for terminal in EXTERNAL_PUSH MAX_ITERATIONS SCOPE_SPLIT_RECOMMENDED SETUP_ERROR REVIEW_INCOMPLETE CI_STUCK NO_PROGRESS TESTS_REGRESSED USER_STOPPED; do
     local args=()
     if [[ "$terminal" == SCOPE_SPLIT_RECOMMENDED ]]; then
       jq '.pr_scope.user_decision = "abort"' "${BATS_TEST_TMPDIR}/initial-state.json" >.git/pr-loop/state.json

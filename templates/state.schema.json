@@ -89,7 +89,7 @@
       "required": ["status", "body"],
       "properties": {
         "status": {
-          "enum": ["SUCCESS", "MAX_ITERATIONS", "NO_PROGRESS", "TESTS_REGRESSED", "CI_STUCK", "EXTERNAL_PUSH", "SCOPE_SPLIT_RECOMMENDED"]
+          "enum": ["SUCCESS", "MAX_ITERATIONS", "NO_PROGRESS", "TESTS_REGRESSED", "CI_STUCK", "EXTERNAL_PUSH", "SCOPE_SPLIT_RECOMMENDED", "USER_STOPPED"]
         },
         "body": { "type": "string", "minLength": 1 },
         "base_changed": { "const": true },
@@ -160,6 +160,7 @@
         "ci_stuck",
         "external_push",
         "scope_split_recommended",
+        "user_stopped",
         "dry_run_complete",
         "review_incomplete",
         "setup_error"
