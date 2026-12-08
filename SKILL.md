@@ -253,7 +253,7 @@ Convert each failed check per [`docs/ci-conversion.md`](docs/ci-conversion.md). 
 
 #### 4e. Apply changes
 
-Before editing, send `{"phase":"edit","iteration":N}` to `scripts/check_exit_conditions.py --state <state.json>` using the checked state path. Capture a checker failure for `SETUP_ERROR`. A terminal decision goes to Step 5. This check also covers blockers introduced by the adversary or CI. The last permitted iteration may approve, but cannot apply edits requiring another review.
+Before editing, send `{"phase":"edit","iteration":N}` to `scripts/check_exit_conditions.py --state <state.json>` using the checked state path, adding `"fixed_after_approval": true` when §4d.1 approved with only required fixes pending. Capture a checker failure for `SETUP_ERROR`. A terminal decision goes to Step 5. This check also covers blockers introduced by the adversary or CI. The last permitted iteration may approve and apply only those required fixes.
 
 Before the first edit, [reserve the selected iteration](docs/resume.md#iteration-writes). Keep the reservation through validation, rollback, commit, push, required replies and §4i. Pass it to Step 5 on a terminal exit.
 

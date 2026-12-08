@@ -47,6 +47,13 @@ inputs, outputs, and the different consumers at those two calls are owned by
 send `{"phase":"edit","iteration":N}` before §4e, including when the adversary
 or CI introduced the blockers. iteration N at the limit may finish review and
 approve, but further edits require another review and return `MAX_ITERATIONS`.
+the exception is a [required-fix commit](ci-conversion.md#required-fix-commit),
+which ends without another review: add `"fixed_after_approval": true` when
+§4d.1 approved with only required fixes pending, and the last permitted
+iteration admits those edits. only JSON `true` counts, and it never admits an
+iteration past the limit. the checker cannot see this iteration's synthesis, so
+`append-history` is the check that binds the claim; an entry without the marker
+leaves its fix commit unreviewed and completion returns `REVIEW_INCOMPLETE`.
 earlier §4d and §4d.1 comparisons keep their existing precedence. after the
 edit check, [reserve the iteration](resume.md#iteration-writes) before changing
 files. exit 15 from the reservation ends locally.

@@ -226,6 +226,8 @@ Body lives in `templates/summary_needs_attention.md`. Render verbatim, substitut
 
 For `TESTS_REGRESSED`, use the lead sentence to identify the discarded edit. Under outstanding blockers, keep the original unresolved finding and list each local check that still failed or did not run, with a sanitized explanation. Keep raw validator output local. Keep remote CI in the CI status field. Exclude reverted fixes from addressed items.
 
+When the last `history[]` entry is `fixed_after_approval`, its `ci_status` describes the approved head, not the fix commit. Take the CI status from this run's [fix-commit wait](ci-conversion.md#required-fix-commit) instead: `green` on exit 0, the failing check names on exit 1, `not run` on exit 4, and `indeterminate` when this run did not observe that wait.
+
 ## Additional section: `SCOPE_SPLIT_RECOMMENDED` only
 
 When the terminal status is `SCOPE_SPLIT_RECOMMENDED`, the needs-attention body's lead sentence is "This PR was paused to split its changes into smaller PRs (\<new_loc_total\> new LOC, configured threshold \<threshold\>)."
