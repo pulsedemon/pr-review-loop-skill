@@ -188,6 +188,10 @@ def rollup(run_state="SUCCESS"):
     }
 
 
+CLEAN_TIP = {"f": "base", "extra": "x"}
+CONFLICT_TIP = {"f": "upstream"}
+
+
 def summary(text):
     return f"{MARKER}\n\n{text}\n"
 
@@ -199,18 +203,12 @@ class Checkout:
         self.repo.mkdir()
         self.git("init", "-q", "-b", "topic")
         self.git("remote", "add", "origin", "https://github.com/o/r.git")
-        self.git(
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.test",
-            "-c",
-            "commit.gpgSign=false",
-            "commit",
-            "-qm",
-            "fixture",
-            "--allow-empty",
-        )
+        (self.repo / "f").write_text("base")
+        self.git("add", "f")
+        self.commit("base")
+        self.base = self.git("rev-parse", "HEAD")
+        (self.repo / "f").write_text("head")
+        self.commit("fixture", "-a")
         self.head = self.git("rev-parse", "HEAD")
         self.state = self.repo / ".git/pr-loop/state.json"
         self.state.parent.mkdir()
@@ -223,8 +221,64 @@ class Checkout:
         self.remote.write_text('{"writes": 0}')
         self.generation = "selected"
 
-    def git(self, *args):
-        return subprocess.check_output(["git", *args], cwd=self.repo, text=True).strip()
+    def git(self, *args, input=None):
+        return subprocess.check_output(
+            ["git", *args], cwd=self.repo, text=True, input=input
+        ).strip()
+
+    def commit(self, message, *options):
+        self.git(
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "-c",
+            "commit.gpgSign=false",
+            "commit",
+            "-qm",
+            message,
+            *options,
+        )
+
+    def push_base(self, files, parent=None):
+        """land a commit of `files` on the remote main and return its sha.
+
+        origin keeps its GitHub URL, which recovery requires, and reaches the bare repo through
+        an ssh shim, so the base fetch is a real git transport.
+        """
+        bare = self.root / "origin.git"
+        if not bare.exists():
+            subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+            ssh = self.bin / "ssh"
+            ssh.write_text(f"#!/bin/sh\nexec git upload-pack '{bare}'\n")
+            ssh.chmod(0o755)
+            self.git("remote", "set-url", "origin", "ssh://git@github.com/o/r.git")
+        rows = "".join(
+            f"100644 blob {self.git('hash-object', '-w', '--stdin', input=text)}\t{name}\n"
+            for name, text in files.items()
+        )
+        tree = self.git("mktree", input=rows)
+        parents = ["-p", parent] if parent else []
+        env = {
+            "GIT_AUTHOR_NAME": "Fixture",
+            "GIT_AUTHOR_EMAIL": "fixture@example.test",
+            "GIT_COMMITTER_NAME": "Fixture",
+            "GIT_COMMITTER_EMAIL": "fixture@example.test",
+        }
+        sha = subprocess.check_output(
+            ["git", "commit-tree", tree, *parents, "-m", "base"],
+            cwd=self.repo,
+            text=True,
+            env={**os.environ, **env},
+        ).strip()
+        self.git("push", "-q", "-f", str(bare), f"{sha}:refs/heads/main")
+        return sha
+
+    def advance_base(self, files):
+        return self.push_base(files, parent=self.base)
+
+    def rewrite_base(self):
+        return self.push_base({"f": "rewritten"})
 
     def save_state(self, **overrides):
         state = {
@@ -283,7 +337,7 @@ class Checkout:
             "FIXTURE_REMOTE": str(self.remote),
             "FIXTURE_HEAD": self.head,
             "TMPDIR": str(self.root),
-            "GIT_ALLOW_PROTOCOL": "file",
+            "GIT_ALLOW_PROTOCOL": "file:ssh",
             "GH_FORCE_TTY": "1",
             "CLICOLOR_FORCE": "1",
         }
@@ -613,8 +667,8 @@ def test_pending_approval_requires_completed_review_history(checkout):
 
 
 def test_first_approval_publication_rechecks_the_reviewed_base(checkout):
-    snapshot = approval_snapshot(checkout)
-    checkout.set_remote(base_sha="2" * 40, rollup=rollup())
+    snapshot = approval_snapshot(checkout, base_sha=checkout.base)
+    checkout.set_remote(base_sha=checkout.advance_base(CONFLICT_TIP), rollup=rollup())
     result = checkout.publish(
         snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
     )
@@ -1531,15 +1585,16 @@ def test_existing_external_push_summary_can_retry_from_a_dirty_checkout(checkout
 
 @pytest.mark.parametrize("base_restored", [False, True])
 def test_existing_base_change_summary_rechecks_its_cause(checkout, base_restored):
-    snapshot = approval_snapshot(checkout, max_iterations=2)
-    checkout.set_remote(mode="rejected", base_sha="2" * 40)
+    snapshot = approval_snapshot(checkout, max_iterations=2, base_sha=checkout.base)
+    moved = checkout.advance_base(CONFLICT_TIP)
+    checkout.set_remote(mode="rejected", base_sha=moved)
     expect(
         checkout.publish(
             snapshot, "PR base changed", status="EXTERNAL_PUSH", iteration=1, base_changed=True
         ),
         16,
     )
-    checkout.set_remote(mode="ok", base_sha=("1" if base_restored else "2") * 40)
+    checkout.set_remote(mode="ok", base_sha=checkout.base if base_restored else moved)
     result = json.loads(expect(checkout.recover(iteration=1), 0))
     if base_restored:
         assert result["action"] == "continue"
@@ -1553,8 +1608,9 @@ def test_existing_base_change_summary_rechecks_its_cause(checkout, base_restored
 
 @pytest.mark.parametrize("recovering", [False, True])
 def test_a_base_change_summary_is_rechecked_after_marker_lookup(checkout, recovering):
-    snapshot = approval_snapshot(checkout, max_iterations=2)
-    checkout.set_remote(base_sha="2" * 40)
+    snapshot = approval_snapshot(checkout, max_iterations=2, base_sha=checkout.base)
+    moved = checkout.advance_base(CONFLICT_TIP)
+    checkout.set_remote(base_sha=moved)
     expected_writes = 0
     if recovering:
         checkout.set_remote(mode="rejected")
@@ -1565,7 +1621,7 @@ def test_a_base_change_summary_is_rechecked_after_marker_lookup(checkout, recove
             16,
         )
         expected_writes = 1
-    checkout.set_remote(mode="ok", base_during_lookup="1" * 40)
+    checkout.set_remote(mode="ok", base_during_lookup=checkout.base)
     if recovering:
         result = checkout.recover(iteration=1)
     else:
@@ -1660,20 +1716,21 @@ def test_a_regression_summary_publishes_beside_a_concurrent_edit(checkout, recov
 
 
 def test_recovery_returns_the_current_selection_when_publication_is_interrupted(checkout):
-    snapshot = approval_snapshot(checkout)
-    checkout.set_remote(mode="rejected", base_sha="2" * 40)
+    snapshot = approval_snapshot(checkout, base_sha=checkout.base)
+    moved = checkout.advance_base(CONFLICT_TIP)
+    checkout.set_remote(mode="rejected", base_sha=moved)
     expect(
         checkout.publish(
             snapshot, "PR base changed", status="EXTERNAL_PUSH", iteration=1, base_changed=True
         ),
         16,
     )
-    checkout.set_remote(mode="ok", base_sha="1" * 40)
+    checkout.set_remote(mode="ok", base_sha=checkout.base)
     replacement = json.loads(expect(checkout.recover(iteration=1), 0))
     assert replacement["state"]["pending_summary"]["replacement"]["status"] == "MAX_ITERATIONS"
     previous = replacement["identity"][-1]
 
-    checkout.set_remote(base_sha="2" * 40, base_during_lookup="1" * 40)
+    checkout.set_remote(base_sha=moved, base_during_lookup=checkout.base)
     retry = json.loads(expect(checkout.recover(iteration=1, generation=previous), 17))
     assert retry["action"] == "recover"
     assert retry["identity"][-1] != previous
@@ -1686,8 +1743,8 @@ def test_recovery_returns_the_current_selection_when_publication_is_interrupted(
 
 
 def test_restored_base_and_dirty_checkout_replace_the_saved_reason(checkout):
-    snapshot = approval_snapshot(checkout, max_iterations=2)
-    checkout.set_remote(mode="rejected", base_sha="2" * 40)
+    snapshot = approval_snapshot(checkout, max_iterations=2, base_sha=checkout.base)
+    checkout.set_remote(mode="rejected", base_sha=checkout.advance_base(CONFLICT_TIP))
     expect(
         checkout.publish(
             snapshot, "PR base changed", status="EXTERNAL_PUSH", iteration=1, base_changed=True
@@ -1695,7 +1752,7 @@ def test_restored_base_and_dirty_checkout_replace_the_saved_reason(checkout):
         16,
     )
     (checkout.repo / "local-work").write_text("keep")
-    checkout.set_remote(mode="ok", base_sha="1" * 40)
+    checkout.set_remote(mode="ok", base_sha=checkout.base)
     result = json.loads(expect(checkout.recover(iteration=1), 0))
     assert result["action"] == "render"
     replacement = result["state"]["pending_summary"]["replacement"]
@@ -1724,7 +1781,7 @@ def test_recovery_reads_a_non_utf8_local_branch_as_a_checkout_change(checkout):
 
 
 def test_cleared_checkout_failure_does_not_replay_external_push(checkout):
-    snapshot = approval_snapshot(checkout, max_iterations=2)
+    snapshot = approval_snapshot(checkout, max_iterations=2, base_sha=checkout.base)
     untracked = checkout.repo / "temporary"
     untracked.write_text("fixture work")
     checkout.set_remote(mode="rejected")
@@ -1732,7 +1789,7 @@ def test_cleared_checkout_failure_does_not_replay_external_push(checkout):
         checkout.publish(snapshot, "working tree is dirty", status="EXTERNAL_PUSH", iteration=1), 16
     )
     untracked.unlink()
-    checkout.set_remote(mode="ok", base_sha="2" * 40)
+    checkout.set_remote(mode="ok", base_sha=checkout.advance_base(CONFLICT_TIP))
     result = json.loads(expect(checkout.recover(iteration=1), 0))
     assert result["action"] == "continue"
     assert "pending_summary" not in checkout.saved()
@@ -1757,13 +1814,13 @@ def test_split_summary_uses_live_scope_and_wins_over_budget_exit(checkout):
     assert checkout.published_body() == summary("1600 lines")
 
 
-def approval_snapshot(checkout, *, max_iterations=1, branch="main", **updates):
-    checkout.set_remote(base=branch, rollup=rollup())
+def approval_snapshot(checkout, *, max_iterations=1, branch="main", base_sha="1" * 40, **updates):
+    checkout.set_remote(base=branch, base_sha=base_sha, rollup=rollup())
     entry = make_history_entry(
         iteration=1,
         head_sha_before=checkout.head,
         head_sha_after=checkout.head,
-        review_base={"branch": branch, "sha": "1" * 40},
+        review_base={"branch": branch, "sha": base_sha},
         reviewers_completed=["correctness"],
         human_comments=comments(),
         adversary={
@@ -2058,13 +2115,10 @@ def test_recovery_distinguishes_an_unavailable_origin(checkout):
     assert checkout.remote_data()["writes"] == 1
 
 
-@pytest.mark.parametrize(
-    "reviewed_branch,remote_sha", [("release-base", "1" * 40), ("main", "2" * 40)]
-)
-def test_recovery_cannot_replay_an_approval_after_the_base_changes(
-    checkout, reviewed_branch, remote_sha
-):
-    snapshot = approval_snapshot(checkout, branch=reviewed_branch)
+@pytest.mark.parametrize("change", ["retarget", "rewritten"])
+def test_recovery_cannot_replay_an_approval_after_the_base_changes(checkout, change):
+    reviewed_branch = "release-base" if change == "retarget" else "main"
+    snapshot = approval_snapshot(checkout, branch=reviewed_branch, base_sha=checkout.base)
     checkout.set_remote(mode="rejected", rollup=rollup())
     expect(
         checkout.publish(
@@ -2072,12 +2126,45 @@ def test_recovery_cannot_replay_an_approval_after_the_base_changes(
         ),
         16,
     )
+    remote_sha = checkout.rewrite_base() if change == "rewritten" else checkout.base
     checkout.set_remote(mode="ok", base="main", base_sha=remote_sha)
     rendered = json.loads(expect(checkout.recover(iteration=1), 0))
     assert rendered["state"]["pending_summary"]["replacement"]["status"] == "EXTERNAL_PUSH"
     expect(checkout.publish_replacement(rendered, "review context changed"), 0)
     assert checkout.published_body() == summary("review context changed")
     assert checkout.metrics() == ["EXTERNAL_PUSH"]
+
+
+def test_recovery_completes_an_approval_after_the_base_fast_forwards(checkout):
+    snapshot = approval_snapshot(checkout, base_sha=checkout.base)
+    checkout.set_remote(mode="rejected")
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
+    checkout.set_remote(mode="ok", base_sha=checkout.advance_base(CLEAN_TIP))
+    completed = json.loads(expect(checkout.recover(iteration=1), 0))
+    assert completed == {"action": "complete", "terminal_status": "SUCCESS", "reason": ""}
+    assert checkout.metrics() == ["SUCCESS"]
+
+
+def test_recovery_reports_a_failed_base_fetch_instead_of_passing(checkout):
+    snapshot = approval_snapshot(checkout, base_sha=checkout.base)
+    checkout.set_remote(mode="rejected")
+    expect(
+        checkout.publish(
+            snapshot, "All review checks pass. CI is green.", status="SUCCESS", iteration=1
+        ),
+        16,
+    )
+    checkout.set_remote(mode="ok", base_sha=checkout.advance_base(CLEAN_TIP))
+    (checkout.bin / "ssh").write_text("#!/bin/sh\nexit 255\n")
+    result = checkout.recover(iteration=1)
+    expect(result, 16)
+    assert "cannot verify PR base" in result.stderr
+    assert checkout.saved()["pending_summary"]["status"] == "SUCCESS"
 
 
 @pytest.mark.parametrize("ci_error", [True, "graphql_errors"])

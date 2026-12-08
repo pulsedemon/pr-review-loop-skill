@@ -325,6 +325,43 @@ def _review_base(pr: dict[str, Any]) -> dict[str, str]:
     return {"branch": pr["baseRefName"], "sha": pr["baseRef"]["target"]["oid"]}
 
 
+def base_holds(reviewed: Any, observed: dict[str, str], head: str) -> bool:
+    """Return whether a review of `head` against `reviewed` still holds on the `observed` base.
+
+    The base may only have fast-forwarded on the same branch, with `head` merging cleanly. Git
+    failures raise SummaryError, so they never read as unchanged.
+    """
+    if observed == reviewed:
+        return True
+    if not isinstance(reviewed, dict) or reviewed.get("branch") != observed["branch"]:
+        return False
+    branch, sha = observed["branch"], observed["sha"]
+    _git_exit(["fetch", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"])
+    return _git_exit(["merge-base", "--is-ancestor", reviewed["sha"], sha]) and _git_exit(
+        ["merge-tree", "--write-tree", sha, head]
+    )
+
+
+def _git_exit(args: list[str]) -> bool:
+    # exit 1 is a verdict for merge-base and merge-tree; fetch has none, so only 0 passes.
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            capture_output=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SummaryError(f"cannot verify PR base ({exc})") from exc
+    if result.returncode == 0:
+        return True
+    if result.returncode == 1 and args[0] != "fetch":
+        return False
+    raise SummaryError(f"cannot verify PR base ({result.stderr.strip() or result.returncode})")
+
+
 def observe_pr_refs(target: Target) -> dict[str, Any]:
     """Return the PR head and its base branch tip, as §4a and the completion gate compare them."""
     pr = _read_pr(target, include_ci=False)
@@ -381,7 +418,10 @@ def observe_recovery(
         return Recovery("hold", reason="the PR is not eligible for review-loop writes")
     history = state["history"]
     reviewed_base = history[-1].get("review_base") if history else None
-    base_changed = _review_base(pr) != reviewed_base
+    # fetches only when a pending SUCCESS or a recorded base_changed needs the answer.
+    base_changed = False
+    if status == "SUCCESS" or pending.get("base_changed"):
+        base_changed = not base_holds(reviewed_base, _review_base(pr), reviewed_head)
     recorded_base_mismatch = pending.get("base_changed") and base_changed
     if not _checkout_matches(state, pr, reviewed_head):
         if status == "EXTERNAL_PUSH" and (
@@ -421,7 +461,7 @@ def observe_recovery(
         return Recovery("hold", reason="checkout origin no longer matches the PR repository")
     if not _checkout_matches(state, pr, reviewed_head):
         return Recovery("replace", "EXTERNAL_PUSH", "checkout changed during summary recovery")
-    if _review_base(pr) != reviewed_base:
+    if not base_holds(reviewed_base, _review_base(pr), reviewed_head):
         return Recovery("replace", "EXTERNAL_PUSH", "PR base changed during summary recovery")
     if comment_projection(comments) is None:
         error = comments.get("fetch_error") if isinstance(comments, dict) else None

@@ -3,6 +3,8 @@
 import copy
 import io
 import json
+import os
+import subprocess
 
 import pytest
 import validate_reviewer_output
@@ -32,6 +34,111 @@ def test_completion_rejects_malformed_observed_base(observed, tmp_path, monkeypa
     assert main(["--state", str(state_path)]) == 2
     captured = capsys.readouterr()
     assert captured.out == "" and "remote_base" in captured.err
+
+
+def _git(repo, *args, input=None):
+    env = {
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.test",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.test",
+    }
+    return subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        input=input,
+        env={**os.environ, **env},
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def _commit(repo, parent, files):
+    rows = "".join(
+        f"100644 blob {_git(repo, 'hash-object', '-w', '--stdin', input=text)}\t{name}\n"
+        for name, text in files.items()
+    )
+    parents = ["-p", parent] if parent else []
+    return _git(repo, "commit-tree", _git(repo, "mktree", input=rows), *parents, "-m", "c")
+
+
+@pytest.fixture
+def base_repo(tmp_path, monkeypatch):
+    """a checkout whose origin holds `main` at `reviewed`; the head descends from it."""
+    origin = tmp_path / "origin.git"
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    _git(repo, "remote", "add", "origin", str(origin))
+    reviewed = _commit(repo, None, {"f": "base"})
+    head = _commit(repo, reviewed, {"f": "head"})
+    _git(repo, "push", "-q", "origin", f"{reviewed}:refs/heads/main")
+    monkeypatch.chdir(repo)
+
+    def build(tip, branch="main"):
+        state = state_reviewed_by(("tests", "security"))
+        state["history"][-1].update(
+            head_sha_before=head,
+            head_sha_after=head,
+            review_base={"branch": "main", "sha": reviewed},
+        )
+        request = {
+            **completion_request(),
+            "current_head": head,
+            "remote_head": head,
+            "remote_base": {"branch": branch, "sha": tip},
+        }
+        return request, state
+
+    def completion(tip, branch="main"):
+        return decide(*build(tip, branch))
+
+    def land(parent, files):
+        tip = _commit(repo, parent, files)
+        _git(repo, "push", "-q", "-f", "origin", f"{tip}:refs/heads/main")
+        return tip
+
+    return completion, land, reviewed, repo, build
+
+
+def test_completion_continues_after_the_base_fast_forwards(base_repo):
+    completion, land, reviewed, *_ = base_repo
+    result = completion(land(reviewed, {"f": "base", "extra": "x"}))
+    assert result["terminal_status"] is None
+
+
+def test_completion_flags_a_fast_forward_that_conflicts_with_the_head(base_repo):
+    completion, land, reviewed, *_ = base_repo
+    result = completion(land(reviewed, {"f": "upstream"}))
+    assert result["terminal_status"] == "EXTERNAL_PUSH" and result["base_changed"] is True
+
+
+def test_completion_flags_a_rewritten_base(base_repo):
+    completion, land, *_ = base_repo
+    result = completion(land(None, {"f": "rewritten"}))
+    assert result["terminal_status"] == "EXTERNAL_PUSH" and result["base_changed"] is True
+
+
+def test_completion_flags_a_retargeted_base(base_repo):
+    completion, _, reviewed, *_ = base_repo
+    result = completion(reviewed, branch="release")
+    assert result["terminal_status"] == "EXTERNAL_PUSH" and result["base_changed"] is True
+
+
+def test_completion_exits_nonzero_when_the_base_fetch_fails(
+    base_repo, tmp_path, monkeypatch, capsys
+):
+    _, land, reviewed, repo, build = base_repo
+    tip = land(reviewed, {"f": "base", "extra": "x"})
+    _git(repo, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    request, state = build(tip)
+    state_path = tmp_path / "state.json"
+    state_path.write_text(json.dumps(state))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request)))
+    assert main(["--state", str(state_path)]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and "cannot verify PR base" in captured.err
 
 
 def test_completion_distinguishes_base_branch_names_with_unicode_whitespace():
