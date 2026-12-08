@@ -272,7 +272,7 @@ def _validate_summary_body(body: str, status: str) -> None:
         raise StateValidationError("summary body must have visible text after the summary marker")
     if status == "SUCCESS" and not has_ci_sentence(body):
         raise StateValidationError(
-            'approval summary must lead with "All review checks pass." and its CI statement'
+            'approval summary must lead with "all review checks pass." and its CI statement'
         )
     # catches the ready template under another status; free-form approval wording is the host's.
     if status != "SUCCESS" and has_ci_sentence(body):

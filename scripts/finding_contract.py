@@ -17,7 +17,7 @@ SCOPES = ("in_scope", "out_of_scope")
 #
 # DOTALL because the reason interpolates un-repr'd strings from LLM JSON: a
 # symbol name or path with a newline in it would otherwise defeat the strip and
-# the finding would render under Deferred *and* as an open suggestion.
+# the finding would render under the deferred section *and* as an open suggestion.
 _EVIDENCE_FAILURE_ANNOTATION = re.compile(r" \[evidence_verification_failed: .*\]$", re.DOTALL)
 
 

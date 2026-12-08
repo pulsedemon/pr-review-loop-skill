@@ -10,7 +10,7 @@ A stale selection during setup or iteration entry (exit 15) ends locally before 
 | --- | --- |
 | `SUCCESS` | Ready-to-merge template |
 | `MAX_ITERATIONS`, `NO_PROGRESS`, `TESTS_REGRESSED`, `CI_STUCK`, `EXTERNAL_PUSH` | Needs-attention template |
-| `SCOPE_SPLIT_RECOMMENDED` | Needs-attention template with the **Recommended split** section populated from the `pr_scope` block in state |
+| `SCOPE_SPLIT_RECOMMENDED` | Needs-attention template with the recommended split section populated from the `pr_scope` block in state |
 | `REVIEW_INCOMPLETE` | A required review or comment operation did not complete. Report the failed operation locally; do not post a final PR comment. |
 | `SETUP_ERROR` | No PR comment. If the saved loop is eligible, write the terminal metric before printing the diagnostic. Print a concise stderr message naming the script and exit code (e.g. `SETUP_ERROR: scripts/fetch_sonar.sh exited 1: jq not installed`) and return. |
 | `DRY_RUN_COMPLETE` | No PR comment. Report all partitions from [§4c](../SKILL.md#4c-synthesize) in the session and return. §4c already recorded the findings through §4i's no-commit path and skipped comment disposition and replies. |
@@ -129,17 +129,17 @@ Separate from the posted PR comment, the Step 5 terminal (stdout) output may inc
 
 For any `addressed` or outstanding item whose history record carries `promoted_from: "suggestion"`, key the suffix on `promotion_reason` (the schema's canonical field on `addressed[]`/`deferred[]` provenance objects), not on `promoted_by` alone. Three of the schema's `promotion_reason` values carry `promoted_by: "adversary"` and they describe different paths:
 
-- `Promoted from suggestion (agreed by <N> personas)` when `promotion_reason: "multi_source"` (N = `source_reviewers.length`).
-- `Promoted from suggestion (endorsed by adversary)` when `promotion_reason: "adversary_endorsed"`: the adversary endorsed an existing panel suggestion via the [§4d.0.5 matcher](synthesis.md#matcher).
-- `Promoted from suggestion (adversary finding with verified evidence)` when `promotion_reason: "evidence_gated_solo_adversary"`: the adversary raised the suggestion alone and the [§4d.0.5 evidence gate](adversary.md#evidence-gate-verification-evidence-gated-solo-adversary-path) promoted it; no panel suggestion was endorsed.
-- For `promotion_reason: "evidence_verification_failed"` the item lives on `deferred[]` (not promoted), so no suffix renders; the deferred bullet uses the standard `<file:line> — <summary>` shape from `templates/summary_needs_attention.md`.
+- `promoted from suggestion, agreed by <N> personas` when `promotion_reason: "multi_source"` (N = `source_reviewers.length`).
+- `promoted from suggestion, endorsed by adversary` when `promotion_reason: "adversary_endorsed"`: the adversary endorsed an existing panel suggestion via the [§4d.0.5 matcher](synthesis.md#matcher).
+- `promoted from suggestion, adversary finding with verified evidence` when `promotion_reason: "evidence_gated_solo_adversary"`: the adversary raised the suggestion alone and the [§4d.0.5 evidence gate](adversary.md#evidence-gate-verification-evidence-gated-solo-adversary-path) promoted it; no panel suggestion was endorsed.
+- For `promotion_reason: "evidence_verification_failed"` the item lives on `deferred[]` (not promoted), so no suffix renders; the deferred bullet uses the standard ``<file:line>`: <summary>`` shape from `templates/summary_needs_attention.md`.
 
 The canonical home for the `promotion_reason` enum is `templates/state.schema.json`; if values are added or removed there, update the bullet list above to match.
 
-The suffix follows the `<file:line> — <summary>` text on the same bullet, separated by `" — "`.
+The suffix is a trailing parenthetical after the `` `<file:line>`: <summary> `` text on the same bullet, separated by a space.
 
 > Example of a promoted-item bullet:
-> `- src/auth.ts:42 — missing audit log on login — Promoted from suggestion (agreed by 2 personas)`
+> ``- `src/auth.ts:42`: missing audit log on login (promoted from suggestion, agreed by 2 personas)``
 
 ## Carrying open suggestions and nits
 
@@ -194,11 +194,11 @@ New entries carry `findings_recorded`, so an empty saved approval can establish 
 
 ### What this does not accumulate
 
-`deferred[]` is still rendered from the last iteration's partition. An item a later iteration re-raised as `out_of_scope` therefore leaves the open sets (its owner did look again and re-tiered it) and appears under **Deferred** only if that happened in the final iteration. Only the suggestion and nit partitions accumulate, because they have no other venue; carrying deferrals would be the same work on a third partition. Omit a deferred item whose `fixed_from` record its iteration's `history[]` entry carries: it was fixed, not deferred.
+`deferred[]` is still rendered from the last iteration's partition. An item a later iteration re-raised as `out_of_scope` therefore leaves the open sets (its owner did look again and re-tiered it) and appears under the deferred section only if that happened in the final iteration. Only the suggestion and nit partitions accumulate, because they have no other venue; carrying deferrals would be the same work on a third partition. Omit a deferred item whose `fixed_from` record its iteration's `history[]` entry carries: it was fixed, not deferred.
 
 ### Rendering the open sets
 
-Bullets keep the `<file:line> — <summary>` shape. The script drops `reviewer` from every item deliberately: the posted body must not claim attribution, and a field the renderer never receives cannot leak into it. `first_seen_iteration` and `carried` are local observability. Order by them if it helps, but neither is rendered.
+Bullets keep the `` `<file:line>`: <summary> `` shape. The script drops `reviewer` from every item deliberately: the posted body must not claim attribution, and a field the renderer never receives cannot leak into it. `first_seen_iteration` and `carried` are local observability. Order by them if it helps, but neither is rendered.
 
 ## Template: ready to merge (internal status `SUCCESS`)
 
@@ -206,8 +206,8 @@ Body lives in `templates/summary_ready.md`. Render verbatim, substituting `<N>`,
 
 Each iteration bullet describes that iteration's merged review result from its `history[]` entry: blockers, suggestions, nits and deferrals from every reviewer that ran, and what was addressed. Deferrals are the items in `deferred[]`, including out-of-scope findings whatever their severity. Count legacy `addressed[]` entries with `promotion_reason: "evidence_verification_failed"` as deferrals too. Count an in-scope finding as a blocker when its severity is `blocker` or `addressed[]` holds its promotion record; a promoted suggestion keeps `severity: "suggestion"` in `findings`. A `fixed_from` record is a suggestion or nit fixed that iteration: describe it as addressed, not as a blocker or a deferral. State the blocker count separately from the other findings, and describe findings by severity, never by the reviewer that raised them. Write "no findings" only when the iteration's complete result is known to be empty. For the final iteration, use the partitions passed to `collect_open_findings.py`; they equal its recorded findings when those exist. The `findings_recorded: true` marker makes an earlier approval's empty findings array authoritative. Check the deferral records before describing the iteration as empty. For a legacy empty approval with no marker, say it had no blockers and that its non-blocking result was not recorded.
 
-Use `No CI checks were found on this PR.` for `ci_status: "skipped"` when the CI wait found no registered checks. For `ci_status: "success"`, use the snapshot recipe below. For a `fixed_after_approval` entry, key the sentence on the [fix-commit wait](ci-conversion.md#required-fix-commit) instead: exit 0 uses the recipe on that wait's `CI_SNAPSHOT`, exit 4 the no-checks sentence.
-Keep the lead line, `All review checks pass.` followed by the CI sentence, intact as the first line after the marker that is neither blank nor an ATX (`#`) heading, with a blank line after it, so pending approval recovery can refresh it. Other templates never open with that lead.
+Use `no ci checks were found on this pr.` for `ci_status: "skipped"` when the CI wait found no registered checks. For `ci_status: "success"`, use the snapshot recipe below. For a `fixed_after_approval` entry, key the sentence on the [fix-commit wait](ci-conversion.md#required-fix-commit) instead: exit 0 uses the recipe on that wait's `CI_SNAPSHOT`, exit 4 the no-checks sentence.
+Keep the lead line, `all review checks pass.` followed by the CI sentence, intact as the first line after the marker that is neither blank nor an ATX (`#`) heading, with a blank line after it, so pending approval recovery can refresh it. Other templates never open with that lead.
 
 `ci_wait.sh` also exits 0 when every registered check has bucket `skipping` (all checks passed or only skipped). With `ci_status: "success"`, read the buckets from the private `CI_SNAPSHOT` retained by §4d.1.
 
@@ -221,9 +221,9 @@ HAS_PASS=$(jq -rs '
   end
 ' "$CI_SNAPSHOT")
 if [[ "$HAS_PASS" == true ]]; then
-  printf '%s\n' 'CI is green.'
+  printf '%s\n' 'ci is green.'
 else
-  printf '%s\n' 'All CI checks were skipped.'
+  printf '%s\n' 'all ci checks were skipped.'
 fi
 ```
 
@@ -239,17 +239,17 @@ When the last `history[]` entry is `fixed_after_approval`, its `ci_status` descr
 
 ## Additional section: `SCOPE_SPLIT_RECOMMENDED` only
 
-When the terminal status is `SCOPE_SPLIT_RECOMMENDED`, the needs-attention body's lead sentence is "This PR was paused to split its changes into smaller PRs (\<new_loc_total\> new LOC, configured threshold \<threshold\>)."
+When the terminal status is `SCOPE_SPLIT_RECOMMENDED`, the needs-attention body's lead sentence is "this pr was paused to split its changes into smaller prs (\<new_loc_total\> new LOC, configured threshold \<threshold\>)."
 
-Replace the findings sections with the body in `templates/summary_split_addendum.md`. Replace Outstanding blockers, CI status, Iterations completed, Suggestions, Deferred, and Nits.
+Replace the findings sections with the body in `templates/summary_split_addendum.md`. Replace the outstanding blockers, ci status, iterations completed, suggestions, deferred and nits sections.
 
 If the agent returned `verdict: "atomic"` the loop never reaches this status (it continues to Step 4 instead), so this section never renders for atomic verdicts.
 
 ## Rules
 
-- Headings and prose are neutral: no "this loop did X", no "the agent concluded Y".
-- Omit empty sections entirely (no "Deferred: none").
+- Prose is neutral: no "this loop did X", no "the agent concluded Y". No headings, bold labels or em dashes. Sentence starts are lowercase, except identifiers, file paths, check names, proper nouns and acronyms other than `pr` and `ci`.
+- Omit empty sections entirely (no "deferred: none").
 - Keep under ~60 lines. Link to the PR diff or file lines for anything that needs depth.
 - Do not list reviewer persona names as sources. Aggregate findings by file/line, not by reviewer.
 - Never name subagent models/tiers in the posted comment; model routing is local-only (see the local terminal output section above).
-- a **Reviewer comments** section renders each root's latest successful disposition from `comment_ledger`, plus a brief acknowledgement of issue/review-level comments from the reviewed `human_comments` snapshot. omit the section when there were no reviewer comments. reply, ledger, and baseline mechanics: [`comment-handling.md`](comment-handling.md).
+- a reviewer comments section renders each root's latest successful disposition from `comment_ledger`, plus a brief acknowledgement of issue/review-level comments from the reviewed `human_comments` snapshot. omit the section when there were no reviewer comments. reply, ledger, and baseline mechanics: [`comment-handling.md`](comment-handling.md).

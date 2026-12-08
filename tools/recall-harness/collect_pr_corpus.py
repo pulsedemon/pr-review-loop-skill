@@ -242,7 +242,9 @@ def list_merged_prs(owner: str, repo: str, merged_since: str) -> list[int]:
         raise FetchResponseError(f"invalid merged PR listing: {error}") from error
 
 
-_PROMOTION_SUFFIX = r"(?:\s+\u2014\s+Promoted from suggestion.*)?$"
+_PROMOTION_SUFFIX = (
+    r"(?:\s+\u2014\s+Promoted from suggestion.*|\s+\(promoted from suggestion[^)]*\))?$"
+)
 
 # optional backticks keep both summary-renderer formats anchored.
 _BULLET_ANCHORED_EMDASH = re.compile(
@@ -271,29 +273,34 @@ _BULLET_ANCHORED_COLON_BARE = re.compile(
 _BULLET_UNANCHORED = re.compile(r"^-\s+(?P<summary>.+?)$")
 
 # Loop summary templates (templates/summary_ready.md, summary_needs_attention.md)
-# emit per-iteration scaffolding bullets like `- Iteration 1: <what was fixed>`.
+# emit per-iteration scaffolding bullets like `- iteration 1: <what was fixed>`
+# (`- Iteration 1:` in summaries posted before the lowercase voice).
 # Those are not findings; capturing them inflates loop_findings_unanchored and
 # wastes labeling effort. Skip any bullet whose body starts with that prefix.
-_ITERATION_TEMPLATE_BULLET = re.compile(r"^Iteration\s+\d+:")
+_ITERATION_TEMPLATE_BULLET = re.compile(r"^Iteration\s+\d+:", re.IGNORECASE)
 
-# The summary templates emit a `**Reviewer comments:**` section holding one bullet per
-# external reviewer comment, recording how the loop responded (`addressed:` / `deferred:`).
+# The summary templates emit a reviewer comments section holding one bullet per
+# external reviewer comment, recording how the loop responded (`addressed` / `deferred`).
 # Those are dispositions, not panel findings: ingesting them pairs a bot's comment with the
 # loop's acknowledgement of that same comment. Matched on non-bullet lines only, because
-# bullet bodies can contain inline bold without introducing a new section.
+# bullet bodies can contain inline bold without introducing a new section. The section
+# opens with `**Reviewer comments:**` in older summaries and a plain `reviewer comments:`
+# line in current ones; any other label line ends it.
 _SECTION_HEADER = re.compile(r"^\*\*(?P<title>.+?):?\*\*")
+_SECTION_LABEL = re.compile(r"^(?P<title>[^-> *].*?):$")
 _REVIEWER_COMMENTS_SECTION = "reviewer comments"
 
 
 def parse_summary_bullets(body: str) -> tuple[list[dict], list[dict]]:
     """Parse the loop's summary comment body into anchored and unanchored bullets.
 
-    Anchored bullets follow `- file:line \u2014 summary [\u2014 Promoted from ...]`. The
-    promotion suffix is stripped from the summary used for matching.
+    Anchored bullets follow `- file:line \u2014 summary [\u2014 Promoted from ...]` or
+    ``- `file:line`: summary [(promoted from ...)]``. The promotion suffix is stripped
+    from the summary used for matching.
     Unanchored bullets are any other `- ...` line, except the loop's own
-    `- Iteration N: ...` template scaffolding which is dropped. Bullets under a
-    `**Reviewer comments:**` header are dropped too; see _SECTION_HEADER. Bullets
-    only counted when the SUMMARY_MARKER is present in body."""
+    `- iteration N: ...` template scaffolding which is dropped. Bullets under a
+    `**Reviewer comments:**` or `reviewer comments:` label are dropped too; see
+    _SECTION_HEADER. Bullets only count when the SUMMARY_MARKER is present in body."""
     if SUMMARY_MARKER not in body:
         return [], []
     anchored: list[dict] = []
@@ -302,7 +309,7 @@ def parse_summary_bullets(body: str) -> tuple[list[dict], list[dict]]:
     for raw_line in body.splitlines():
         line = raw_line.rstrip()
         if not line.startswith("- "):
-            header = _SECTION_HEADER.match(line)
+            header = _SECTION_HEADER.match(line) or _SECTION_LABEL.match(line)
             if header:
                 in_reviewer_comments = (
                     header.group("title").strip().lower() == _REVIEWER_COMMENTS_SECTION

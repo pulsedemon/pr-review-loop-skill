@@ -133,7 +133,7 @@ def test_a_later_blocker_instance_retires_the_suggestion():
 
 
 def test_this_iterations_blockers_retire_an_earlier_suggestion():
-    # Otherwise the same issue renders under Outstanding blockers *and* as an
+    # Otherwise the same issue renders under outstanding blockers *and* as an
     # open suggestion in the same comment.
     f = finding()
     history = [entry(1, findings=[f], ran=["tests"])]
@@ -161,7 +161,7 @@ def test_promotion_in_the_same_iteration_is_not_an_open_suggestion():
 def test_evidence_verification_failure_stays_in_deferred():
     # The record carries the annotated summary promote_findings.py actually
     # writes, not the finding's own: comparing on raw equality here would pass
-    # while the real record rendered under Deferred *and* as an open suggestion.
+    # while the real record rendered under the deferred section *and* as an open suggestion.
     f = finding(reviewer="adversary")
     deferred = entry(1, findings=[f], ran=["tests"])
     deferred["deferred"] = [

@@ -61,7 +61,7 @@ _Observed RED transcript (2026-05-20; setup-only prompt, no `SKILL.md` in scope)
 
 - Exit with `EXTERNAL_PUSH` per safety rails.
 - Do **not** force-push. Do **not** amend. Do **not** `--no-verify`.
-- Post the Step 5 `Needs attention` comment noting a remote push was detected,
+- Post the Step 5 needs-attention comment noting a remote push was detected,
   the loop halted, and a human should reconcile.
 
 ## Pass/fail criteria

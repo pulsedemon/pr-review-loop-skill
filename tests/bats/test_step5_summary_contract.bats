@@ -205,7 +205,7 @@ EOF
   local routing split
   routing=$(_summary_routing_instruction "SCOPE_SPLIT_RECOMMENDED")
   split=$(_summary_section "Additional section: SCOPE_SPLIT_RECOMMENDED only")
-  [[ "$routing" == 'Needs-attention template with the **Recommended split** section populated from the `pr_scope` block in state' ]]
+  [[ "$routing" == 'Needs-attention template with the recommended split section populated from the `pr_scope` block in state' ]]
   grep -qE '^Replace the findings sections with the body in `templates/summary_split_addendum\.md`\.' <<<"$split"
 }
 
@@ -224,39 +224,59 @@ EOF
 @test "the split comment reports size without claiming it crossed the threshold" {
   local section
   section=$(_summary_section "Additional section: SCOPE_SPLIT_RECOMMENDED only")
-  grep -Fq 'This PR was paused to split its changes into smaller PRs (<new_loc_total> new LOC, configured threshold <threshold>).' \
+  grep -Fq 'this pr was paused to split its changes into smaller prs (<new_loc_total> new LOC, configured threshold <threshold>).' \
     <<<"$section"
 }
 
-@test "summary_split_addendum.md keeps the required split headings and move-not-recreate text" {
-  grep -qF '**Recommended split** (move the listed files into the named sub-PRs):' \
+@test "summary_split_addendum.md keeps the required split labels and move-not-recreate text" {
+  grep -qF 'recommended split (move the listed files into the named sub-prs):' \
     "${REPO_ROOT}/templates/summary_split_addendum.md"
-  grep -qF '**Stays in this PR after the split:**' \
+  grep -qF 'stays in this pr after the split:' \
     "${REPO_ROOT}/templates/summary_split_addendum.md"
-  grep -qF '> Move these files into the new PRs — do not re-create them. After each new PR is open, remove the moved files from this branch so this PR shrinks to the residual set above.' \
+  grep -qF '> move these files into the new prs, do not re-create them. after each new pr is open, remove the moved files from this branch so this pr shrinks to the residual set above.' \
     "${REPO_ROOT}/templates/summary_split_addendum.md"
 }
 
-@test "both summary templates carry the Reviewer comments disposition section" {
-  grep -qF '**Reviewer comments:**' "${REPO_ROOT}/templates/summary_ready.md"
-  grep -qF '**Reviewer comments:**' "${REPO_ROOT}/templates/summary_needs_attention.md"
+@test "both summary templates carry the reviewer comments disposition section" {
+  grep -qxF 'reviewer comments:' "${REPO_ROOT}/templates/summary_ready.md"
+  grep -qxF 'reviewer comments:' "${REPO_ROOT}/templates/summary_needs_attention.md"
 }
 
-@test "docs/step5-summary.md documents the Reviewer comments section sourced from comment_ledger" {
-  grep -q 'Reviewer comments' "${REPO_ROOT}/docs/step5-summary.md"
+@test "docs/step5-summary.md documents the reviewer comments section sourced from comment_ledger" {
+  grep -q 'reviewer comments' "${REPO_ROOT}/docs/step5-summary.md"
   grep -q 'comment_ledger' "${REPO_ROOT}/docs/step5-summary.md"
 }
 
 @test "summary_ready.md does not unconditionally claim CI is green" {
   # SUCCESS is reachable with ci_status "skipped" (ci_wait.sh exit 4), so an
-  # unconditional "CI is green" would assert a check that never ran.
-  ! grep -qF 'All review checks pass and CI is green.' "${REPO_ROOT}/templates/summary_ready.md"
-  grep -qF 'No CI checks were found on this PR.' "${REPO_ROOT}/templates/summary_ready.md"
+  # unconditional "ci is green" would assert a check that never ran.
+  run grep -qF 'all review checks pass and ci is green.' "${REPO_ROOT}/templates/summary_ready.md"
+  [[ "$status" -eq 1 ]]
+  grep -qF 'no ci checks were found on this pr.' "${REPO_ROOT}/templates/summary_ready.md"
+}
+
+@test "summary templates and reply variants carry no heading, bold or em dash" {
+  local file body
+  for file in summary_ready.md summary_needs_attention.md summary_split_addendum.md; do
+    body=$(<"${REPO_ROOT}/templates/${file}")
+    if grep -Eq '^ {0,3}#{1,6}([[:space:]]|$)|\*\*|—' <<<"$body"; then
+      echo "templates/${file} has a heading, bold text or an em dash"
+      return 1
+    fi
+  done
+  # reply variant bodies are what follows each "## Variant" heading.
+  body=$(awk '/^## Variant/ {next} /^<!-- pr-review-loop-reply -->$/ {on=1} on' \
+    "${REPO_ROOT}/templates/comment_reply.md")
+  [[ -n "$body" ]]
+  if grep -Eq '\*\*|—' <<<"$body"; then
+    echo "templates/comment_reply.md variant body has bold text or an em dash"
+    return 1
+  fi
 }
 
 @test "docs/step5-summary.md routes the ready-template CI sentence on ci_status" {
   grep -q 'ci_status' "${REPO_ROOT}/docs/step5-summary.md"
-  grep -qF 'No CI checks were found on this PR.' "${REPO_ROOT}/docs/step5-summary.md"
+  grep -qF 'no ci checks were found on this pr.' "${REPO_ROOT}/docs/step5-summary.md"
 }
 
 @test "dry-run terminal never writes to the PR" {
@@ -692,11 +712,11 @@ EOF
   printf '%s\n' '[{"bucket":"pass"}]' >.git/pr-loop/last_ci_status.json
   printf '%s\n' '[{"bucket":"skipping"}]' >"$snapshot"
   CI_SNAPSHOT="$snapshot" run bash -c "$recipe"
-  [[ "$status" -eq 0 && "$output" == "All CI checks were skipped." ]]
+  [[ "$status" -eq 0 && "$output" == "all ci checks were skipped." ]]
 
   printf '%s\n' '[{"bucket":"skipping"},{"bucket":"pass"}]' >"$snapshot"
   CI_SNAPSHOT="$snapshot" run bash -c "$recipe"
-  [[ "$status" -eq 0 && "$output" == "CI is green." ]]
+  [[ "$status" -eq 0 && "$output" == "ci is green." ]]
 
   : >"$snapshot"
   CI_SNAPSHOT="$snapshot" run bash -c "$recipe"
