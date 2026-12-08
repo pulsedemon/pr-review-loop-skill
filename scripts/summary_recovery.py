@@ -332,7 +332,7 @@ def observe_pr_refs(target: Target) -> dict[str, Any]:
 
 
 def approval_change(
-    target: Target, state: dict[str, Any], body: str, allow_draft: bool
+    target: Target, state: dict[str, Any], reviewed_head: str, body: str, allow_draft: bool
 ) -> str | None:
     """Return why fresh evidence no longer admits this approval body, or None.
 
@@ -341,8 +341,7 @@ def approval_change(
     before choosing a terminal status. An unusable CI rollup and other failed GitHub or checkout
     reads raise SummaryError. An unreadable reviewer schema raises StateValidationError.
     """
-    entry = state["history"][-1]
-    result = observe_recovery(target, state, entry["head_sha_before"], allow_draft, final=True)
+    result = observe_recovery(target, state, reviewed_head, allow_draft, final=True)
     if result.action != "resume":
         return result.reason or "CI remains unsettled"
     if with_ci_sentence(body, cast(str, result.ci)) != body:

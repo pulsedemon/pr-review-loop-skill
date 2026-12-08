@@ -30,6 +30,7 @@ from pr_loop_state import (
     load_state,
     panel_history,
     resume_decision,
+    reviewed_head,
 )
 from pr_scope_step import _main as scope_main
 from referencing import Registry
@@ -2831,3 +2832,87 @@ def test_stale_history_append_leaves_replacement_unchanged(
     monkeypatch.setenv("LOOP_ITERATION", "1")
     assert _main(args) == 0
     assert json.loads(path.read_text())["iteration"] == 2
+
+
+_REQUIRED_FIX = {
+    "file": "src/a.py",
+    "line": 10,
+    "summary": "typo in a comment",
+    "fixed_from": "nit",
+}
+_PROMOTED_SUGGESTION = {
+    "reviewer": "tests",
+    "scope": "in_scope",
+    "severity": "suggestion",
+    "file": "src/a.py",
+    "line": 30,
+    "summary": "retry loop never stops",
+}
+
+
+def _required_fix_entry(**updates: object) -> dict[str, object]:
+    fixed_nit = {**_REQUIRED_FIX, "reviewer": "comments", "scope": "in_scope", "severity": "nit"}
+    defaults = {
+        "fixed_after_approval": True,
+        "ci_status": "success",
+        "addressed": [_REQUIRED_FIX],
+        "findings": [fixed_nit],
+    }
+    return make_history_entry(**{**defaults, **updates})
+
+
+def test_append_marks_an_approved_iteration_that_committed_only_required_fixes() -> None:
+    updated = append_history_entry(
+        state={"status": "running", "iteration": 0, "history": []}, entry=_required_fix_entry()
+    )
+
+    assert updated["history"][0]["fixed_after_approval"] is True
+    assert reviewed_head(updated["history"][0]) == "def456"
+
+
+@pytest.mark.parametrize(
+    ("updates", "diagnostic"),
+    [
+        ({"head_sha_after": "abc123"}, "requires a fix commit"),
+        ({"ci_status": "failure", "ci_failed_checks": ["build"]}, "CI that passed"),
+        ({"addressed": ["local validation skipped: no recognized stack"]}, "fixed_from"),
+        (
+            {
+                "findings": [
+                    {
+                        "reviewer": "tests",
+                        "scope": "in_scope",
+                        "severity": "blocker",
+                        "summary": "blank input",
+                    }
+                ]
+            },
+            "fixed a blocker",
+        ),
+        (
+            {
+                "findings": [_PROMOTED_SUGGESTION],
+                "addressed": [
+                    _REQUIRED_FIX,
+                    {
+                        **{k: _PROMOTED_SUGGESTION[k] for k in ("file", "line", "summary")},
+                        "promoted_by": "adversary",
+                        "promoted_from": "suggestion",
+                        "source_reviewers": ["tests", "adversary"],
+                        "promotion_reason": "adversary_endorsed",
+                    },
+                ],
+            },
+            "fixed a blocker",
+        ),
+    ],
+)
+def test_append_refuses_the_required_fix_marker_on_other_iterations(updates, diagnostic) -> None:
+    state = {"status": "running", "iteration": 0, "history": []}
+    with pytest.raises(StateValidationError, match=diagnostic):
+        append_history_entry(state=state, entry=_required_fix_entry(**updates))
+    assert state == {"status": "running", "iteration": 0, "history": []}
+
+
+def test_reviewed_head_is_the_approved_head_without_the_marker() -> None:
+    assert reviewed_head(make_history_entry()) == "abc123"

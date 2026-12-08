@@ -36,6 +36,7 @@ from pr_loop_state import (
     iteration_committed,
     load_selected_state,
     promotion_sources,
+    reviewed_head,
     valid_panel_reviewers,
     validate_comment_ledger,
     validate_persisted_findings,
@@ -166,12 +167,8 @@ def _review_completion_reason(state: dict) -> str | None:
         or entry["iteration"] != state.get("iteration")
     ):
         return "missing current review record"
-    head_sha_before = entry.get("head_sha_before")
-    if (
-        not isinstance(head_sha_before, str)
-        or not head_sha_before.strip()
-        or iteration_committed(entry)
-    ):
+    head = reviewed_head(entry)
+    if not isinstance(head, str) or not head.strip() or head != entry.get("head_sha_after"):
         return "current head requires review"
 
     completed = entry.get("reviewers_completed")
@@ -211,8 +208,8 @@ def _completion(data: dict, state: dict) -> dict:
     if reason is not None:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": reason}
     entry = state["history"][-1]
-    reviewed_head = entry["head_sha_before"]
-    if data["current_head"] != reviewed_head or data["remote_head"] != reviewed_head:
+    head = reviewed_head(entry)
+    if data["current_head"] != head or data["remote_head"] != head:
         return {"terminal_status": "EXTERNAL_PUSH", "reason": "head changed after review"}
     if "review_base" not in entry:
         return {"terminal_status": "REVIEW_INCOMPLETE", "reason": "missing reviewed PR base"}

@@ -22,7 +22,13 @@ from uuid import uuid4
 
 from append_metric import append_record
 from comment_context import comment_projection, disposition_roots, reviewed_comments
-from finding_contract import classification_error, finding_key, owners, source_reviewers_error
+from finding_contract import (
+    classification_error,
+    finding_key,
+    is_open_blocker,
+    owners,
+    source_reviewers_error,
+)
 from jsonschema import Draft202012Validator
 from jsonschema import exceptions as schema_errors
 from referencing.exceptions import Unresolvable
@@ -272,11 +278,11 @@ def _validate_summary_body(body: str, status: str) -> None:
 
 
 def _validate_reviewed_base(state: dict[str, Any]) -> None:
-    reviewed_head = _resume_head(state, _validated_iteration(state, require_present=True))
+    final_head = _resume_head(state, _validated_iteration(state, require_present=True))
     if not state["history"]:
         raise StateValidationError("approval publication requires a completed review")
     entry = state["history"][-1]
-    if entry.get("head_sha_before") != reviewed_head:
+    if reviewed_head(entry) != final_head:
         raise StateValidationError("approval publication requires a review of the final head")
     if "review_base" not in entry:
         raise StateValidationError("approval publication requires a reviewed base")
@@ -806,6 +812,29 @@ def _validate_heads(entry: dict[str, Any]) -> None:
             raise StateValidationError(f"{field} must be a non-empty string")
 
 
+def _validate_fixed_after_approval(entry: dict[str, Any]) -> None:
+    validate_history_field(
+        "fixed_after_approval", entry["fixed_after_approval"], "fixed_after_approval"
+    )
+    if not iteration_committed(entry):
+        raise StateValidationError("fixed_after_approval requires a fix commit")
+    if entry["ci_status"] not in ("success", "skipped"):
+        raise StateValidationError(
+            "fixed_after_approval requires CI that passed or found no checks"
+        )
+    if not any(
+        isinstance(record, dict) and "fixed_from" in record for record in entry.get("addressed", [])
+    ):
+        raise StateValidationError("fixed_after_approval requires a fixed_from record")
+    promoted = promotion_sources(entry)
+    if promoted is None:
+        raise StateValidationError("fixed_after_approval requires readable promotion provenance")
+    if any(is_open_blocker(finding, promoted) for finding in entry["findings"]):
+        raise StateValidationError(
+            "fixed_after_approval cannot mark an iteration that fixed a blocker"
+        )
+
+
 def append_history_entry(
     *,
     state: dict[str, Any],
@@ -850,6 +879,8 @@ def append_history_entry(
             _validate_new_history_field(field, entry[field])
     if "reviewers_completed" in entry and not valid_panel_reviewers(entry["reviewers_completed"]):
         raise StateValidationError("reviewers_completed must contain unique panel names")
+    if "fixed_after_approval" in entry:
+        _validate_fixed_after_approval(entry)
 
     if has_reviewed_comments:
         current_comments = comment_projection(entry["human_comments"])
@@ -997,6 +1028,13 @@ def _fixed_item(
 def iteration_committed(entry: dict[str, Any]) -> bool:
     """True when the iteration committed; the no-commit paths record equal head SHAs."""
     return entry.get("head_sha_before") != entry.get("head_sha_after")
+
+
+def reviewed_head(entry: dict[str, Any]) -> Any:
+    """The head this entry approved: a required-fix commit after approval counts as reviewed."""
+    return entry.get(
+        "head_sha_after" if entry.get("fixed_after_approval") is True else "head_sha_before"
+    )
 
 
 def panel_history(state: dict[str, Any]) -> dict[str, list[Any]]:
@@ -1757,7 +1795,9 @@ def _publish_pending(path: str, state: dict[str, Any], allow_draft: bool) -> Non
     actor = authenticated_user()
     comment = find_summary(target, actor)
     if publication["status"] == "SUCCESS":
-        change = approval_change(target, state, body, allow_draft)
+        change = approval_change(
+            target, state, reviewed_head(state["history"][-1]), body, allow_draft
+        )
         if change is not None:
             raise SummaryNeedsRecovery(state, change)
     elif "replacement" in pending:

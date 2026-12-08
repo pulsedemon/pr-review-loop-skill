@@ -344,3 +344,30 @@ def test_reviewer_cli_rejects_a_schema_that_makes_finding_summary_optional(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "schema must require 'summary'" in captured.err
+
+
+def _fixed_after_approval(*, marked=True):
+    state = reviewed_state()
+    entry = state["history"][0]
+    entry["head_sha_before"] = "approved-head"
+    if marked:
+        entry["fixed_after_approval"] = True
+    return state
+
+
+def test_a_required_fix_commit_after_approval_can_finish():
+    result = decide(completion_request(), _fixed_after_approval())
+    assert result["terminal_status"] is None
+    assert result["continue_full_panel"] is False
+
+
+def test_a_required_fix_commit_must_still_be_the_observed_head():
+    request = completion_request()
+    request["current_head"] = request["remote_head"] = "approved-head"
+    assert decide(request, _fixed_after_approval())["terminal_status"] == "EXTERNAL_PUSH"
+
+
+def test_an_unmarked_commit_still_requires_review():
+    state = _fixed_after_approval(marked=False)
+    assert _review_completion_reason(state) == "current head requires review"
+    assert decide(completion_request(), state)["terminal_status"] == "REVIEW_INCOMPLETE"

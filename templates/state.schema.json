@@ -318,6 +318,10 @@
             "const": true,
             "description": "Written by append-history after validating the findings array. Absent in legacy state, where an empty approval could omit the collected findings."
           },
+          "fixed_after_approval": {
+            "const": true,
+            "description": "This iteration approved its head with no blockers, then committed only required fixes (SKILL.md §4e) and ended the loop without another review, so head_sha_after counts as reviewed. See docs/ci-conversion.md."
+          },
           "findings": {
             "type": "array",
             "items": {
