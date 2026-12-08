@@ -231,7 +231,7 @@ fi
 
 Body lives in `templates/summary_needs_attention.md`. Render verbatim, substituting the lead sentence, blocker bullets, CI status, iteration count, deferred bullets, and the suggestion and nit bullets from the open sets above.
 
-For `EXTERNAL_PUSH`, the lead sentence states the verified outcome from the producer's diagnostic and claims no mismatch outside the recorded causes. A `safe_push.sh` exit recorded as `local_head` gates only the unpushed commit, so its lead reports the remote state as observed at the time. A replacement says only that the checkout or PR head no longer matches the reviewed state.
+For `EXTERNAL_PUSH`, the lead sentence states the verified outcome from the producer's diagnostic and claims no mismatch outside the recorded causes. A `safe_push.sh` exit recorded as `local_head` gates only the unpushed commit, so its lead reports the remote state as observed at the time. A replacement claims only the mismatch its `reason` names: a cleared-cause or checkout replacement says the checkout or PR head no longer matches the reviewed state, and a base replacement says the PR base moved off the reviewed base.
 
 For `TESTS_REGRESSED`, use the lead sentence to identify the discarded edit. Under outstanding blockers, keep the original unresolved finding and list each local check that still failed or did not run, with a sanitized explanation. Keep raw validator output local. Keep remote CI in the CI status field. Exclude reverted fixes from addressed items.
 

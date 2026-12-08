@@ -17,6 +17,7 @@ from state_errors import StateSchemaError
 from summary_comment import SummaryError, Target, github_json, held_stop_signals
 
 EXTERNAL_PUSH_CAUSES = ("branch", "local_head", "remote_head", "dirty_tree")
+_BRANCH, _LOCAL_HEAD, _REMOTE_HEAD, _DIRTY_TREE = EXTERNAL_PUSH_CAUSES
 _PROTECTED_BRANCHES = {"main", "master", "develop", "release", "prod", "production"}
 _CI_SENTENCES = {
     "pass": "CI is green.",
@@ -243,18 +244,18 @@ def _origin_matches(target: Target) -> bool:
 def _mismatches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: str) -> Iterator[str]:
     """yield each external push cause that holds, lazily, so a match check stops at the first."""
     if not _local_git("branch", "--show-current") == state["head_branch"] == pr["headRefName"]:
-        yield "branch"
+        yield _BRANCH
     if _local_git("rev-parse", "HEAD") != reviewed_head:
-        yield "local_head"
+        yield _LOCAL_HEAD
     if pr["headRefOid"] != reviewed_head:
-        yield "remote_head"
+        yield _REMOTE_HEAD
     if _local_git("status", "--porcelain", "--untracked-files=all"):
-        yield "dirty_tree"
+        yield _DIRTY_TREE
 
 
 def head_causes(expected: str, *, current_head: str, remote_head: str) -> list[str]:
     """name which of the local and remote heads moved off `expected`."""
-    moved = {"local_head": current_head, "remote_head": remote_head}
+    moved = {_LOCAL_HEAD: current_head, _REMOTE_HEAD: remote_head}
     return [cause for cause, head in moved.items() if head != expected]
 
 

@@ -1734,6 +1734,15 @@ def restore_remote_after_a_loop_commit(checkout):
             ),
             restore_remote_after_a_loop_commit,
         ),
+        # the user returns to the reviewed branch, leaving work in the tree.
+        (
+            "branch",
+            lambda checkout: (
+                (checkout.repo / "untracked").write_text("user work"),
+                checkout.git("switch", "-q", "-c", "elsewhere"),
+            ),
+            lambda checkout: checkout.git("switch", "-q", "topic"),
+        ),
     ],
 )
 def test_a_cleared_cause_renders_again_while_another_mismatch_remains(
