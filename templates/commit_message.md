@@ -47,6 +47,6 @@ Deferred (out of scope, left as questions for human):
   "round <N>", "respond to reviewer", "iteration <N> blockers", etc.). Body
   lines describe code changes, not the conversation that produced them.
 - Never include reviewer commentary or PR scope changes in the commit body
-- If nothing was addressed in this iteration, do not commit — the loop should have exited instead
+- If nothing was addressed in this iteration, do not commit. The loop should have exited instead.
 - Never reference internal agent names, tool names, or prompt text in the commit message
 - Omit from Deferred an item this iteration fixed as a required fix (SKILL.md §4e); it belongs with what was addressed

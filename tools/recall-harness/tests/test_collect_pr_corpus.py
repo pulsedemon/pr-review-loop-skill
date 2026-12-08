@@ -245,6 +245,18 @@ def test_parse_summary_bullets_promotion_provenance_suffix_stripped():
     assert anchored[0]["summary"] == "missing audit log on login"
 
 
+def test_parse_summary_bullets_new_shape_promotion_parenthetical_stripped():
+    body = (
+        "<!-- pr-review-loop-summary -->\n"
+        "- `src/auth.ts:42`: missing audit log on login"
+        " (promoted from suggestion, agreed by 2 personas)\n"
+    )
+    anchored, _ = parse_summary_bullets(body)
+    assert anchored == [
+        {"file": "src/auth.ts", "line": 42, "summary": "missing audit log on login"}
+    ]
+
+
 def test_parse_summary_bullets_no_marker_returns_empty():
     body = "Just some prose with no marker.\n- src/a.ts:1 — text\n"
     anchored, unanchored = parse_summary_bullets(body)
@@ -347,6 +359,30 @@ def test_parse_summary_bullets_excludes_reviewer_comments_section():
     assert unanchored == []
 
 
+def test_parse_summary_bullets_lowercase_iteration_bullet_is_scaffolding():
+    body = (
+        "<!-- pr-review-loop-summary -->\n"
+        "reviewed across 1 iteration(s):\n\n"
+        "- iteration 1: one blocker fixed\n"
+    )
+    assert parse_summary_bullets(body) == ([], [])
+
+
+def test_parse_summary_bullets_plain_reviewer_comments_label_excludes_its_bullets():
+    body = (
+        "<!-- pr-review-loop-summary -->\n"
+        "reviewer comments:\n\n"
+        "- `scripts/reply.sh:65`: addressed, parse failures now log a breadcrumb\n\n"
+        "deferred, left as questions for the author:\n\n"
+        "- `src/auth.ts:42`: consider extracting validator helper\n"
+    )
+    anchored, unanchored = parse_summary_bullets(body)
+    assert anchored == [
+        {"file": "src/auth.ts", "line": 42, "summary": "consider extracting validator helper"}
+    ]
+    assert unanchored == []
+
+
 def test_parse_summary_bullets_inline_bold_bullet_does_not_shift_section():
     """Iteration bullets render as `- **Iteration 1** — Panel: ...`. A section-header
     match anchored on `**` must not treat a bullet body as a header, or every finding
@@ -391,7 +427,7 @@ def test_parse_summary_bullets_keeps_deferred_wording_outside_reviewer_section()
 @pytest.mark.parametrize("template", ["summary_ready.md", "summary_needs_attention.md"])
 def test_parse_summary_bullets_reads_the_loop_templates(template):
     body = (Path(__file__).resolve().parents[3] / "templates" / template).read_text()
-    placeholder = "<file:line> \u2014 <summary>"
+    placeholder = "`<file:line>`: <summary>"
     expected = [{"summary": placeholder}] * body.count("\n- " + placeholder)
     assert expected
     assert parse_summary_bullets(body) == ([], expected)

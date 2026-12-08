@@ -4,7 +4,7 @@
 #
 # Two halves have to hold together, and each fails silently on its own:
 #
-#   1. Both summary templates carry a Suggestions section. `partition()` routes
+#   1. Both summary templates carry a suggestions section. `partition()` routes
 #      an in-scope, unpromoted suggestion to `suggestions[]` and
 #      `pr_loop_state.py` counts it in `n_suggestions`; with no section it is
 #      counted and then never shown — the same gap the nit tier hit in #115.
@@ -14,7 +14,7 @@
 #      skipped is persisted in history[] and never revisited.
 #
 # Mutation checks these would catch:
-#   - drop the Suggestions block from either template -> that template's case
+#   - drop the suggestions block from either template -> that template's case
 #   - drop the script from SKILL.md Step 5 -> the wiring case (the doc alone
 #     does not make the host run it)
 #   - render only the last iteration's partitions -> the behavioral case
@@ -38,7 +38,7 @@ setup() {
 @test "both summary templates render a suggestions section" {
   local tpl
   for tpl in summary_ready.md summary_needs_attention.md; do
-    grep -qi '^\*\*Suggestions' "${REPO_ROOT}/templates/${tpl}" || {
+    grep -q '^suggestions, in scope and not blocking:$' "${REPO_ROOT}/templates/${tpl}" || {
       echo "templates/${tpl} has no suggestions block"
       echo "  — an in-scope suggestion is partitioned into suggestions[] and"
       echo "    counted in n_suggestions, then silently dropped from the summary"

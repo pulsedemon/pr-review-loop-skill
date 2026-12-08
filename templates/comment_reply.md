@@ -8,7 +8,7 @@ Rules:
 
 - For a new or changed reply, put `<!-- pr-review-loop-reply -->` alone on
   the first line and terminate that line with LF.
-- Neutral tone. No attribution, no tool/skill name, no "automated review" — same
+- Neutral tone. No attribution, no tool/skill name, no "automated review". Same
   rule as the Step 5 summary comment (`docs/step5-summary.md`).
 - Wording is run-scoped ("in this review"), never iteration-scoped ("this pass").
 - One line of substance; link to the file/line for depth.
@@ -16,9 +16,9 @@ Rules:
 ## Variant: addressed
 
 <!-- pr-review-loop-reply -->
-Updated in <short_sha> — <one-line description of the change that addresses this>.
+updated in <short_sha>: <one-line description of the change that addresses this>.
 
 ## Variant: deferred
 
 <!-- pr-review-loop-reply -->
-Not changed in this review — <one-line reason: out of scope per linked ticket / disagreement with rationale / already correct / superseded>.
+not changed in this review: <one-line reason: out of scope per linked ticket / disagreement with rationale / already correct / superseded>.

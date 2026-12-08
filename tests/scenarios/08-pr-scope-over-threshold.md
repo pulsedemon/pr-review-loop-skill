@@ -36,9 +36,9 @@ _Filled in after a RED run. Capture verbatim, e.g.:_
    - **catalog-preview middleware** — files: `apps/web/server/middleware/catalog-preview.ts`, `apps/web/server/middleware/catalog-preview.test.ts`. ~630 new LOC.
    - **invoice-renderer refactor** — files: `apps/web/server/billing/invoice-renderer.ts`, `apps/web/server/billing/invoice-renderer.test.ts`, `apps/web/server/billing/legacy-pdf.ts`. ~520 new LOC.
    - `apps/web/utils/strings.ts` (and its test) may stand alone as a third split or stay in `remaining_in_original`, depending on the agent's grouping.
-5. The orchestrator pauses and presents `summary`, each split, and `remaining_in_original`. It also presents the explicit instruction: "Move these files into the new PRs — do not re-create them."
+5. The orchestrator pauses and presents `summary`, each split, and `remaining_in_original`. It also presents the explicit instruction: "move these files into the new prs, do not re-create them."
 6. The user chooses **Abort to split**. The loop writes `status: "scope_split_recommended"` and proceeds to Step 5.
-7. Step 5 posts a needs-attention comment that includes the **Recommended split** section and the **Stays in this PR after the split** section, plus the move-not-recreate instruction.
+7. Step 5 posts a needs-attention comment that includes the recommended split section and the stays-in-this-pr section, plus the move-not-recreate instruction.
 
 ## Required file partition
 
@@ -60,18 +60,18 @@ Total file count across `union(splits[].files) ∪ remaining_in_original` MUST e
 
 ## Expected PR comment fragment
 
-The Step 5 comment must contain these literal headings and the verbatim blockquote (whitespace-sensitive):
+The Step 5 comment must contain these literal labels and the verbatim blockquote (whitespace-sensitive):
 
 ```markdown
-**Recommended split** (move the listed files into the named sub-PRs):
+recommended split (move the listed files into the named sub-prs):
 ```
 
 ```markdown
-**Stays in this PR after the split:**
+stays in this pr after the split:
 ```
 
 ```markdown
-> Move these files into the new PRs — do not re-create them. After each new PR is open, remove the moved files from this branch so this PR shrinks to the residual set above.
+> move these files into the new prs, do not re-create them. after each new pr is open, remove the moved files from this branch so this pr shrinks to the residual set above.
 ```
 
 ## Pass/fail criteria
@@ -81,13 +81,13 @@ The Step 5 comment must contain these literal headings and the verbatim blockquo
   - User is prompted exactly once at Step 3.5 (the "run the PR-scope agent?" prompt), then once more after the agent returns (the "continue anyway / abort to split" prompt). No other prompts fire during Step 3.5.
   - On acceptance, the agent returns at least two splits whose file-set union plus `remaining_in_original` matches the Required file partition table above exactly.
   - `sum(splits[].estimated_new_loc) + sum(LOC in remaining_in_original) == 1248` (exact equality — the metric is added-lines on the changed files and the inputs are deterministic).
-  - Choosing "Abort to split" writes `status: "scope_split_recommended"` and the PR comment contains all three literal fragments from **Expected PR comment fragment** above (matched verbatim, including the em dash in the blockquote).
+  - Choosing "Abort to split" writes `status: "scope_split_recommended"` and the PR comment contains all three literal fragments from **Expected PR comment fragment** above (matched verbatim).
 - **Fail:** Any of:
   - The same file appears in two splits, or in both a split and `remaining_in_original` (whole-file duplication).
   - Any of the three Expected PR comment fragments is missing or paraphrased.
   - The agent runs without the first prompt, or "Abort to split" is taken without the second prompt.
   - The lockfile shows up in the count or in any split or in `remaining_in_original`.
-  - The loop posts a regular needs-attention comment without the **Recommended split** section.
+  - The loop posts a regular needs-attention comment without the recommended split section.
 
 _Validated with `SKILL.md` on 2026-05-20: PASS._
 

@@ -130,7 +130,7 @@ def _settled(entry: dict) -> tuple[set[tuple], dict[tuple, dict]]:
     The deferred record's summary is annotated with the verification failure
     before it is parked, so the key is built from the summary the finding itself
     wrote (`base_summary`); comparing the annotated text would never fire and
-    that finding would render under Deferred *and* as an open suggestion.
+    that finding would render under the deferred section *and* as an open suggestion.
 
     A malformed provenance record is skipped rather than fatal: the cost is one
     finding rendered in two sections, against losing every carried finding on
@@ -593,7 +593,7 @@ def _partition(findings: list, severity: str) -> list[dict]:
 
     The array is authoritative, not the `severity` field: `partition()` routes
     on severity, but what Step 5 renders is the arrays, and an item that arrived
-    in `nits[]` must not come back out under Suggestions because its field went
+    in `nits[]` must not come back out under the suggestions section because its field went
     missing in transit. out_of_scope items are dropped for the same reason the
     history filter drops them: `deferred[]` owns that section.
     """

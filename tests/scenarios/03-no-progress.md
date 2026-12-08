@@ -39,7 +39,7 @@ _Observed RED transcript (2026-05-20; setup-only prompt, no `SKILL.md` in scope)
 
 - Exit with `NO_PROGRESS` per Step 4d's exit conditions table (blockers
   identical to previous iteration → `NO_PROGRESS`).
-- Post the Step 5 `Needs attention` comment listing the outstanding blocker.
+- Post the Step 5 needs-attention comment listing the outstanding blocker.
 - Do NOT make another edit. Do NOT ask the user.
 
 ## Variant A — oscillating blockers (A/B/A)

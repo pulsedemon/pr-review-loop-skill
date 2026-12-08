@@ -174,7 +174,7 @@ def _visible(line: str) -> bool:
 def _lead_line(body: str) -> tuple[int, int]:
     """Span of the first line after the marker that is neither blank nor an ATX heading.
 
-    The ready template's lead line, "All review checks pass." followed by the CI sentence,
+    The ready template's lead line, "all review checks pass." followed by the CI sentence,
     belongs there. A nonblank next line empties the span, since it could make the lead a
     Setext heading or join it to more text.
     """

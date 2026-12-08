@@ -212,7 +212,7 @@ _assert_nit_section() {
 @test "both summary templates render a nits section" {
   local tpl
   for tpl in summary_ready.md summary_needs_attention.md; do
-    grep -qi '^\*\*Nits' "${REPO_ROOT}/templates/${tpl}" || {
+    grep -q '^nits, in scope and not worth blocking on:$' "${REPO_ROOT}/templates/${tpl}" || {
       echo "templates/${tpl} has no nits block"
       echo "  an emitted nit is partitioned and counted in n_nits, then"
       echo "    silently dropped from the posted summary"

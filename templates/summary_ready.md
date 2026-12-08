@@ -1,29 +1,27 @@
 <!-- pr-review-loop-summary -->
-## Ready to merge
+all review checks pass. <ci is green. | all ci checks were skipped. | no ci checks were found on this pr.>
 
-All review checks pass. <CI is green. | All CI checks were skipped. | No CI checks were found on this PR.>
+reviewed across <N> iteration(s):
 
-**Reviewed across <N> iteration(s):**
+- iteration 1: <blockers found and how each was addressed; other findings by severity>
+- iteration 2: <...>
 
-- Iteration 1: <blockers found and how each was addressed; other findings by severity>
-- Iteration 2: <...>
+suggestions, in scope and not blocking:
 
-**Suggestions (in scope, not blocking):**
+- `<file:line>`: <summary>
+- `<file:line>`: <summary>
 
-- <file:line> — <summary>
-- <file:line> — <summary>
+deferred, left as questions for the author:
 
-**Deferred (left as questions for the author):**
+- `<file:line>`: <summary>
+- `<file:line>`: <summary>
 
-- <file:line> — <summary>
-- <file:line> — <summary>
+nits, in scope and not worth blocking on:
 
-**Nits (in scope, not worth blocking on):**
+- `<file:line>`: <summary>
+- `<file:line>`: <summary>
 
-- <file:line> — <summary>
-- <file:line> — <summary>
+reviewer comments:
 
-**Reviewer comments:**
-
-- <file:line> — addressed: <one-line>
-- <file:line> — deferred: <reason>
+- `<file:line>`: addressed, <one-line>
+- `<file:line>`: deferred, <reason>

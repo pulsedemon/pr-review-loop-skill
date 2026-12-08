@@ -762,7 +762,7 @@ def test_recovery_refreshes_only_the_ready_lead_line(checkout, lead):
 
 def test_the_ready_template_lead_satisfies_the_approval_check():
     template = (SCRIPTS.parent / "templates/summary_ready.md").read_text()
-    choices = re.search(r"<(CI is green\.[^>]*)>", template)
+    choices = re.search(r"<(ci is green\.[^>]*)>", template)
     assert choices is not None
     for sentence in choices[1].split(" | "):
         rendered = template.replace(choices[0], sentence)

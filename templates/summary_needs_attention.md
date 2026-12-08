@@ -1,32 +1,30 @@
 <!-- pr-review-loop-summary -->
-## Needs attention
-
 <one-sentence neutral description of what blocked completion, e.g.
-"The following blockers could not be resolved automatically." or
-"CI remains red after <N> iterations.">
+"the following blockers could not be resolved automatically." or
+"ci remains red after <N> iterations.">
 
-**Outstanding blockers:**
+outstanding blockers:
 
-- <file:line> — <summary>
-- <file:line> — <summary>
+- `<file:line>`: <summary>
+- `<file:line>`: <summary>
 
-**CI status:** <failing check names, "failing" or "indeterminate" when no check names are available, or "green" / "not run">
+ci status: <failing check names, "failing" or "indeterminate" when no check names are available, or "green" / "not run">
 
-**Iterations completed:** <N>
+iterations completed: <N>
 
-**Suggestions (in scope, not blocking):**
+suggestions, in scope and not blocking:
 
-- <file:line> — <summary>
+- `<file:line>`: <summary>
 
-**Deferred (left as questions for the author):**
+deferred, left as questions for the author:
 
-- <file:line> — <summary>
+- `<file:line>`: <summary>
 
-**Nits (in scope, not worth blocking on):**
+nits, in scope and not worth blocking on:
 
-- <file:line> — <summary>
+- `<file:line>`: <summary>
 
-**Reviewer comments:**
+reviewer comments:
 
-- <file:line> — addressed: <one-line>
-- <file:line> — deferred: <reason>
+- `<file:line>`: addressed, <one-line>
+- `<file:line>`: deferred, <reason>
