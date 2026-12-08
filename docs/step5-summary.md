@@ -36,6 +36,10 @@ admission still honors a scope abort that appeared during review.
 Pass `--allow-draft` on the initial publication when the invocation permits drafts.
 If the completion decision reports `base_changed: true`, pass `--base-changed`
 so recovery can distinguish a base mismatch from another `EXTERNAL_PUSH` cause.
+Any other `EXTERNAL_PUSH` summary needs `--cause` on its first publication,
+once for each cause its producer reported: an `External push cause:` line from
+`fetch_pr.sh` or `safe_push.sh`, a `causes` entry from the completion decision,
+or `dirty_tree` for the §3.6 working-tree guard. A replacement render takes none.
 
 ```bash
 LOOP_IDENTITY="$LOOP_IDENTITY" LOOP_ITERATION="$LOOP_ITERATION" \
@@ -48,8 +52,9 @@ The helper holds the state lock through selection validation, marker lookup,
 publication, completion and the metric append. After the marker lookup it
 checks an approval's reviewed refs, CI and feedback again. Every other summary
 needs a PR that is still eligible for review-loop writes, and an `EXTERNAL_PUSH`
-summary also needs its recorded checkout, head or base mismatch to still hold
+summary also needs every recorded cause, or its base mismatch, to still hold
 (base mismatch per the [base rule](exit-conditions.md#required-reviews-at-completion)).
+A summary saved before causes were recorded holds on any checkout or head mismatch.
 A changed result exits 17 with `action: "recover"`. With no outstanding attempt, an owned
 comment with the same rendered body confirms publication without a write.
 Exit 15 ends locally for a
@@ -225,6 +230,8 @@ fi
 ## Template: not merge-ready (every other status that posts a comment)
 
 Body lives in `templates/summary_needs_attention.md`. Render verbatim, substituting the lead sentence, blocker bullets, CI status, iteration count, deferred bullets, and the suggestion and nit bullets from the open sets above.
+
+For `EXTERNAL_PUSH`, the lead sentence states the verified outcome from the producer's diagnostic and claims no mismatch outside the recorded causes. A `safe_push.sh` exit recorded as `local_head` gates only the unpushed commit, so its lead reports the remote state as observed at the time. A replacement says only that the checkout or PR head no longer matches the reviewed state.
 
 For `TESTS_REGRESSED`, use the lead sentence to identify the discarded edit. Under outstanding blockers, keep the original unresolved finding and list each local check that still failed or did not run, with a sanitized explanation. Keep raw validator output local. Keep remote CI in the CI status field. Exclude reverted fixes from addressed items.
 

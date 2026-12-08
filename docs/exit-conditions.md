@@ -87,7 +87,8 @@ local report, without creating findings or entering the edit phase.
 
 after the final CI wait and comment fetch, observe `current_head` and
 `remote_head` immediately before invoking completion. both must equal the
-reviewed head; a mismatch returns `EXTERNAL_PUSH`. missing observations or a
+reviewed head; a mismatch returns `EXTERNAL_PUSH` with `causes` naming
+`local_head`, `remote_head` or both. missing observations or a
 failed observation command are `SETUP_ERROR`. do not reuse iteration-entry SHAs.
 Pass `remote_base` as the PR's base branch and that branch's current tip from
 the same fresh `pr_refs.py` read as `remote_head`. §4a's `review_base` comes

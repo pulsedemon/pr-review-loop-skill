@@ -6,7 +6,8 @@ using the current local HEAD and the fetched remote head. resume requires the
 recorded branch and never checks out or pulls. It reads the PR head directly from
 the remote ref and refreshes the base ref after validation. fetch exits 12, 13,
 and 14 map to `EXTERNAL_PUSH`, `MAX_ITERATIONS`, and `SCOPE_SPLIT_RECOMMENDED`;
-exit 8 maps to `SETUP_ERROR`.
+exit 8 maps to `SETUP_ERROR`. Exit 12 prints one `External push cause:` line
+per cause for [Step 5](step5-summary.md#terminal-metric-write-mandatory).
 Exit 16 takes the [pending summary recovery path](step5-summary.md#recover-a-pending-summary)
 before checkout, scope or iteration-budget dispatch.
 
@@ -20,7 +21,8 @@ cannot end the loop. Step 3.6 consumes the printed `next iteration`, or
 ends setup locally when the selected iteration has advanced.
 
 Output is `{terminal_status, reason, next_iteration}`, plus `finish_fix_commit: true`
-for a required-fix commit at the cap; only a null terminal status permits
+for a required-fix commit at the cap and `causes` (`local_head`, `remote_head` or
+both) for `EXTERNAL_PUSH`; only a null terminal status permits
 resume. malformed state exits 2 and maps to `SETUP_ERROR`.
 `force_full_panel: true` also appears when summary recovery resumes review.
 The next history append clears it.
