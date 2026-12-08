@@ -9,8 +9,8 @@ Spawn one subagent using `reviewers/adversary.md`. Inputs in the order the promp
 1. PR metadata, body, linked tickets.
 2. The diff.
 3. The changed-file list, plus the iteration's head SHA.
-4. The `shallow_review` flag list from §4c.
-5. **Panel data**, in the form configured by `adversary_panel_visibility`:
+4. The `shallow_review` flag list from §4c. On a swept iteration it comes from the combined outputs, one per persona.
+5. **Panel data**, in the form configured by `adversary_panel_visibility`. On a swept iteration the data comes from the combined outputs, one per persona, for every setting. The orchestrator retains those outputs through §4d.0.5 like any panel output:
    - `"blind"`: omit this item entirely.
    - `"verdicts_only"`: per-reviewer `{name, verdict}` pairs only. Not the findings or reasoning.
    - `"full"` (default): raw reviewer JSON including findings.

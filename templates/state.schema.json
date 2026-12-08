@@ -493,7 +493,7 @@
           },
           "panel_selection": {
             "type": "object",
-            "description": "Initial §4a.1 panel selection for this iteration, written from scripts/select_panel.py output before any later forced full-panel rerun. `mode` describes that initial selection only; if additional personas ran later via the pre-approval full sweep, `forced_full_sweep` records that path. See docs/delta-gate.md.",
+            "description": "Initial §4a.1 panel selection for this iteration, written from scripts/select_panel.py output before any later forced sweep. `mode` describes that initial selection only; if the skipped personas ran later via the pre-approval sweep, `forced_full_sweep` records that path. See docs/delta-gate.md.",
             "additionalProperties": false,
             "required": ["mode", "ran", "skipped", "gate_relevant", "gate_fail_open", "open_blocker_carryover"],
             "properties": {
@@ -507,7 +507,7 @@
           },
           "forced_full_sweep": {
             "type": "boolean",
-            "description": "true when this iteration ran a forced full-panel sweep before §4d.0 because the delta-gated panel reached blockers==0 with personas skipped. See docs/delta-gate.md."
+            "description": "true when this iteration ran a forced sweep of the skipped personas before §4d.0, so the effective panel completed this head, because the delta-gated panel reached blockers==0 with personas skipped. See docs/delta-gate.md."
           },
           "model_routing": {
             "type": "object",

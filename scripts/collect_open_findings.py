@@ -35,8 +35,8 @@
 #                                  panel persona, so panel_ran cannot say it
 #                                  reviewed, and its two shallow states mean it
 #                                  did not (docs/adversary.md).
-#   forced_full_sweep: bool|null   true when the pre-approval sweep ran the
-#                                  full panel (docs/delta-gate.md)
+#   forced_full_sweep: bool|null   true when the pre-approval sweep completed
+#                                  the full panel (docs/delta-gate.md)
 # }
 # argv: --state <path to <git-dir>/pr-loop/state.json>
 #

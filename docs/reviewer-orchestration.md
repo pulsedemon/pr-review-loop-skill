@@ -16,10 +16,11 @@ using the dispatched persona name. Add that name only after validation succeeds.
 Record missing, timed-out, malformed, and wrong-persona responses as errors;
 never manufacture an empty review. Preserve valid findings from other reviewers.
 
-A forced full sweep replaces the partial pass's receipts and errors with the
-full sweep's results. Selection is not a receipt. Persist the receipts in the
-iteration history, including dry runs and incomplete reviews. An unrecovered
-required-panel error records an incomplete iteration and exits `REVIEW_INCOMPLETE`.
+A forced sweep replaces the receipts and errors of the personas it relaunches
+with its own results; the other personas keep the partial pass's. Selection is
+not a receipt. Persist the receipts in the iteration history, including dry runs
+and incomplete reviews. An unrecovered required-panel error records an
+incomplete iteration and exits `REVIEW_INCOMPLETE`.
 Receipts establish valid responses, not assigned-file read coverage.
 
 ## Reviewer budget

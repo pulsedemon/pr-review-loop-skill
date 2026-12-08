@@ -15,8 +15,16 @@
 # }
 # stdout: panel_selection object (see docs/delta-gate.md).
 #
+# --sweep: derive the forced pre-approval sweep set instead.
+# stdin: {
+#   panel: [str],                  effective panel
+#   reviewers_completed: [str],    receipts from the partial pass
+#   reviewer_errors: [{reviewer, error}]  partial pass errors
+# }
+# stdout: {"sweep": [str]}, panel order: personas without a receipt or named in an error.
+#
 # exit codes:
-#   0: emitted a panel_selection
+#   0: emitted a panel_selection, or the sweep set with --sweep
 #   2: usage / malformed input
 
 import json
@@ -151,6 +159,27 @@ def select(data: dict) -> dict:
     }
 
 
+def sweep(data: dict) -> dict:
+    clean = set(data["reviewers_completed"]) - {e["reviewer"] for e in data["reviewer_errors"]}
+    return {"sweep": [p for p in data["panel"] if p not in clean]}
+
+
+def _sweep_input_error(data: dict) -> str | None:
+    for key in ("panel", "reviewers_completed", "reviewer_errors"):
+        if not isinstance(data.get(key), list):
+            return f"`{key}` must be an array"
+    if not data["panel"] or any(not isinstance(n, str) for n in data["panel"]):
+        return "`panel` must be a non-empty array of strings"
+    if len(data["panel"]) != len(set(data["panel"])):
+        return "`panel` must not contain duplicate persona names"
+    if any(not isinstance(n, str) for n in data["reviewers_completed"]):
+        return "`reviewers_completed` entries must be strings"
+    for entry in data["reviewer_errors"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("reviewer"), str):
+            return "`reviewer_errors` entries must be objects with a string `reviewer`"
+    return None
+
+
 def main() -> int:
     raw = sys.stdin.read()
     try:
@@ -161,6 +190,14 @@ def main() -> int:
     if not isinstance(data, dict):
         print("select_panel: stdin must be a JSON object", file=sys.stderr)
         return 2
+    if "--sweep" in sys.argv[1:]:
+        error = _sweep_input_error(data)
+        if error:
+            print(f"select_panel: {error}", file=sys.stderr)
+            return 2
+        json.dump(sweep(data), sys.stdout)
+        sys.stdout.write("\n")
+        return 0
     for key in REQUIRED:
         if key not in data:
             print(f"select_panel: missing required key `{key}`", file=sys.stderr)
