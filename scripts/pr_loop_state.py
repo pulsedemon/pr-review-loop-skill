@@ -49,6 +49,7 @@ from summary_comment import (
 )
 from summary_recovery import (
     CI_TIMEOUT,
+    EXTERNAL_PUSH_CAUSES,
     Recovery,
     approval_change,
     has_ci_sentence,
@@ -1702,6 +1703,8 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
     status = args.terminal_status.upper()
     if args.base_changed and (status != "EXTERNAL_PUSH" or args.summary_body is None):
         raise StateValidationError("--base-changed requires an EXTERNAL_PUSH summary")
+    if args.cause and (status != "EXTERNAL_PUSH" or args.summary_body is None or args.base_changed):
+        raise StateValidationError("--cause requires a non-base EXTERNAL_PUSH summary")
     validate_timestamp(args.timestamp, "completed_at")
     metric = build_terminal_metric(
         state=state, terminal_status=args.terminal_status, timestamp=args.timestamp
@@ -1735,6 +1738,11 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
             raise LoopConflict("the rendered summary intent changed")
     elif pending != snapshot.get("pending_summary") or replacement is None or "body" in replacement:
         raise LoopConflict("recover the pending summary before publishing")
+    elif args.cause:
+        raise StateValidationError("--cause applies only to a new summary, not a replacement")
+    new_cause_required = pending is None and status == "EXTERNAL_PUSH" and not args.base_changed
+    if new_cause_required and not args.cause:
+        raise StateValidationError("an EXTERNAL_PUSH summary requires --cause")
     split = status == "SCOPE_SPLIT_RECOMMENDED"
     if (status != "EXTERNAL_PUSH" and _scope_aborted(state) != split) or (
         split and snapshot.get("pr_scope") != state.get("pr_scope")
@@ -1754,6 +1762,8 @@ def _complete_selected(args: argparse.Namespace, state: dict[str, Any]) -> int:
         state["pending_summary"] = {"status": status, "body": body}
         if args.base_changed:
             state["pending_summary"]["base_changed"] = True
+        if args.cause:
+            state["pending_summary"]["causes"] = sorted(set(args.cause))
     state.pop("iteration_reservation", None)
     write_state_file(args.state, state)
     _publish_pending(args.state, state, args.allow_draft)
@@ -2100,6 +2110,9 @@ def _main(argv: list[str] | None = None) -> int:
     terminal_parser.add_argument("--summary-state")
     terminal_parser.add_argument("--allow-draft", action="store_true")
     terminal_parser.add_argument("--base-changed", action="store_true")
+    terminal_parser.add_argument(
+        "--cause", action="append", choices=EXTERNAL_PUSH_CAUSES, default=[]
+    )
     terminal_parser.add_argument("--from-iteration", action="store_true")
     terminal_parser.set_defaults(script_name="write_terminal_metric")
 

@@ -6,6 +6,7 @@ import re
 import signal
 import subprocess
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,6 +16,7 @@ from comment_context import comment_projection
 from state_errors import StateSchemaError
 from summary_comment import SummaryError, Target, github_json, held_stop_signals
 
+EXTERNAL_PUSH_CAUSES = ("branch", "local_head", "remote_head", "dirty_tree")
 _PROTECTED_BRANCHES = {"main", "master", "develop", "release", "prod", "production"}
 _CI_SENTENCES = {
     "pass": "CI is green.",
@@ -238,12 +240,26 @@ def _origin_matches(target: Target) -> bool:
     return result.returncode == 0
 
 
+def _mismatches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: str) -> Iterator[str]:
+    """yield each external push cause that holds, lazily, so a match check stops at the first."""
+    if not _local_git("branch", "--show-current") == state["head_branch"] == pr["headRefName"]:
+        yield "branch"
+    if _local_git("rev-parse", "HEAD") != reviewed_head:
+        yield "local_head"
+    if pr["headRefOid"] != reviewed_head:
+        yield "remote_head"
+    if _local_git("status", "--porcelain", "--untracked-files=all"):
+        yield "dirty_tree"
+
+
 def _checkout_matches(state: dict[str, Any], pr: dict[str, Any], reviewed_head: str) -> bool:
-    return (
-        _local_git("branch", "--show-current") == state["head_branch"] == pr["headRefName"]
-        and _local_git("rev-parse", "HEAD") == reviewed_head == pr["headRefOid"]
-        and not _local_git("status", "--porcelain", "--untracked-files=all")
-    )
+    return next(_mismatches(state, pr, reviewed_head), None) is None
+
+
+def _recorded_change_holds(pending: dict[str, Any], mismatches: set[str]) -> bool:
+    """a summary without recorded causes predates them and holds on any mismatch."""
+    causes = pending.get("causes")
+    return bool(mismatches) if causes is None else set(causes) <= mismatches
 
 
 def _comments(target: Target, author: str) -> dict[str, Any]:
@@ -311,13 +327,16 @@ def still_publishable(
     """recheck a needs-attention summary after the marker lookup.
 
     false when the PR is no longer eligible or, given the reviewed head of an external
-    change, the checkout matches it again. the read skips the state schema so early exits
-    still finish without one.
+    change, a recorded cause of that change has cleared. the read skips the state schema so
+    early exits still finish without one.
     """
     pr = _read_pr(target, include_ci=False, check_refs=False)
     if not _eligible(pr, allow_draft):
         return False
-    return reviewed_head is None or not _checkout_matches(state, pr, reviewed_head)
+    if reviewed_head is None:
+        return True
+    mismatches = set(_mismatches(state, pr, reviewed_head))
+    return _recorded_change_holds(state["pending_summary"], mismatches)
 
 
 def _review_base(pr: dict[str, Any]) -> dict[str, str]:
@@ -424,10 +443,16 @@ def observe_recovery(
         base_changed = not base_holds(reviewed_base, _review_base(pr), reviewed_head)
     recorded_base_mismatch = pending.get("base_changed") and base_changed
     if not _checkout_matches(state, pr, reviewed_head):
-        if status == "EXTERNAL_PUSH" and (
-            not pending.get("base_changed") or recorded_base_mismatch
-        ):
+        if status == "EXTERNAL_PUSH" and recorded_base_mismatch:
             return Recovery("resume", status)
+        if status == "EXTERNAL_PUSH" and not pending.get("base_changed"):
+            if _recorded_change_holds(pending, set(_mismatches(state, pr, reviewed_head))):
+                return Recovery("resume", status)
+            return Recovery(
+                "replace",
+                "EXTERNAL_PUSH",
+                "the recorded external change cleared but the checkout or PR head still differs",
+            )
         return Recovery(
             "replace",
             "EXTERNAL_PUSH",
