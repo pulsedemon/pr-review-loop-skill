@@ -28,11 +28,12 @@ skill_section() {
 
 @test "Step 3 resumes an existing state file via Step 3.6 without offering a choice" {
   step3="$(skill_section '### Step 3: ')"
-  ! grep -qi 'offer' <<<"$step3"
+  run grep -qi 'offer' <<<"$step3"
+  [ "$status" -eq 1 ]
   grep -q 'resume: Step 3.5 applies its resume rules first' <<<"$step3"
   grep -q 'then Step 3.6 dispatches' <<<"$step3"
-  ! grep -q 'resume or reset' "${REPO_ROOT}/scripts/state_init.sh"
-  ! grep -q 'must be skipped on resume' "${REPO_ROOT}/scripts/state_init.sh"
+  run grep -qE 'resume or reset|must be skipped on resume' "${REPO_ROOT}/scripts/state_init.sh"
+  [ "$status" -eq 1 ]
   grep -q 'pr_loop_state.py" start-loop' "${REPO_ROOT}/scripts/state_init.sh"
   grep -q "apply Step 3.5's resume rules" "${REPO_ROOT}/scripts/pr_loop_state.py"
 }
