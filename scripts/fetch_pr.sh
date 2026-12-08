@@ -19,7 +19,7 @@
 #   6: working tree is dirty
 #   7: gh version unavailable or older than 2.50.0 (required for `gh pr checks --json`)
 #   8: invalid state, or unfinished state for a different pr
-#   12: EXTERNAL_PUSH on unsafe resume
+#   12: EXTERNAL_PUSH on unsafe resume, with one `External push cause:` line per cause
 #   13: MAX_ITERATIONS on exhausted resume
 #   14: SCOPE_SPLIT_RECOMMENDED on recorded scope abort
 #   15: the selected loop changed or an iteration writer already holds it
@@ -125,6 +125,7 @@ if ! git diff --quiet ||
   [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
   if [[ "$RESUMING" == true ]]; then
     echo "EXTERNAL_PUSH: working tree has uncommitted changes during resume" >&2
+    echo "External push cause: dirty_tree" >&2
     git status --short >&2
     exit 12
   fi
@@ -137,6 +138,7 @@ if [[ "$RESUMING" == true ]]; then
   # validate before checkout or pull can hide a moved head.
   if [[ "$(git branch --show-current)" != "$RECORDED_BRANCH" ]]; then
     echo "EXTERNAL_PUSH: current branch differs from the recorded head branch" >&2
+    echo "External push cause: branch" >&2
     exit 12
   fi
   REMOTE_HEAD=$(remote_ref_sha origin "refs/pull/${PR}/head") || REMOTE_HEAD=""
@@ -152,6 +154,7 @@ if [[ "$RESUMING" == true ]]; then
   TERMINAL_STATUS=$(jq -r '.terminal_status // empty' <<<"$DECISION")
   if [[ -n "$TERMINAL_STATUS" ]]; then
     echo "$TERMINAL_STATUS: $(jq -r '.reason' <<<"$DECISION")" >&2
+    jq -r '.causes[]? | "External push cause: \(.)"' <<<"$DECISION" >&2
     case "$TERMINAL_STATUS" in
       EXTERNAL_PUSH) exit 12 ;;
       MAX_ITERATIONS) exit 13 ;;
@@ -172,6 +175,7 @@ if [[ "$RESUMING" == true ]]; then
   CURRENT_BRANCH=$(git branch --show-current)
   if [[ "$CURRENT_BRANCH" != "$HEAD_BRANCH" ]]; then
     echo "EXTERNAL_PUSH: pr head branch differs from the recorded head branch" >&2
+    echo "External push cause: branch" >&2
     exit 12
   fi
   echo "resuming '$CURRENT_BRANCH' at its recorded head"

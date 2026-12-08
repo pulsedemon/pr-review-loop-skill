@@ -2,6 +2,10 @@
 
 load test_helper
 
+external_push_causes() {
+  sed -n 's/^External push cause: //p' <<<"$output" | paste -sd ' ' -
+}
+
 setup() {
   make_tmp_repo
   export LOOP_IDENTITY=null
@@ -31,7 +35,7 @@ prepare_resume() {
         if [[ "${FETCH_TEST_MOVE_REMOTE:-}" == true ]]; then
           echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa > .git/moved-remote
         fi
-        printf "feature\tmain\n" ;;
+        printf "%s\tmain\n" "${FETCH_TEST_PR_BRANCH:-feature}" ;;
       "pr checkout "*) echo checkout >> "$FETCH_TEST_ACTIONS" ;;
       *) exit 1 ;;
     esac'
@@ -233,6 +237,7 @@ prepare_resume() {
   git branch -m elsewhere
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "branch" ]]
   [[ "$(git rev-parse --abbrev-ref HEAD)" == elsewhere ]]
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
@@ -244,6 +249,7 @@ prepare_resume() {
   head_before=$(git rev-parse HEAD)
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "local_head" ]]
   [[ "$output" == *EXTERNAL_PUSH* ]]
   [[ "$(git rev-parse HEAD)" == "$head_before" ]]
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
@@ -254,6 +260,17 @@ prepare_resume() {
   FETCH_TEST_REMOTE=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "remote_head" ]]
+  [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
+@test "reports both heads when the local and remote heads moved" {
+  prepare_resume
+  git commit -q --allow-empty -m "local change"
+  FETCH_TEST_REMOTE=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "local_head remote_head" ]]
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
 
@@ -262,7 +279,15 @@ prepare_resume() {
   export FETCH_TEST_FETCH_FAIL=true
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "remote_head" ]]
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
+}
+
+@test "refuses a resume whose pr head branch changed" {
+  prepare_resume
+  FETCH_TEST_PR_BRANCH=renamed run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
+  [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "branch" ]]
 }
 
 @test "routes dirty unfinished state to external push" {
@@ -270,6 +295,7 @@ prepare_resume() {
   touch untracked.txt
   run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 12 ]]
+  [[ "$(external_push_causes)" == "dirty_tree" ]]
   [[ "$output" == *EXTERNAL_PUSH* ]]
   [[ ! -e "$FETCH_TEST_ACTIONS" ]]
 }
@@ -457,6 +483,7 @@ prepare_resume() {
   FETCH_TEST_SUFFIX=only FETCH_TEST_SUFFIX_SHA="$FETCH_TEST_REMOTE" \
     run bash "${SCRIPTS}/fetch_pr.sh" owner repo 1
   [[ "$status" -eq 12 && "$output" == *"EXTERNAL_PUSH"* ]]
+  [[ "$(external_push_causes)" == "remote_head" ]]
 }
 
 @test "a bound iteration advanced before fetch cannot be adopted" {

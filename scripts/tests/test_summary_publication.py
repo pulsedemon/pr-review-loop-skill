@@ -370,7 +370,9 @@ class Checkout:
         )
         return result
 
-    def publish(self, snapshot, text, *, allow_draft=False, base_changed=False, **options):
+    def publish(
+        self, snapshot, text, *, allow_draft=False, base_changed=False, causes=(), **options
+    ):
         body = self.root / "body.md"
         body.write_text(summary(text))
         return self.run(
@@ -382,6 +384,7 @@ class Checkout:
             str(snapshot),
             *(["--allow-draft"] if allow_draft else []),
             *(["--base-changed"] if base_changed else []),
+            *(arg for cause in causes for arg in ("--cause", cause)),
             **options,
         )
 
@@ -543,6 +546,23 @@ def test_recovery_rejects_a_malformed_attempt_id(checkout, attempt_id):
     result = checkout.recover()
     expect(result, 2)
     assert "attempt.id" in result.stderr
+    assert checkout.requests() == []
+
+
+@pytest.mark.parametrize(
+    "pending",
+    [
+        {"status": "NO_PROGRESS", "causes": ["dirty_tree"]},
+        {"status": "EXTERNAL_PUSH", "causes": ["dirty_tree"], "base_changed": True},
+        {"status": "EXTERNAL_PUSH", "causes": []},
+        {"status": "EXTERNAL_PUSH", "causes": ["moved"]},
+    ],
+)
+def test_recovery_rejects_causes_outside_a_non_base_external_push(checkout, pending):
+    checkout.save_state(pending_summary={**pending, "body": summary("old")})
+    result = checkout.recover()
+    expect(result, 2)
+    assert "invalid pending_summary" in result.stderr
     assert checkout.requests() == []
 
 
@@ -1181,6 +1201,12 @@ def test_pending_summary_statuses_match_publication_routes():
     assert set(declared) == pr_loop_state.SUMMARY_STATUSES
 
 
+def test_saved_causes_match_the_causes_the_cli_accepts():
+    schema = json.loads(pr_loop_state.STATE_SCHEMA_PATH.read_text())
+    declared = schema["properties"]["pending_summary"]["properties"]["causes"]["items"]["enum"]
+    assert sorted(declared) == sorted(pr_loop_state.EXTERNAL_PUSH_CAUSES)
+
+
 @pytest.mark.parametrize("mode", ["unconfirmed", "bad_gateway"])
 def test_unconfirmed_patch_waits_for_the_original_write(checkout, mode):
     snapshot = checkout.save_state()
@@ -1574,7 +1600,12 @@ def test_existing_external_push_summary_can_retry_from_a_dirty_checkout(checkout
     snapshot = checkout.save_state()
     (checkout.repo / "untracked").write_text("existing work")
     checkout.set_remote(mode="rejected")
-    expect(checkout.publish(snapshot, "working tree is dirty", status="EXTERNAL_PUSH"), 16)
+    expect(
+        checkout.publish(
+            snapshot, "working tree is dirty", status="EXTERNAL_PUSH", causes=["dirty_tree"]
+        ),
+        16,
+    )
     checkout.set_remote(mode="ok")
     expect(checkout.run("bash", "fetch_pr.sh", "o", "r", "1"), 16)
     expect(checkout.recover(), 0)
@@ -1665,6 +1696,7 @@ def test_a_cleared_external_push_is_rechecked_after_marker_lookup(checkout, reco
         recovering,
         {"remove_during_lookup": str(untracked)},
         status="EXTERNAL_PUSH",
+        causes=["dirty_tree"],
     )
     assert json.loads(expect(result, 17))["action"] == "recover"
     assert "completed_at" not in checkout.saved()
@@ -1672,6 +1704,178 @@ def test_a_cleared_external_push_is_rechecked_after_marker_lookup(checkout, reco
     resumed = json.loads(expect(checkout.recover(), 0))
     assert resumed["action"] == "continue"
     assert checkout.saved()["force_full_panel"]
+
+
+def commit_untracked(checkout):
+    checkout.git("add", "untracked")
+    checkout.commit("user commit")
+
+
+def restore_remote_after_a_loop_commit(checkout):
+    checkout.set_remote(head_sha=checkout.head)
+
+
+@pytest.mark.parametrize(
+    ("cause", "setup", "clear"),
+    [
+        # the user commits the files a dirty-tree summary describes before it posts.
+        (
+            "dirty_tree",
+            lambda checkout: (checkout.repo / "untracked").write_text("user work"),
+            commit_untracked,
+        ),
+        # the remote comes back while the loop's own unpushed commit still differs.
+        (
+            "remote_head",
+            lambda checkout: (
+                (checkout.repo / "f").write_text("loop fix"),
+                checkout.commit("loop fix", "-a"),
+                checkout.set_remote(head_sha="f" * 40),
+            ),
+            restore_remote_after_a_loop_commit,
+        ),
+        # the user returns to the reviewed branch, leaving work in the tree.
+        (
+            "branch",
+            lambda checkout: (
+                (checkout.repo / "untracked").write_text("user work"),
+                checkout.git("switch", "-q", "-c", "elsewhere"),
+            ),
+            lambda checkout: checkout.git("switch", "-q", "topic"),
+        ),
+    ],
+)
+def test_a_cleared_cause_renders_again_while_another_mismatch_remains(
+    checkout, cause, setup, clear
+):
+    snapshot = checkout.save_state()
+    setup(checkout)
+    checkout.set_remote(mode="rejected")
+    expect(checkout.publish(snapshot, "stale cause", status="EXTERNAL_PUSH", causes=[cause]), 16)
+    checkout.set_remote(mode="ok")
+    clear(checkout)
+    rendered = json.loads(expect(checkout.recover(), 0))
+    assert rendered["action"] == "render"
+    assert rendered["state"]["pending_summary"]["replacement"] == {
+        "status": "EXTERNAL_PUSH",
+        "reason": "the recorded external change cleared but the checkout or PR head still differs",
+    }
+    expect(checkout.publish_replacement(rendered, "checkout differs"), 0)
+    assert checkout.published_body() == summary("checkout differs")
+    assert checkout.metrics() == ["EXTERNAL_PUSH"]
+
+
+@pytest.mark.parametrize("recovering", [False, True])
+def test_a_cause_cleared_during_marker_lookup_holds_while_another_mismatch_remains(
+    checkout, recovering
+):
+    snapshot = checkout.save_state()
+    untracked = checkout.repo / "untracked"
+    untracked.write_text("user work")
+    (checkout.repo / "f").write_text("user commit")
+    checkout.commit("user commit", "-a")
+    result = publish_with_lookup_change(
+        checkout,
+        snapshot,
+        "working tree is dirty",
+        recovering,
+        {"remove_during_lookup": str(untracked)},
+        status="EXTERNAL_PUSH",
+        causes=["dirty_tree"],
+    )
+    assert json.loads(expect(result, 17))["action"] == "recover"
+    assert "completed_at" not in checkout.saved()
+    assert checkout.remote_data()["writes"] == int(recovering)
+    rendered = json.loads(expect(checkout.recover(), 0))
+    assert rendered["action"] == "render"
+    assert rendered["state"]["pending_summary"]["replacement"]["status"] == "EXTERNAL_PUSH"
+
+
+def test_every_recorded_cause_must_still_hold(checkout):
+    snapshot = checkout.save_state()
+    (checkout.repo / "f").write_text("loop fix")
+    checkout.commit("loop fix", "-a")
+    checkout.set_remote(mode="rejected", head_sha="f" * 40)
+    expect(
+        checkout.publish(
+            snapshot,
+            "local and remote heads moved",
+            status="EXTERNAL_PUSH",
+            causes=["remote_head", "local_head", "remote_head"],
+        ),
+        16,
+    )
+    assert checkout.saved()["pending_summary"]["causes"] == ["local_head", "remote_head"]
+    checkout.set_remote(mode="ok", head_sha=checkout.head)
+    rendered = json.loads(expect(checkout.recover(), 0))
+    assert rendered["action"] == "render"
+    assert rendered["state"]["pending_summary"]["replacement"]["status"] == "EXTERNAL_PUSH"
+    assert checkout.remote_data()["writes"] == 1
+
+
+def test_a_recorded_cause_that_still_holds_publishes_beside_a_new_mismatch(checkout):
+    snapshot = checkout.save_state()
+    (checkout.repo / "untracked").write_text("user work")
+    (checkout.repo / "f").write_text("user commit")
+    checkout.commit("user commit", "-a")
+    expect(
+        checkout.publish(snapshot, "dirty tree", status="EXTERNAL_PUSH", causes=["dirty_tree"]), 0
+    )
+    assert checkout.published_body() == summary("dirty tree")
+    assert checkout.saved()["status"] == "external_push"
+
+
+def test_a_saved_external_push_without_causes_holds_on_any_mismatch(checkout):
+    checkout.save_state(pending_summary={"status": "EXTERNAL_PUSH", "body": summary("old")})
+    (checkout.repo / "f").write_text("user commit")
+    checkout.commit("user commit", "-a")
+    result = json.loads(expect(checkout.recover(), 0))
+    assert result["action"] == "complete"
+    assert checkout.published_body() == summary("old")
+
+
+@pytest.mark.parametrize(
+    ("status", "causes", "base_changed", "error"),
+    [
+        ("EXTERNAL_PUSH", [], False, "an EXTERNAL_PUSH summary requires --cause"),
+        ("EXTERNAL_PUSH", ["branch"], True, "--cause requires a non-base EXTERNAL_PUSH summary"),
+        ("NO_PROGRESS", ["branch"], False, "--cause requires a non-base EXTERNAL_PUSH summary"),
+    ],
+)
+def test_a_new_summary_takes_causes_only_for_a_non_base_external_push(
+    checkout, status, causes, base_changed, error
+):
+    snapshot = checkout.save_state()
+    result = checkout.publish(
+        snapshot, "x", status=status, causes=causes, base_changed=base_changed
+    )
+    expect(result, 2)
+    assert error in result.stderr
+    assert "pending_summary" not in checkout.saved()
+    assert checkout.requests() == []
+
+
+def test_a_replacement_render_rejects_causes(checkout):
+    snapshot = checkout.save_state()
+    (checkout.repo / "untracked").write_text("user work")
+    checkout.set_remote(mode="rejected")
+    expect(checkout.publish(snapshot, "dirty", status="EXTERNAL_PUSH", causes=["dirty_tree"]), 16)
+    checkout.set_remote(mode="ok")
+    commit_untracked(checkout)
+    rendered = json.loads(expect(checkout.recover(), 0))
+    replacement = checkout.root / "replacement.json"
+    replacement.write_text(json.dumps(rendered["state"]))
+    result = checkout.publish(
+        replacement,
+        "checkout differs",
+        status="EXTERNAL_PUSH",
+        causes=["local_head"],
+        generation=rendered["identity"][-1],
+        iteration=rendered["iteration"],
+    )
+    expect(result, 2)
+    assert "--cause applies only to a new summary" in result.stderr
+    assert checkout.saved()["pending_summary"] == rendered["state"]["pending_summary"]
 
 
 @pytest.mark.parametrize("recovering", [False, True])
@@ -1786,7 +1990,14 @@ def test_cleared_checkout_failure_does_not_replay_external_push(checkout):
     untracked.write_text("fixture work")
     checkout.set_remote(mode="rejected")
     expect(
-        checkout.publish(snapshot, "working tree is dirty", status="EXTERNAL_PUSH", iteration=1), 16
+        checkout.publish(
+            snapshot,
+            "working tree is dirty",
+            status="EXTERNAL_PUSH",
+            iteration=1,
+            causes=["dirty_tree"],
+        ),
+        16,
     )
     untracked.unlink()
     checkout.set_remote(mode="ok", base_sha=checkout.advance_base(CONFLICT_TIP))
@@ -2572,7 +2783,12 @@ def test_cleared_checkout_failure_respects_a_saved_scope_abort(checkout):
     dirty = checkout.repo / "local-work"
     dirty.write_text("fixture work")
     checkout.set_remote(mode="rejected")
-    expect(checkout.publish(snapshot, "checkout changed", status="EXTERNAL_PUSH"), 16)
+    expect(
+        checkout.publish(
+            snapshot, "checkout changed", status="EXTERNAL_PUSH", causes=["dirty_tree"]
+        ),
+        16,
+    )
     dirty.unlink()
     checkout.set_remote(mode="ok")
     rendered = json.loads(expect(checkout.recover(), 0))

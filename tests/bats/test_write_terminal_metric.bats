@@ -94,6 +94,9 @@ EOF
     if [[ "$terminal" != SETUP_ERROR && "$terminal" != REVIEW_INCOMPLETE ]]; then
       args=(--summary-body "$body" --summary-state .git/pr-loop/state.json)
     fi
+    if [[ "$terminal" == EXTERNAL_PUSH ]]; then
+      args+=(--cause local_head)
+    fi
     rm -f "${BATS_TEST_TMPDIR}/pr-reads"
     TERMINAL_STATUS="$terminal" run bash "${BATS_TEST_TMPDIR}/skill/scripts/write_terminal_metric.sh" "${args[@]}"
     [[ "$status" -eq 0 ]]
